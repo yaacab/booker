@@ -36,7 +36,11 @@ test("заявка → оффер: API seed, artist cabinet, Deal Room", async (
 
 test("студия события и каталог доступны", async ({ page }) => {
   await page.goto("/events/new");
-  await expect(page.getByRole("heading").first()).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Части события" })).toBeVisible();
   await page.goto("/search");
-  await expect(page.getByRole("heading", { name: /Свободные артисты/ })).toBeVisible();
+  await expect(page.getByRole("heading", {
+    level: 1,
+    name: /Найдите тех,\s*кто нужен именно вам/,
+  })).toBeVisible();
+  await expect(page.getByRole("form", { name: "Быстрый поиск" })).toBeVisible();
 });
