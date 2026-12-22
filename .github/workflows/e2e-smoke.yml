@@ -7,6 +7,23 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BOOKER_RUNTIME_ENV: test
+      BOOKER_API_URL: http://127.0.0.1:18030
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:18030
+      BOOKER_INTERNAL_API_URL: http://127.0.0.1:18030
+      BOOKER_E2E_WEB_URL: http://127.0.0.1:13030
+      BOOKER_CORS_ORIGINS: http://127.0.0.1:13030
+      BOOKER_DATABASE_URL: sqlite:////tmp/booker-nightly.db
+      BOOKER_UPLOAD_DIR: /tmp/booker-nightly-uploads
+      BOOKER_E2E_TOKEN_CACHE: /tmp/booker-nightly-tokens.json
+      BOOKER_E2E_NEXT_DIST_DIR: .next
+      BOOKER_E2E_WEB_MODE: production
+      BOOKER_ALLOW_DEMO_SEED: "1"
+      BOOKER_PAYMENT_PROVIDER: stub
+      BOOKER_EMAIL_PROVIDER: disabled
+      E2E_REQUIRE_API: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Scan project source and deploy payload
@@ -17,19 +34,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: API deps + seed DB
+      - name: Install isolated API
         working-directory: apps/api
         run: |
-          pip install -r requirements.lock
-          pip install -e ".[dev]" --no-deps
-          pip check
-          BOOKER_ALLOW_DEMO_SEED=1 BOOKER_DATABASE_URL=sqlite:////tmp/booker-e2e.db python -m booker_api.seed
-      - name: Start API
-        working-directory: apps/api
-        run: |
-          BOOKER_DATABASE_URL=sqlite:////tmp/booker-e2e.db BOOKER_PAYMENT_PROVIDER=stub \
-            uvicorn booker_api.main:app --host 127.0.0.1 --port 8030 &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8030/health && break; sleep 1; done
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.lock
+          .venv/bin/pip install -e ".[dev]" --no-deps
+          .venv/bin/pip check
       - name: Web install + Playwright
         working-directory: apps/web
         run: |
@@ -37,18 +48,7 @@ jobs:
           npx playwright install --with-deps chromium
       - name: E2E flow smoke
         working-directory: apps/web
-        env:
-          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8030
-          BOOKER_INTERNAL_API_URL: http://127.0.0.1:8030
         run: |
           npm run build
           python3 ../../scripts/check_secret_exposure.py --build
-          npx next start -H 127.0.0.1 -p 3000 &
-          for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
-          npx playwright test \
-            e2e/flow.spec.ts \
-            e2e/cabinets-cross-role.spec.ts \
-            e2e/cabinet-a11y.spec.ts \
-            e2e/search-filters.spec.ts \
-            --reporter=line
+          npx playwright test --config=playwright.smoke.config.ts --reporter=line
