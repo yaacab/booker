@@ -3,8 +3,12 @@ import { API_BASE, apiHealth, injectSession, seedRequestAwaitingOffer } from "./
 
 test("главная: бренд и поиск", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Букер" }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Показать свободных" })).toBeVisible();
+  await expect(page).toHaveTitle(/Букер/);
+  await expect(page.getByRole("heading", { name: "BUKER", level: 1, exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Основная навигация" })
+    .getByRole("link", { name: "Артисты", exact: true }).click();
+  await expect(page).toHaveURL(/\/search\?kind=artist$/);
+  await expect(page.getByRole("heading", { name: /Найдите тех/ })).toBeVisible();
 });
 
 test("юридический пакет опубликован как черновик", async ({ page }) => {
@@ -13,9 +17,9 @@ test("юридический пакет опубликован как черно
     page.getByRole("heading", { name: "Публичная оферта цифровых услуг Букер" }),
   ).toBeVisible();
   await expect(page.getByText("не является исполнителем выступления", { exact: false })).toBeVisible();
-  await expect(
-    page.getByText("обе стороны подтвердили активную версию оффера", { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText(/Не оферта.*письменно не утвердят документ/)).toBeVisible();
+  await expect(page.getByText(/согласование активной версии обеими сторонами/)).toBeVisible();
+  await expect(page.getByText(/Подтверждение одной стороны сделку не закрывает/)).toBeVisible();
 });
 
 test("заявка → оффер: API seed, artist cabinet, Deal Room", async ({ page, request }) => {
