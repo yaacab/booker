@@ -27,7 +27,13 @@ test("заявка → оффер: API seed, artist cabinet, Deal Room", async (
   await page.goto("/cabinet");
   await expect(page.getByRole("heading", { name: "Новые заявки" })).toBeVisible();
   await expect(page.getByText(ctx.eventTitle)).toBeVisible();
-  await page.getByRole("button", { name: "Отправить предложение" }).click();
+  await page.getByRole("article").filter({ hasText: ctx.eventTitle })
+    .getByRole("link", { name: "Ответить на заявку" }).click();
+  await page.getByRole("list", { name: "Выбор заявки" })
+    .getByRole("button", { name: new RegExp(ctx.eventTitle) }).click();
+  const detail = page.getByTestId("performer-requests-inbox");
+  await expect(detail.getByRole("heading", { name: ctx.eventTitle })).toBeVisible();
+  await detail.getByRole("button", { name: "Создать предложение" }).click();
 
   await expect(page).toHaveURL(/\/deals\//, { timeout: 15_000 });
   await expect(page.getByRole("tab", { name: "Чат" })).toBeVisible();
