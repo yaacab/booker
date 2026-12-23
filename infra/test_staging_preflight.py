@@ -298,15 +298,24 @@ def test_stop_pins_signal_target(monkeypatch, tmp_path):
     import staging_preflight as preflight
 
     events = []
-    monkeypatch.setattr(os, "pidfd_open", lambda pid: events.append(("open", pid)) or 42)
+    monkeypatch.setattr(os, "pidfd_open", lambda pid: events.append(("open", pid)) or 42, raising=False)
     monkeypatch.setattr(os, "close", lambda fd: events.append(("close", fd)))
-    monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sig: events.append((fd, sig)))
+    monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sig: events.append((fd, sig)), raising=False)
     monkeypatch.setattr(preflight.time, "sleep", lambda _: None)
     ownership = iter([True, False])
     monkeypatch.setattr(preflight, "pid_owned_by_booker_staging", lambda *_: next(ownership))
 
     assert preflight.stop_booker_staging_pid(123, "api", tmp_path)
     assert events == [("open", 123), (42, signal.SIGTERM), ("close", 42)]
+
+
+def test_stop_fails_closed_without_pidfd(monkeypatch, tmp_path):
+    import signal
+    import staging_preflight as preflight
+
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    monkeypatch.delattr(signal, "pidfd_send_signal", raising=False)
+    assert not preflight.stop_booker_staging_pid(123, "api", tmp_path)
 
 
 def test_cli_redact_file(tmp_path):
