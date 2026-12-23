@@ -86,10 +86,10 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
           <p>Профиль ещё не в публичном каталоге. Откройте настройки публикации, когда витрина и слот готовы.</p>
           <a
             className="btn secondary"
-            href="#supply-settings"
+            href="#publication-controls"
             onClick={(e) => {
               e.preventDefault();
-              const target = document.getElementById("supply-settings");
+              const target = document.getElementById("publication-controls");
               if (target instanceof HTMLDetailsElement) target.open = true;
               target?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
@@ -105,7 +105,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         {orgId ? <ReputationWidget orgId={orgId} accent="performer" /> : null}
         {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <PerformerOnboardingWidget profileComplete={!profileIncomplete} hasOpenSlots={upcomingPerformances.length > 0 || activeHolds.length > 0} hasRequests={newRequests.length + awaitingResponse.length > 0} />}
       </section>
-      {orgId ? <details className="workspace-disclosure">
+      {orgId ? <details className="workspace-disclosure" id="publication-controls">
         <summary>Витрина, услуги и свободные даты <span aria-hidden="true">＋</span></summary>
         <div className="cabinet-zone-grid">
           <PortfolioRiderWidget orgId={orgId} role={role} />
