@@ -17,7 +17,7 @@ jobs:
       BOOKER_CORS_ORIGINS: http://127.0.0.1:13030
       BOOKER_DATABASE_URL: sqlite:////tmp/booker-nightly.db
       BOOKER_UPLOAD_DIR: /tmp/booker-nightly-uploads
-      BOOKER_E2E_TOKEN_CACHE: /tmp/booker-nightly-tokens.json
+      BOOKER_E2E_TOKEN_CACHE: ${{ format('/tmp/booker-ci-smoke-{0}.json', github.run_id) }}
       BOOKER_E2E_NEXT_DIST_DIR: .next
       BOOKER_E2E_WEB_MODE: production
       BOOKER_ALLOW_DEMO_SEED: "1"
