@@ -1,4 +1,12 @@
+from datetime import UTC, datetime, timedelta
+
 from tests.conftest import auth_header, publish_artist, register
+
+
+def _future_midnight():
+    return (datetime.now(UTC) + timedelta(days=7)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
 
 
 def _artist_ctx(client):
@@ -30,6 +38,7 @@ def test_vacation_status_empty(client):
 
 
 def test_vacation_creates_busy_and_hides_from_search(client):
+    vacation_start = _future_midnight()
     owner, org, artist = _artist_ctx(client)
     headers = auth_header(owner["token"])
     open_slot = client.post(
@@ -37,8 +46,8 @@ def test_vacation_creates_busy_and_hides_from_search(client):
         json={
             "resource_type": "artist",
             "resource_id": artist["id"],
-            "starts_at": "2026-11-10T18:00:00+00:00",
-            "ends_at": "2026-11-10T22:00:00+00:00",
+            "starts_at": (vacation_start + timedelta(hours=18)).isoformat(),
+            "ends_at": (vacation_start + timedelta(hours=22)).isoformat(),
         },
         headers=headers,
     )
@@ -51,8 +60,8 @@ def test_vacation_creates_busy_and_hides_from_search(client):
             "organization_id": org["id"],
             "resource_type": "artist",
             "resource_id": artist["id"],
-            "starts_at": "2026-11-10T00:00:00+00:00",
-            "ends_at": "2026-11-20T00:00:00+00:00",
+            "starts_at": vacation_start.isoformat(),
+            "ends_at": (vacation_start + timedelta(days=10)).isoformat(),
         },
         headers=headers,
     )
@@ -71,7 +80,7 @@ def test_vacation_creates_busy_and_hides_from_search(client):
 
     missing = client.get(
         "/catalog/search",
-        params={"city": "Москва", "category": "dj", "date": "2026-11-10T12:00:00+00:00"},
+        params={"city": "Москва", "category": "dj", "date": (vacation_start + timedelta(hours=12)).isoformat()},
     )
     assert missing.json()["items"] == []
 
@@ -80,6 +89,7 @@ def test_vacation_creates_busy_and_hides_from_search(client):
 
 
 def test_vacation_clear_restores_search_via_overlay(client):
+    vacation_start = _future_midnight()
     owner, org, artist = _artist_ctx(client)
     headers = auth_header(owner["token"])
     assert (
@@ -88,8 +98,8 @@ def test_vacation_clear_restores_search_via_overlay(client):
             json={
                 "resource_type": "artist",
                 "resource_id": artist["id"],
-                "starts_at": "2026-12-05T18:00:00+00:00",
-                "ends_at": "2026-12-05T22:00:00+00:00",
+                "starts_at": (vacation_start + timedelta(days=4, hours=18)).isoformat(),
+                "ends_at": (vacation_start + timedelta(days=4, hours=22)).isoformat(),
             },
             headers=headers,
         ).status_code
@@ -103,8 +113,8 @@ def test_vacation_clear_restores_search_via_overlay(client):
                 "organization_id": org["id"],
                 "resource_type": "artist",
                 "resource_id": artist["id"],
-                "starts_at": "2026-12-01T00:00:00+00:00",
-                "ends_at": "2026-12-15T00:00:00+00:00",
+                "starts_at": vacation_start.isoformat(),
+                "ends_at": (vacation_start + timedelta(days=14)).isoformat(),
             },
             headers=headers,
         ).status_code
@@ -112,7 +122,7 @@ def test_vacation_clear_restores_search_via_overlay(client):
     )
     masked = client.get(
         "/catalog/search",
-        params={"city": "Москва", "category": "dj", "date": "2026-12-05T12:00:00+00:00"},
+        params={"city": "Москва", "category": "dj", "date": (vacation_start + timedelta(days=4, hours=12)).isoformat()},
     )
     assert masked.json()["items"] == []
 
@@ -135,7 +145,7 @@ def test_vacation_clear_restores_search_via_overlay(client):
 
     found = client.get(
         "/catalog/search",
-        params={"city": "Москва", "category": "dj", "date": "2026-12-05T12:00:00+00:00"},
+        params={"city": "Москва", "category": "dj", "date": (vacation_start + timedelta(days=4, hours=12)).isoformat()},
     )
     assert len(found.json()["items"]) == 1
 
@@ -144,14 +154,15 @@ def test_vacation_clear_restores_search_via_overlay(client):
 
 
 def test_vacation_clear(client):
+    vacation_start = _future_midnight()
     owner, org, artist = _artist_ctx(client)
     headers = auth_header(owner["token"])
     payload = {
         "organization_id": org["id"],
         "resource_type": "artist",
         "resource_id": artist["id"],
-        "starts_at": "2026-12-01T00:00:00+00:00",
-        "ends_at": "2026-12-15T00:00:00+00:00",
+        "starts_at": vacation_start.isoformat(),
+        "ends_at": (vacation_start + timedelta(days=14)).isoformat(),
     }
     created = client.post("/calendar/vacation", json=payload, headers=headers)
     assert created.status_code == 200
@@ -177,6 +188,7 @@ def test_vacation_clear(client):
 
 
 def test_vacation_requires_writer(client):
+    vacation_start = _future_midnight()
     owner, org, artist = _artist_ctx(client)
     viewer = register(client, "vacation-viewer@booker.test", "Viewer")
     client.post(
@@ -190,8 +202,8 @@ def test_vacation_requires_writer(client):
             "organization_id": org["id"],
             "resource_type": "artist",
             "resource_id": artist["id"],
-            "starts_at": "2026-12-01T00:00:00+00:00",
-            "ends_at": "2026-12-15T00:00:00+00:00",
+            "starts_at": vacation_start.isoformat(),
+            "ends_at": (vacation_start + timedelta(days=14)).isoformat(),
         },
         headers=auth_header(viewer["token"]),
     )
@@ -199,6 +211,7 @@ def test_vacation_requires_writer(client):
 
 
 def test_calendar_mutations_bind_resource_to_acting_org(client):
+    vacation_start = _future_midnight()
     owner, org, artist = _artist_ctx(client)
     other = register(client, "vacation-foreign-owner@booker.test", "Other")
     other_headers = auth_header(other["token"])
@@ -211,8 +224,8 @@ def test_calendar_mutations_bind_resource_to_acting_org(client):
         "organization_id": other_org["id"],
         "resource_type": "artist",
         "resource_id": artist["id"],
-        "starts_at": "2026-12-01T00:00:00+00:00",
-        "ends_at": "2026-12-15T00:00:00+00:00",
+        "starts_at": vacation_start.isoformat(),
+        "ends_at": (vacation_start + timedelta(days=14)).isoformat(),
     }
     assert client.post(
         "/calendar/vacation", json=vacation, headers=other_headers
