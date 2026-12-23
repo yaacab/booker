@@ -252,11 +252,7 @@ def test_port_available_detects_conflict():
 def test_web_build_stamp_refuse_unknown(tmp_path, monkeypatch):
     next_dir = tmp_path / ".next"
     next_dir.mkdir()
-    stamp_dir = Path("/tmp/booker-staging")
-    stamp_dir.mkdir(parents=True, exist_ok=True)
-    stamp = stamp_dir / "web-build.sha"
-    if stamp.exists():
-        stamp.unlink()
+    monkeypatch.setattr("staging_preflight.STAGING_STATE_DIR", tmp_path)
     result = check_web_build_stamp(str(next_dir), "abc123deadbeef")
     assert not result.ok
     assert result.code == "web_build_stamp_missing"
@@ -270,10 +266,47 @@ def test_web_build_stamp_refuse_unknown(tmp_path, monkeypatch):
     assert mismatch.code == "web_build_stamp_mismatch"
 
 
-def test_pid_ownership_rejects_missing_and_self():
-    assert pid_owned_by_booker_staging(0) is False
-    # Current pytest process is not a booker staging app
-    assert pid_owned_by_booker_staging(os.getpid()) is False
+@pytest.mark.parametrize(("role", "cwd_role", "command", "marker", "owned"), [
+    ("api", "api", "python\0-m\0uvicorn\0booker_api.main:app\0", "api", True),
+    ("web", "web", "npm run start\0", "web", True),
+    ("api", "api", "/booker/.venv/bin/pytest\0", "api", False),
+    ("api", "api", "python\0-m\0uvicorn\0other:app\0", "api", False),
+    ("web", "web", "next-server\0", "web", False),
+    ("web", "api", "npm run start\0", "web", False),
+    ("web", "web", "npm run start\0", "api", False),
+    ("web", "web", "npm run start\0", None, False),
+])
+def test_pid_ownership(tmp_path, role, cwd_role, command, marker, owned):
+    process = tmp_path / "proc" / "123"
+    process.mkdir(parents=True)
+    cwd = tmp_path / "apps" / cwd_role
+    cwd.mkdir(parents=True)
+    (process / "cwd").symlink_to(cwd)
+    (process / "cmdline").write_bytes(command.encode())
+    if marker is not None:
+        (process / "environ").write_bytes(f"BOOKER_STAGING_PROCESS_ROLE={marker}\0".encode())
+    assert pid_owned_by_booker_staging(123, role, tmp_path, tmp_path / "proc") is owned
+
+
+@pytest.mark.parametrize("pid", [0, -1, "bad", 123])
+def test_pid_ownership_rejects_invalid_or_missing(tmp_path, pid):
+    assert not pid_owned_by_booker_staging(pid, "api", tmp_path, tmp_path / "proc")
+
+
+def test_stop_pins_signal_target(monkeypatch, tmp_path):
+    import signal
+    import staging_preflight as preflight
+
+    events = []
+    monkeypatch.setattr(os, "pidfd_open", lambda pid: events.append(("open", pid)) or 42)
+    monkeypatch.setattr(os, "close", lambda fd: events.append(("close", fd)))
+    monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sig: events.append((fd, sig)))
+    monkeypatch.setattr(preflight.time, "sleep", lambda _: None)
+    ownership = iter([True, False])
+    monkeypatch.setattr(preflight, "pid_owned_by_booker_staging", lambda *_: next(ownership))
+
+    assert preflight.stop_booker_staging_pid(123, "api", tmp_path)
+    assert events == [("open", 123), (42, signal.SIGTERM), ("close", 42)]
 
 
 def test_cli_redact_file(tmp_path):
