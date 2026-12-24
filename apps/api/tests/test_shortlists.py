@@ -86,6 +86,7 @@ def test_create_public_share_and_revoke(client):
 
     public = client.get(f"/shared/{body['token']}")
     assert public.status_code == 200, public.text
+    assert public.headers.get("cache-control") == "no-store"
     pub = public.json()
     assert pub["robots"] == "noindex"
     assert len(pub["items"]) == 3
@@ -100,6 +101,33 @@ def test_create_public_share_and_revoke(client):
 
     gone = client.get(f"/shared/{body['token']}")
     assert gone.status_code == 404
+    assert gone.headers.get("cache-control") == "no-store"
+
+
+def test_unknown_and_expired_share_are_not_stored(client, SessionLocal):
+    from booker_api.models import SharedShortlist, utcnow
+
+    ctx = _seed(client)
+    created = client.post(
+        "/shortlists",
+        json={
+            "organization_id": ctx["cust_org"]["id"],
+            "target_type": "artist",
+            "favorite_ids": ctx["fav_ids"][:2],
+        },
+        headers=ctx["cust_h"],
+    )
+    assert created.status_code == 201
+    body = created.json()
+    with SessionLocal() as db:
+        row = db.get(SharedShortlist, body["id"])
+        row.expires_at = utcnow() - timedelta(seconds=1)
+        db.commit()
+
+    for token in ("unknown", body["token"]):
+        response = client.get(f"/shared/{token}")
+        assert response.status_code == 404
+        assert response.headers.get("cache-control") == "no-store"
 
 
 def test_stranger_cannot_revoke(client):
