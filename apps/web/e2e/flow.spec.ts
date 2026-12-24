@@ -139,6 +139,13 @@ test("площадка сохраняет сумму и повторяет от�
   });
   expect(deals.ok()).toBeTruthy();
   expect((await deals.json()).quote.honorarium_rub).toBe(87654);
+  const bookings = await request.get(`${API_BASE}/bookings?organization_id=${seed.venue.orgId}`, {
+    headers: { Authorization: `Bearer ${seed.venue.token}` },
+  });
+  expect(bookings.ok()).toBeTruthy();
+  const { items } = await bookings.json() as { items: { id: string; event_title: string }[] };
+  expect(items.filter((item) => item.event_title === seed.eventTitle).map((item) => item.id))
+    .toEqual([bookingId]);
 });
 
 test("студия события и каталог доступны", async ({ page }) => {
