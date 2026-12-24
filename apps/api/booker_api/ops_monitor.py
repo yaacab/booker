@@ -451,21 +451,32 @@ def main() -> None:
                 signals.append(Signal("api_service_inactive", "critical", 1))
         except (OSError, subprocess.SubprocessError):
             signals.append(Signal("monitor_service_source_failed", "critical", 1))
+    database_failed = False
     try:
         with SessionLocal() as db:
             snapshot = database_snapshot(db, now)
     except (OSError, SQLAlchemyError, ValueError):
         snapshot = {}
+        database_failed = True
         signals.append(Signal("monitor_database_failed", "critical", 1))
     try:
         snapshot.update(evidence_snapshot(args.backup_dir, now))
     except OSError:
         signals.append(Signal("monitor_backup_source_failed", "critical", 1))
-    signals.extend(snapshot_signals(snapshot))
+    snapshot_alerts = snapshot_signals(snapshot)
+    preserve_active_prefixes = ("http_5xx:", "http_slow:") if source_failed else ()
+    if database_failed:
+        database_prefixes = ("outbox_", "support_", "reconciliation_")
+        snapshot_alerts = [
+            signal for signal in snapshot_alerts
+            if not signal.key.startswith(database_prefixes)
+        ]
+        preserve_active_prefixes += database_prefixes
+    signals.extend(snapshot_alerts)
     events = run_cycle(
         signals, state_file=args.state_file, now=now,
         transport=settings.ops_alert_transport, test_sink=args.test_sink,
-        preserve_active_prefixes=("http_5xx:", "http_slow:") if source_failed else (),
+        preserve_active_prefixes=preserve_active_prefixes,
     )
     print(json.dumps({"active": len(signals), "transitions": len(events)}, sort_keys=True))
 
