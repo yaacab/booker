@@ -148,6 +148,96 @@ test("площадка сохраняет сумму и повторяет от�
     .toEqual([bookingId]);
 });
 
+test("гостевая ссылка подборки прекращает показы после отзыва", async ({ page, request }) => {
+  test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  const owner = await register(request, `share-owner-${suffix}@booker.test`, "Владелец подборки");
+  const outsider = await register(request, `share-outsider-${suffix}@booker.test`, "Гость");
+  const ownerOrg = await postJson<{ id: string }>(request, "/orgs", owner.token, {
+    name: `E2E подборка ${suffix}`, kind: "customer",
+  });
+  const outsiderOrg = await postJson<{ id: string }>(request, "/orgs", outsider.token, {
+    name: `E2E гость ${suffix}`, kind: "customer",
+  });
+  const supplier = await register(request, `share-supplier-${suffix}@booker.test`, "Артист подборки");
+  const supplierOrg = await postJson<{ id: string }>(request, "/orgs", supplier.token, {
+    name: `E2E артисты ${suffix}`, kind: "artist",
+  });
+  const favoriteIds: string[] = [];
+  for (const name of ["Открытый артист Альфа", "Открытый артист Бета"]) {
+    const artist = await postJson<{ id: string }>(request, "/artists", supplier.token, {
+      organization_id: supplierOrg.id, name: `${name} ${suffix}`, category: "dj",
+    }, supplierOrg.id);
+    await postJson(request, "/slots", supplier.token, {
+      resource_type: "artist", resource_id: artist.id,
+      starts_at: new Date(Date.now() + 40 * 86_400_000).toISOString(),
+      ends_at: new Date(Date.now() + 40 * 86_400_000 + 4 * 3_600_000).toISOString(),
+    }, supplierOrg.id);
+    await postJson(request, `/artists/${artist.id}/tariffs`, supplier.token,
+      { title: "Выступление", honorarium_rub: 45000 }, supplierOrg.id);
+    await postJson(request, "/admin/verifications", (await login(request, DEMO_ACCOUNTS.admin)).token, {
+      target_type: "artist", target_id: artist.id, approve: true, notes: "Synthetic share fixture",
+    });
+    const published = await request.put(`${API_BASE}/artists/${artist.id}/publication-evidence`, {
+      headers: { Authorization: `Bearer ${supplier.token}`, "X-Booker-Org": supplierOrg.id, "Content-Type": "application/json" },
+      data: { media_url: "/design/puzzle-dj.png", media_source_url: "/design/puzzle-dj.png",
+        media_rights_status: "owned", rights_attested: true,
+        calendar_confirmed_through: new Date(Date.now() + 90 * 86_400_000).toISOString() },
+    });
+    expect(published.ok()).toBeTruthy();
+    const enabled = await request.put(`${API_BASE}/artists/${artist.id}/publication`, {
+      headers: { Authorization: `Bearer ${supplier.token}`, "X-Booker-Org": supplierOrg.id, "Content-Type": "application/json" },
+      data: { enabled: true, state_version: 0 },
+    });
+    expect(enabled.ok(), JSON.stringify((await enabled.json()).detail?.reason_codes)).toBeTruthy();
+    const favorite = await postJson<{ id: string }>(request, "/favorites", owner.token, {
+      organization_id: ownerOrg.id, target_type: "artist", target_id: artist.id,
+    }, ownerOrg.id);
+    favoriteIds.push(favorite.id);
+  }
+  const created = await postJson<{ id: string; token: string }>(request, "/shortlists", owner.token, {
+    organization_id: ownerOrg.id, target_type: "artist", title: `E2E гостевая подборка ${suffix}`, favorite_ids: favoriteIds,
+  }, ownerOrg.id);
+  const sharedUrl = `/s/${created.token}`;
+  const cards = page.locator(".shared-profile-card");
+  async function loadShare(status: number, first = false) {
+    const pending = page.waitForResponse((response) =>
+      response.request().method() === "GET" && response.url() === `${API_BASE}/shared/${created.token}`);
+    if (first) await page.goto(sharedUrl);
+    else await page.reload();
+    const response = await pending;
+    expect(response.status()).toBe(status);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    expect(response.request().headers().authorization).toBeUndefined();
+    const payload = await response.json();
+    await expect(cards).toHaveCount(status === 200 ? 2 : 0);
+    for (const value of [owner.user_id, ownerOrg.id, "Владелец подборки", `E2E подборка ${suffix}`, "share-owner-", "+79000000000"]) {
+      expect(JSON.stringify(payload).includes(value)).toBe(false);
+      await expect(page.getByText(value, { exact: false })).toHaveCount(0);
+    }
+  }
+  await loadShare(200, true);
+  await expect(page.getByRole("heading", { name: new RegExp(`E2E гостевая подборка ${suffix}`) })).toBeVisible();
+  for (const name of ["Открытый артист Альфа", "Открытый артист Бета"]) {
+    await expect(page.getByRole("heading", { name: new RegExp(`${name} ${suffix}`) })).toBeVisible();
+  }
+
+  const outsiderRevoke = await request.post(`${API_BASE}/shortlists/${created.id}/revoke`, {
+    headers: { Authorization: `Bearer ${outsider.token}`, "X-Booker-Org": outsiderOrg.id },
+  });
+  expect(outsiderRevoke.status()).toBe(404);
+  await loadShare(200);
+  await expect(page.getByRole("heading", { name: new RegExp(`E2E гостевая подборка ${suffix}`) })).toBeVisible();
+
+  const ownerRevoke = await request.post(`${API_BASE}/shortlists/${created.id}/revoke`, {
+    headers: { Authorization: `Bearer ${owner.token}`, "X-Booker-Org": ownerOrg.id },
+  });
+  expect(ownerRevoke.ok()).toBeTruthy();
+  await loadShare(404);
+  await expect(page.getByRole("heading", { name: "Подборка недоступна" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: new RegExp(`Открытый артист .* ${suffix}`) })).toHaveCount(0);
+});
+
 test("студия события и каталог доступны", async ({ page }) => {
   await page.goto("/events/new");
   await expect(page.getByRole("navigation", { name: "Части события" })).toBeVisible();
