@@ -11,11 +11,16 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import signal
 import socket
+import time
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+
+
+STAGING_STATE_DIR = Path("/tmp/booker-staging")
 
 
 PRODUCTION_HOSTS = frozenset(
@@ -356,7 +361,7 @@ def collect_secret_values(env: dict[str, str]) -> list[str]:
 
 def check_web_build_stamp(next_dir: str, expected_sha: str) -> CheckResult:
     """Refuse unknown .next without matching SHA stamp under /tmp/booker-staging."""
-    stamp_path = Path("/tmp/booker-staging/web-build.sha")
+    stamp_path = STAGING_STATE_DIR / "web-build.sha"
     if not os.path.isdir(next_dir):
         return CheckResult(True, "web_build_absent", "no .next — build required")
     if not stamp_path.is_file():
@@ -376,7 +381,7 @@ def check_web_build_stamp(next_dir: str, expected_sha: str) -> CheckResult:
 
 
 def write_web_build_stamp(sha: str) -> Path:
-    dest = Path("/tmp/booker-staging")
+    dest = STAGING_STATE_DIR
     dest.mkdir(parents=True, mode=0o700, exist_ok=True)
     stamp = dest / "web-build.sha"
     stamp.write_text(sha.strip() + "\n", encoding="utf-8")
@@ -387,20 +392,61 @@ def write_web_build_stamp(sha: str) -> Path:
     return stamp
 
 
-def pid_owned_by_booker_staging(pid: int, expected_tokens: tuple[str, ...] = ("booker", "uvicorn", "next")) -> bool:
-    """True only if /proc/<pid>/cmdline looks like our staging app."""
-    cmdline_path = f"/proc/{pid}/cmdline"
+def pid_owned_by_booker_staging(
+    pid: int, role: str, root: Path, proc_root: Path = Path("/proc")
+) -> bool:
+    if type(pid) is not int or pid <= 1 or role not in {"api", "web"}:
+        return False
+
+    process = proc_root / str(pid)
     try:
-        raw = Path(cmdline_path).read_bytes()
-    except (OSError, FileNotFoundError):
+        if (process / "cwd").resolve(strict=True) != (root / "apps" / role).resolve(strict=True):
+            return False
+        command = (process / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        executable = os.path.basename(command[0])
+        if role == "api":
+            matches = (
+                re.fullmatch(rb"python(?:3(?:\.\d+)?)?", executable)
+                and command[1:4] == [b"-m", b"uvicorn", b"booker_api.main:app"]
+            )
+        else:
+            matches = command == [b"npm run start"] or (
+                executable == b"npm" and command[1:3] == [b"run", b"start"]
+            )
+        if not matches:
+            return False
+        prefix = b"BOOKER_STAGING_PROCESS_ROLE="
+        markers = [
+            entry for entry in (process / "environ").read_bytes().split(b"\0")
+            if entry.startswith(prefix)
+        ]
+        return markers == [prefix + role.encode("ascii")]
+    except (OSError, RuntimeError):
         return False
-    text = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").lower()
-    if not text.strip():
+
+
+def stop_booker_staging_pid(pid: int, role: str, root: Path) -> bool:
+    """Pin the process before checking ownership so PID reuse cannot redirect signals."""
+    if pid <= 1 or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
         return False
-    # Must look like our stack; refuse killing unrelated PIDs from stale pidfiles
-    has_stack = any(tok in text for tok in expected_tokens)
-    staging_hint = "booker" in text or "staging" in text or "uvicorn" in text or "next-server" in text or "next" in text
-    return has_stack and staging_hint
+    try:
+        fd = os.pidfd_open(pid)
+    except (OSError, OverflowError):
+        return False
+    try:
+        if not pid_owned_by_booker_staging(pid, role, root):
+            return False
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        time.sleep(1)
+        if pid_owned_by_booker_staging(pid, role, root):
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        return True
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 
 def run_checks(env: dict[str, str]) -> list[CheckResult]:
