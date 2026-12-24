@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
 
+from booker_api import ops_monitor
 from booker_api.config import settings
 from booker_api.models import (
     EmailOutbox,
@@ -164,6 +166,74 @@ def test_evidence_age_and_state_cooldown_recovery(tmp_path):
     assert second == []
     assert [event["state"] for event in recovered] == ["recovered"]
     assert state.stat().st_mode & 0o777 == 0o600
+
+
+def test_http_alert_stays_active_when_journal_is_unreadable(
+    tmp_path, monkeypatch, capsys, SessionLocal,
+):
+    state = tmp_path / "ops-state.json"
+    sink = tmp_path / "alerts.jsonl"
+    journal = tmp_path / "http-journal.jsonl"
+    monkeypatch.setattr("booker_api.ops_monitor.settings.runtime_env", "test")
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_http_5xx_threshold", 1)
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_slow_count_threshold", 1)
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_alert_transport", "test_file")
+    journal.write_text(
+        'BOOKER_HTTP_METRIC {"route":"/synthetic","status":503,"latency_ms":9999}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("booker_api.db.SessionLocal", SessionLocal)
+    monkeypatch.setattr("booker_api.main.app", SimpleNamespace(routes=[SimpleNamespace(path="/synthetic")]))
+    command = [
+        "ops_monitor",
+        "--journal-file", str(journal),
+        "--backup-dir", str(tmp_path / "missing-backups"),
+        "--state-file", str(state),
+        "--test-sink", str(sink),
+    ]
+
+    def cycle():
+        monkeypatch.setattr(sys, "argv", command)
+        ops_monitor.main()
+        return json.loads(capsys.readouterr().out)
+
+    first = cycle()
+    assert first["transitions"] >= 1
+    http_keys = {"http_5xx:/synthetic", "http_slow:/synthetic"}
+    first_http_events = [
+        json.loads(line) for line in sink.read_text().splitlines()
+        if json.loads(line)["key"] in http_keys
+    ]
+    assert {event["key"] for event in first_http_events if event["state"] == "firing"} == http_keys
+
+    journal.unlink()
+    unreadable = cycle()
+    assert unreadable["transitions"] >= 1
+    assert any(json.loads(line)["key"] == "monitor_http_source_failed"
+               and json.loads(line)["severity"] == "critical" for line in sink.read_text().splitlines())
+    state_after_source_error = json.loads(state.read_text(encoding="utf-8"))
+    assert all(state_after_source_error["alerts"][key]["active"] is True for key in http_keys)
+    http_events_after_source_error = [
+        json.loads(line) for line in sink.read_text().splitlines()
+        if json.loads(line)["key"] in http_keys
+    ]
+    assert {event["state"] for event in http_events_after_source_error} == {"firing"}
+
+    journal.write_text("", encoding="utf-8")
+    cleared = cycle()
+    events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert cleared["transitions"] >= 1
+    assert all(
+        sum(event["key"] == key and event["state"] == "recovered" for event in events) == 1
+        for key in http_keys
+    )
+    journal.unlink()
+    cycle()
+    events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert all(
+        sum(event["key"] == key and event["state"] == "recovered" for event in events) == 1
+        for key in http_keys
+    )
 
 
 def test_test_sink_is_local_only_and_no_public_ops_route(client, tmp_path, monkeypatch):
