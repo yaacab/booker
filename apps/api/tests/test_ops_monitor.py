@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from booker_api import ops_monitor
 from booker_api.config import settings
@@ -234,6 +235,114 @@ def test_http_alert_stays_active_when_journal_is_unreadable(
         sum(event["key"] == key and event["state"] == "recovered" for event in events) == 1
         for key in http_keys
     )
+
+
+def test_database_alerts_stay_active_when_database_is_unreadable(
+    tmp_path, monkeypatch, capsys, SessionLocal,
+):
+    state = tmp_path / "ops-state.json"
+    sink = tmp_path / "alerts.jsonl"
+    journal = tmp_path / "http-journal.jsonl"
+    monkeypatch.setattr("booker_api.ops_monitor.settings.runtime_env", "test")
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_alert_transport", "test_file")
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_http_5xx_threshold", 1)
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_outbox_backlog_threshold", 1)
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_expect_reconciliation", True)
+    monkeypatch.setattr("booker_api.db.SessionLocal", SessionLocal)
+    monkeypatch.setattr("booker_api.main.app", SimpleNamespace(routes=[SimpleNamespace(path="/synthetic")]))
+    journal.write_text(
+        'BOOKER_HTTP_METRIC {"route":"/synthetic","status":503,"latency_ms":1}\n',
+        encoding="utf-8",
+    )
+
+    active_snapshot = {
+        "outbox_backlog": 1,
+        "outbox_oldest_seconds": 0,
+        "outbox_repeat_failures": 1,
+        "support_email_uncertain": 1,
+        "reconciliation_open": 1,
+        "reconciliation_failed_runs": 1,
+        "reconciliation_last_completed_age_seconds": 0,
+        "support_overdue_unanswered": 1,
+        "support_without_eligible_staff": 1,
+        "support_sla_calendar_unavailable": 1,
+    }
+    cleared_snapshot = {
+        "outbox_backlog": 0,
+        "outbox_oldest_seconds": 0,
+        "outbox_repeat_failures": 0,
+        "support_email_uncertain": 0,
+        "reconciliation_open": 0,
+        "reconciliation_failed_runs": 0,
+        "reconciliation_last_completed_age_seconds": 0,
+        "support_overdue_unanswered": 0,
+        "support_without_eligible_staff": 0,
+        "support_sla_calendar_unavailable": 0,
+    }
+    snapshots = iter((active_snapshot, SQLAlchemyError("synthetic database unavailable"), cleared_snapshot))
+
+    def database_snapshot_for_cycle(_db, _now):
+        snapshot = next(snapshots)
+        if isinstance(snapshot, Exception):
+            raise snapshot
+        return snapshot
+
+    monkeypatch.setattr(ops_monitor, "database_snapshot", database_snapshot_for_cycle)
+    command = [
+        "ops_monitor",
+        "--journal-file", str(journal),
+        "--backup-dir", str(tmp_path / "missing-backups"),
+        "--state-file", str(state),
+        "--test-sink", str(sink),
+    ]
+
+    def cycle():
+        monkeypatch.setattr(sys, "argv", command)
+        ops_monitor.main()
+        return json.loads(capsys.readouterr().out)
+
+    first = cycle()
+    assert first["transitions"] >= 1
+    database_keys = {
+        "outbox_backlog",
+        "outbox_repeat_failure",
+        "support_email_uncertain",
+        "reconciliation_mismatch",
+        "reconciliation_run_failed",
+        "support_overdue_unanswered",
+        "support_without_eligible_staff",
+        "support_sla_calendar_unavailable",
+    }
+    http_and_evidence_keys = {
+        "http_5xx:/synthetic",
+        "backup_evidence_missing",
+        "backup_stale",
+        "restore_stale",
+    }
+    first_events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert {event["key"] for event in first_events if event["state"] == "firing"} >= (
+        database_keys | http_and_evidence_keys
+    )
+
+    database_unavailable = cycle()
+    assert database_unavailable["transitions"] == 1
+    after_database_failure = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert after_database_failure[len(first_events):] == [
+        next(event for event in after_database_failure if event["key"] == "monitor_database_failed")
+    ]
+    state_after_database_failure = json.loads(state.read_text(encoding="utf-8"))["alerts"]
+    assert all(state_after_database_failure[key]["active"] is True for key in database_keys)
+    assert all(state_after_database_failure[key]["active"] is True for key in http_and_evidence_keys)
+    assert "reconciliation_stale" not in state_after_database_failure
+
+    recovered = cycle()
+    assert recovered["transitions"] >= 1
+    all_events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert all(
+        sum(event["key"] == key and event["state"] == "recovered" for event in all_events) == 1
+        for key in database_keys
+    )
+    assert not any(event["key"] == "reconciliation_stale" for event in all_events)
 
 
 def test_test_sink_is_local_only_and_no_public_ops_route(client, tmp_path, monkeypatch):
