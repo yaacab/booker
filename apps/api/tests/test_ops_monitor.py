@@ -158,6 +158,18 @@ def test_evidence_age_and_state_cooldown_recovery(tmp_path):
     snapshot = evidence_snapshot(tmp_path, now)
     keys = {signal.key for signal in snapshot_signals(snapshot)}
     assert {"backup_evidence_missing", "backup_stale", "restore_stale"} <= keys
+    invalid_evidence = tmp_path / "invalid-evidence"
+    invalid_evidence.mkdir()
+    (invalid_evidence / ".ops-backup.json").write_text("{invalid", encoding="utf-8")
+    (invalid_evidence / ".ops-restore.json").write_text(
+        json.dumps({"kind": "restore", "version": 2, "status": "ok", "at": "invalid"}),
+        encoding="utf-8",
+    )
+    invalid_snapshot = evidence_snapshot(invalid_evidence, now)
+    assert invalid_snapshot["backup_status"] == "invalid"
+    assert invalid_snapshot["restore_status"] == "invalid"
+    invalid_keys = {signal.key for signal in snapshot_signals(invalid_snapshot)}
+    assert {"backup_failed", "restore_failed"} <= invalid_keys
     state = tmp_path / "ops-state.json"
     signal = [Signal("backup_stale", "critical", 1)]
     first = run_cycle(signal, state_file=state, now=now)
@@ -343,6 +355,128 @@ def test_database_alerts_stay_active_when_database_is_unreadable(
         for key in database_keys
     )
     assert not any(event["key"] == "reconciliation_stale" for event in all_events)
+
+
+def test_evidence_alerts_stay_active_when_snapshot_is_unreadable(
+    tmp_path, monkeypatch, capsys, SessionLocal,
+):
+    state = tmp_path / "ops-state.json"
+    sink = tmp_path / "alerts.jsonl"
+    journal = tmp_path / "http-journal.jsonl"
+    monkeypatch.setattr("booker_api.ops_monitor.settings.runtime_env", "test")
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_alert_transport", "test_file")
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_http_5xx_threshold", 1)
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_outbox_backlog_threshold", 1)
+    monkeypatch.setattr("booker_api.ops_monitor.settings.ops_expect_reconciliation", True)
+    monkeypatch.setattr("booker_api.db.SessionLocal", SessionLocal)
+    monkeypatch.setattr("booker_api.main.app", SimpleNamespace(routes=[SimpleNamespace(path="/synthetic")]))
+    monkeypatch.setattr(
+        ops_monitor,
+        "database_snapshot",
+        lambda _db, _now: {
+            "outbox_backlog": 1,
+            "outbox_oldest_seconds": 0,
+            "outbox_repeat_failures": 0,
+            "support_email_uncertain": 0,
+            "reconciliation_open": 1,
+            "reconciliation_failed_runs": 0,
+            "reconciliation_last_completed_age_seconds": 0,
+            "support_overdue_unanswered": 0,
+            "support_without_eligible_staff": 0,
+            "support_sla_calendar_unavailable": 0,
+        },
+    )
+    journal.write_text(
+        'BOOKER_HTTP_METRIC {"route":"/synthetic","status":503,"latency_ms":1}\n',
+        encoding="utf-8",
+    )
+    active_evidence = {
+        "backup_status": "failed",
+        "backup_last_attempt_age_seconds": 0,
+        "backup_archive_age_seconds": 0,
+        "backup_binding": "mismatch",
+        "backup_unbound_archive": 1,
+        "db_engine_mismatch": 1,
+        "restore_status": "failed",
+        "restore_age_seconds": 0,
+        "restore_mismatch": 1,
+        "backup_not_restored": 1,
+    }
+    cleared_evidence = {
+        "backup_status": "ok",
+        "backup_last_attempt_age_seconds": 0,
+        "backup_archive_age_seconds": 0,
+        "backup_binding": "ok",
+        "backup_unbound_archive": 0,
+        "db_engine_mismatch": 0,
+        "restore_status": "ok",
+        "restore_age_seconds": 0,
+        "restore_mismatch": 0,
+        "backup_not_restored": 0,
+    }
+    evidence_results = iter((active_evidence, OSError("synthetic evidence read failure"), cleared_evidence))
+
+    def evidence_snapshot_for_cycle(_backup_dir, _now):
+        result = next(evidence_results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(ops_monitor, "evidence_snapshot", evidence_snapshot_for_cycle)
+    command = [
+        "ops_monitor",
+        "--journal-file", str(journal),
+        "--backup-dir", str(tmp_path / "synthetic-backups"),
+        "--state-file", str(state),
+        "--test-sink", str(sink),
+    ]
+
+    def cycle():
+        monkeypatch.setattr(sys, "argv", command)
+        ops_monitor.main()
+        return json.loads(capsys.readouterr().out)
+
+    first = cycle()
+    assert first["transitions"] >= 1
+    evidence_keys = {
+        "backup_failed",
+        "backup_archive_mismatch",
+        "backup_unbound_archive",
+        "db_engine_mismatch",
+        "restore_failed",
+        "restore_mismatch",
+        "backup_not_restored",
+    }
+    independent_keys = {
+        "http_5xx:/synthetic",
+        "outbox_backlog",
+        "reconciliation_mismatch",
+    }
+    first_events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert {event["key"] for event in first_events if event["state"] == "firing"} >= (
+        evidence_keys | independent_keys
+    )
+
+    evidence_unavailable = cycle()
+    assert evidence_unavailable["transitions"] == 1
+    after_evidence_failure = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert after_evidence_failure[len(first_events):] == [
+        next(event for event in after_evidence_failure if event["key"] == "monitor_backup_source_failed")
+    ]
+    state_after_evidence_failure = json.loads(state.read_text(encoding="utf-8"))["alerts"]
+    assert all(state_after_evidence_failure[key]["active"] is True for key in evidence_keys)
+    assert all(state_after_evidence_failure[key]["active"] is True for key in independent_keys)
+    assert "backup_stale" not in state_after_evidence_failure
+    assert "restore_stale" not in state_after_evidence_failure
+
+    recovered = cycle()
+    assert recovered["transitions"] >= 1
+    all_events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert all(
+        sum(event["key"] == key and event["state"] == "recovered" for event in all_events) == 1
+        for key in evidence_keys
+    )
+    assert not any(event["key"] in {"backup_stale", "restore_stale"} for event in all_events)
 
 
 def test_test_sink_is_local_only_and_no_public_ops_route(client, tmp_path, monkeypatch):

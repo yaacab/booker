@@ -459,9 +459,11 @@ def main() -> None:
         snapshot = {}
         database_failed = True
         signals.append(Signal("monitor_database_failed", "critical", 1))
+    evidence_failed = False
     try:
         snapshot.update(evidence_snapshot(args.backup_dir, now))
     except OSError:
+        evidence_failed = True
         signals.append(Signal("monitor_backup_source_failed", "critical", 1))
     snapshot_alerts = snapshot_signals(snapshot)
     preserve_active_prefixes = ("http_5xx:", "http_slow:") if source_failed else ()
@@ -472,6 +474,13 @@ def main() -> None:
             if not signal.key.startswith(database_prefixes)
         ]
         preserve_active_prefixes += database_prefixes
+    if evidence_failed:
+        evidence_prefixes = ("backup_", "restore_", "db_engine_mismatch")
+        snapshot_alerts = [
+            signal for signal in snapshot_alerts
+            if not signal.key.startswith(evidence_prefixes)
+        ]
+        preserve_active_prefixes += evidence_prefixes
     signals.extend(snapshot_alerts)
     events = run_cycle(
         signals, state_file=args.state_file, now=now,
