@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { API_BASE, apiHealth, injectSession, seedRequestAwaitingOffer, DEMO_ACCOUNTS, fetchMe, login, postJson, register } from "./helpers";
+import { API_BASE, apiHealth, injectSession, seedRequestAwaitingOffer, seedCrossRoleEvent, DEMO_ACCOUNTS, fetchMe, login, postJson, register } from "./helpers";
 
 test("главная: бренд и поиск", async ({ page }) => {
   await page.goto("/");
@@ -94,6 +94,51 @@ test("артист сохраняет сумму и повторяет отпр�
   expect(deal.ok()).toBeTruthy();
   expect((await deal.json()).quote.honorarium_rub).toBe(43210);
   await expect(page.getByRole("tab", { name: "Условия" })).toBeVisible();
+});
+
+test("площадка сохраняет сумму и повторяет отправку оффера после 503", async ({ page, request }) => {
+  test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const seed = await seedCrossRoleEvent(request);
+  await injectSession(page, seed.venue.token, seed.venue.orgId);
+  const endpoint = `/requests/${seed.venueRequestId}/offers`;
+  let intercepted = false;
+  await page.route(`**${endpoint}`, async (route) => {
+    if (intercepted || route.request().method() !== "POST") return route.fallback();
+    intercepted = true;
+    await route.fulfill({ status: 503, json: { detail: "private upstream detail" } });
+  });
+
+  await page.goto("/cabinet/venue/requests");
+  await page.getByRole("list", { name: "Выбор заявки" })
+    .getByRole("button", { name: new RegExp(seed.eventTitle) }).click();
+  const inbox = page.getByTestId("performer-requests-inbox");
+  const amount = inbox.getByRole("spinbutton", { name: /Сумма вашего предложения/ });
+  const send = inbox.getByRole("button", { name: "Создать предложение" });
+  await amount.fill("87654");
+  const failed = page.waitForResponse((response) =>
+    response.url().endsWith(endpoint) && response.request().method() === "POST");
+  await send.click();
+  expect((await failed).status()).toBe(503);
+  await expect(inbox).toBeVisible();
+  await expect(inbox.getByRole("alert")).toHaveText("Не удалось создать предложение. Попробуйте ещё раз.");
+  await expect(inbox.getByText("private upstream detail")).toHaveCount(0);
+  await expect(amount).toHaveValue("87654");
+  await expect(send).toBeEnabled();
+
+  const retried = page.waitForResponse((response) =>
+    response.url().endsWith(endpoint) && response.request().method() === "POST");
+  await send.click();
+  const response = await retried;
+  expect(response.ok()).toBeTruthy();
+  expect(response.request().postDataJSON().honorarium_rub).toBe(87654);
+  await expect(page).toHaveURL(/\/deals\/[^/]+$/);
+  const bookingId = new URL(page.url()).pathname.split("/").pop();
+  const deals = await request.get(`${API_BASE}/deal-room/${bookingId}`, {
+    headers: { Authorization: `Bearer ${seed.venue.token}` },
+  });
+  expect(deals.ok()).toBeTruthy();
+  expect((await deals.json()).quote.honorarium_rub).toBe(87654);
 });
 
 test("студия события и каталог доступны", async ({ page }) => {

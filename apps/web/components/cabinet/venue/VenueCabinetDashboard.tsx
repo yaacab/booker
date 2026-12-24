@@ -32,7 +32,7 @@ const SECTION_COPY = {
 } as const;
 
 export function VenueCabinetDashboard({ section = "home" }: { section?: VenueCabinetSection }) {
-  const { ready, error, email, orgName, orgId, role, newRequests, awaitingResponse, expiringOffers, activeHolds, upcomingEvents, calendarConflicts, profileIncomplete, profileCompleteness, halls, venueId, bookingStats, requestCount, requests, offerBusy, sendOffer, reload } = useVenueCabinetData();
+  const { ready, error, email, orgName, orgId, role, newRequests, awaitingResponse, expiringOffers, activeHolds, upcomingEvents, calendarConflicts, profileIncomplete, profileCompleteness, halls, venueId, bookingStats, requestCount, requests, offerBusy, offerError, sendOffer, reload } = useVenueCabinetData();
   const [calendarRevision, setCalendarRevision] = useState(0);
   const realHalls = halls.filter(hall => hall.resource_type === "hall");
   const [title, subtitle] = SECTION_COPY[section];
@@ -49,13 +49,13 @@ export function VenueCabinetDashboard({ section = "home" }: { section?: VenueCab
       { label: "Бронирования", value: bookingStats.total }, { label: "Подтверждено", value: bookingStats.confirmed }, { label: "Ближайшие события", value: bookingStats.upcoming }, { label: "Заявки", value: requestCount },
     ] : undefined}
     lead={section === "calendar" ? <>{venueId ? <VenueMonthCalendar key={calendarRevision} venueId={venueId} hallNames={realHalls.map(hall => hall.label)} /> : <div className="workspace-soft-empty"><h2>Ваш календарь начинается с площадки</h2><p>Создайте площадку и добавьте залы, чтобы открыть свободные даты.</p></div>}{calendarSetup}</>
-      : section === "requests" ? <RequestsInboxWidget requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+      : section === "requests" ? <RequestsInboxWidget offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
         : section === "halls" ? venueId ? <VenueHallsPanel venueId={venueId} venueName={orgName} role={role} /> : <div className="workspace-soft-empty"><h2>Сначала создайте площадку</h2><p>После этого вы сможете добавить залы и открыть свободные даты.</p>{calendarSetup}</div>
           : section === "stats" ? <VenueStatsWidget stats={bookingStats} requestCount={requestCount} />
-            : <div className="workspace-overview-grid"><UpcomingPerformancesWidget bookings={upcomingEvents} title="Ближайшие события" />{profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <VenueOnboardingWidget hasHalls={realHalls.length > 0} profileComplete={!profileIncomplete} hasRequests={newRequests.length + awaitingResponse.length > 0} />}</div>}
+            : <div className="workspace-overview-grid">{offerError && <p role="alert">{offerError.message}</p>}<UpcomingPerformancesWidget bookings={upcomingEvents} title="Ближайшие события" />{profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <VenueOnboardingWidget hasHalls={realHalls.length > 0} profileComplete={!profileIncomplete} hasRequests={newRequests.length + awaitingResponse.length > 0} />}</div>}
     footer={orgId ? <details className="workspace-disclosure workspace-settings" id="supply-settings"><summary>Настройки площадки, календаря и услуг <span aria-hidden="true">＋</span></summary><SupplyCabinetSection orgId={orgId} role={role} /></details> : null}
   >
-    {section === "home" ? <div className="cabinet-zone-grid workspace-secondary-grid"><NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} /><VenueHallsWidget halls={halls} role={role} onChanged={() => void reload()} />{orgId ? <ReputationWidget orgId={orgId} accent="venue" /> : null}</div> : null}
+    {section === "home" ? <div className="cabinet-zone-grid workspace-secondary-grid">{offerError && <p role="alert">{offerError.message}</p>}<NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} /><VenueHallsWidget halls={halls} role={role} onChanged={() => void reload()} />{orgId ? <ReputationWidget orgId={orgId} accent="venue" /> : null}</div> : null}
     {(section === "home" || section === "requests") && (awaitingResponse.length > 0 || activeHolds.length > 0 || expiringOffers.length > 0) ? <div className="cabinet-zone-grid workspace-secondary-grid">
       {awaitingResponse.length > 0 ? <AwaitingResponseWidget deals={awaitingResponse} /> : null}{activeHolds.length > 0 ? <HoldsWidget holds={activeHolds} /> : null}{expiringOffers.length > 0 ? <ExpiringOffersWidget deals={expiringOffers} /> : null}
     </div> : null}
