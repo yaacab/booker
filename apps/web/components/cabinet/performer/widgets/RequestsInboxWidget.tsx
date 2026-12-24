@@ -14,7 +14,8 @@ function requestGroup(request: PerformerRequest): Filter {
   return request.offer_id || request.booking_id ? "progress" : "new";
 }
 
-export function RequestsInboxWidget({ requests, role, offerBusy, onSendOffer }: {
+export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onSendOffer }: {
+  offerError?: { requestId: string; message: string } | null;
   requests: PerformerRequest[]; role: string; offerBusy: string | null; onSendOffer: (item: PerformerRequest, amount: number) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
@@ -70,6 +71,7 @@ export function RequestsInboxWidget({ requests, role, offerBusy, onSendOffer }: 
                 return <form className="request-offer-form" onSubmit={(e) => { e.preventDefault(); if (valid) onSendOffer(selected, amount); }}>
                   <label>Сумма вашего предложения, ₽<input inputMode="numeric" type="number" min={1} step={1} required value={raw} onChange={(e) => setAmounts((m) => ({ ...m, [selected.id]: e.target.value }))} aria-describedby={`${detailId}-offer-hint`} /></label>
                   <p id={`${detailId}-offer-hint`} className="timeline">{!valid && raw !== "" ? "Сумма должна быть больше нуля." : overBudget ? `Выше бюджета заказчика (до ${money(selected.budget_rub!)}) — объясните в сообщении, что входит в цену.` : "Комиссию платформы и итог для заказчика посчитает сервер: первая сделка заказчика — без комиссии."}</p>
+                  {offerError?.requestId === selected.id && <p role="alert">{offerError.message}</p>}
                   <button type="submit" disabled={!valid || offerBusy === selected.id}>{offerBusy === selected.id ? "Отправляем…" : "Создать предложение"}<CabinetIcon name="arrow" /></button>
                 </form>;
               })()
