@@ -78,6 +78,8 @@ jobs:
           PY
       - name: Run all marked PostgreSQL integration tests
         working-directory: apps/api
+        env:
+          POSTGRES_SERVICE_CONTAINER_ID: ${{ job.services.postgres.id }}
         run: >-
           python -m pytest -q --strict-markers -m postgres_integration
           --junitxml="$RUNNER_TEMP/postgres-marked.xml"
