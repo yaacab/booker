@@ -355,7 +355,7 @@ export default async function SearchPage({
           ) : null}
           {artistPage && (cursor || nextCursor) ? (
             <nav aria-label="Страницы каталога" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
-              {cursor ? (error ? <a className="btn secondary" href={pageHref()}>К началу выдачи</a> : <a className="btn secondary" href={pageHref()}>К началу выдачи</a>) : null}
+              {cursor ? <a className="btn secondary" href={pageHref()}>К началу выдачи</a> : null}
               {nextCursor && !error ? <a className="btn" href={pageHref(nextCursor)}>Следующие варианты</a> : null}
             </nav>
           ) : null}
