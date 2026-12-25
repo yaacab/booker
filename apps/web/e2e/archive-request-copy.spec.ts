@@ -7,7 +7,7 @@ import {
   seedCrossRoleEvent,
 } from "./helpers";
 
-test("archived request without offer or booking explains that owner and viewer cannot reply", async ({
+test("archive request copy preserves linked and active states for owner and viewer", async ({
   page,
   request,
 }) => {
@@ -29,23 +29,55 @@ test("archived request without offer or booking explains that owner and viewer c
     ctx.venue.orgId,
   );
 
-  await page.route((url) => new URL(url).origin === new URL(API_BASE).origin && new URL(url).pathname === "/requests", async (route) => {
+  const apiOrigin = new URL(API_BASE).origin;
+  await page.route((url) => {
+    const parsed = new URL(url);
+    return parsed.origin === apiOrigin && parsed.pathname === "/requests";
+  }, async (route) => {
     const response = await route.fetch();
     const payload = await response.json() as { items: Array<Record<string, unknown>> };
     const source = payload.items.find((item) => item.id === ctx.artistRequestId || item.id === ctx.venueRequestId);
+    if (!source) throw new Error("Synthetic API request was not returned to its supplier organization");
     expect(source?.status).toBe("RequestSent");
+    const requestId = String(source.id);
+    const mockedItem = (
+      suffix: string,
+      status: string,
+      eventTitle: string,
+      offerId: string | null,
+      bookingId: string | null,
+    ) => ({
+      ...source,
+      id: `${requestId}-${suffix}`,
+      status,
+      event_title: eventTitle,
+      event_date: ctx.eventDate,
+      offer_id: offerId,
+      booking_id: bookingId,
+      slot_id: null,
+    });
+    // The API fixture creates real RequestSent rows; these variants are mocked UI responses only.
     await route.fulfill({
       response,
       json: {
-        items: [{
-          ...source,
-          status: "Cancelled",
-          event_title: ctx.eventTitle,
-          event_date: ctx.eventDate,
-          offer_id: null,
-          booking_id: null,
-          slot_id: null,
-        }],
+        items: [
+          mockedItem("archived-no-links", "Cancelled", ctx.eventTitle, null, null),
+          mockedItem(
+            "archived-booking",
+            "Cancelled",
+            `Архив со сделкой — ${ctx.eventTitle}`,
+            "synthetic-offer-with-booking",
+            "synthetic-booking-id",
+          ),
+          mockedItem(
+            "archived-offer",
+            "Cancelled",
+            `Архив с предложением — ${ctx.eventTitle}`,
+            "synthetic-offer-id",
+            null,
+          ),
+          mockedItem("active", "RequestSent", `Активная заявка — ${ctx.eventTitle}`, null, null),
+        ],
       },
     });
   });
@@ -60,12 +92,37 @@ test("archived request without offer or booking explains that owner and viewer c
       await injectSession(page, subject.token, subject.orgId);
       await page.goto(subject.path);
       const detail = page.getByTestId("performer-requests-inbox");
+      await page.getByRole("list", { name: "Выбор заявки" })
+        .getByRole("button", { name: new RegExp(`^${ctx.eventTitle} \\d`) }).click();
       await expect(detail.getByRole("heading", { name: ctx.eventTitle })).toBeVisible();
       await expect(detail.getByText("Заявка в архиве")).toBeVisible();
       await expect(detail.getByText("Ответить на этот запрос нельзя")).toBeVisible();
       await expect(detail.getByText("Ответьте на запрос")).toHaveCount(0);
       await expect(detail.getByText("Предложения отправляет менеджер")).toHaveCount(0);
       await expect(detail.getByRole("button", { name: "Создать предложение" })).toHaveCount(0);
+
+      const requestList = page.getByRole("list", { name: "Выбор заявки" });
+      const bookingTitle = `Архив со сделкой — ${ctx.eventTitle}`;
+      await requestList.getByRole("button", { name: bookingTitle }).click();
+      await expect(detail.getByText("Обсуждение события")).toBeVisible();
+      await expect(detail.getByRole("link", { name: /Открыть сделку/ })).toHaveAttribute(
+        "href",
+        "/deals/synthetic-booking-id",
+      );
+
+      const offerTitle = `Архив с предложением — ${ctx.eventTitle}`;
+      await requestList.getByRole("button", { name: offerTitle }).click();
+      await expect(detail.getByText("Предложение отправлено")).toBeVisible();
+      await expect(detail.getByText("Заказчик получит ваше предложение и сможет подтвердить условия.")).toBeVisible();
+
+      const activeTitle = `Активная заявка — ${ctx.eventTitle}`;
+      await requestList.getByRole("button", { name: activeTitle }).click();
+      await expect(detail.getByText("Ответьте на запрос")).toBeVisible();
+      if (subject.role.endsWith("owner")) {
+        await expect(detail.getByRole("button", { name: "Создать предложение" })).toBeVisible();
+      } else {
+        await expect(detail.getByText("Предложения отправляет менеджер. Вам доступен просмотр заявки.")).toBeVisible();
+      }
     });
   }
 });
