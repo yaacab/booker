@@ -1,5 +1,13 @@
 from datetime import timedelta
 
+import pytest
+
+from booker_api import publication_eligibility
+from booker_api.models import Artist, Venue
+from booker_api.publication_eligibility import (
+    artist_publication_eligibility,
+    venue_publication_eligibility,
+)
 from booker_api.security import now
 from tests.conftest import auth_header, publish_artist, publish_venue, register
 
@@ -265,6 +273,117 @@ def test_venue_publication_evidence_requires_real_representative(client):
                 path, json=body, headers=auth_header(actor["token"])
             ).status_code == 403
     assert client.get(f"/venues/{venue['id']}").status_code == 404
+
+
+@pytest.mark.parametrize("resource_type", ["artist", "venue"])
+def test_publication_horizon_is_inclusive_and_publication_uses_exact_boundary(
+    client, SessionLocal, monkeypatch, resource_type
+):
+    owner = register(client, f"boundary-{resource_type}@booker.test", "Boundary owner")
+    headers = auth_header(owner["token"])
+    org = client.post(
+        "/orgs",
+        json={"name": f"Boundary {resource_type}", "kind": resource_type},
+        headers=headers,
+    ).json()
+    if resource_type == "artist":
+        profile = client.post(
+            "/artists",
+            json={"organization_id": org["id"], "name": "Boundary Artist", "category": "dj"},
+            headers=headers,
+        ).json()
+        profile_id = profile["id"]
+        starts_at = now() + timedelta(days=45)
+        slot = client.post(
+            "/slots",
+            json={
+                "resource_type": "artist", "resource_id": profile_id,
+                "starts_at": starts_at.isoformat(),
+                "ends_at": (starts_at + timedelta(hours=2)).isoformat(),
+            },
+            headers=headers,
+        )
+        assert slot.status_code == 200, slot.text
+        publish_artist(client, owner, profile_id)
+    else:
+        profile = client.post(
+            "/venues",
+            json={"organization_id": org["id"], "name": "Boundary Venue"},
+            headers=headers,
+        ).json()
+        profile_id = profile["id"]
+        starts_at = now() + timedelta(days=45)
+        slot = client.post(
+            "/slots",
+            json={
+                "resource_type": "hall", "resource_id": profile["hall_id"],
+                "starts_at": starts_at.isoformat(),
+                "ends_at": (starts_at + timedelta(hours=2)).isoformat(),
+            },
+            headers=headers,
+        )
+        assert slot.status_code == 200, slot.text
+        publish_venue(client, owner, profile_id)
+
+    frozen_now = now()
+    monkeypatch.setattr(publication_eligibility, "now", lambda: frozen_now)
+    baseline = frozen_now + timedelta(days=30)
+    with SessionLocal() as db:
+        if resource_type == "artist":
+            row = db.get(Artist, profile_id)
+
+            def eligibility(required):
+                return artist_publication_eligibility(db, row, required_through=required)
+        else:
+            row = db.get(Venue, profile_id)
+
+            def eligibility(required):
+                return venue_publication_eligibility(db, row, required_through=required)
+
+        for required_through in (None, frozen_now + timedelta(days=10), frozen_now + timedelta(days=45)):
+            horizon = max(baseline, required_through) if required_through else baseline
+            row.calendar_confirmed_through = horizon - timedelta(seconds=1)
+            assert eligibility(required_through).checks["calendar_30d"] is False
+            assert eligibility(required_through).eligible is False
+
+            row.calendar_confirmed_through = horizon
+            assert eligibility(required_through).checks["calendar_30d"] is True
+            assert eligibility(required_through).eligible is True
+
+        db.commit()
+
+    publication_path = f"/{resource_type}s/{profile_id}/publication"
+    disabled = client.put(
+        publication_path,
+        json={"enabled": False, "state_version": 1},
+        headers=headers,
+    )
+    assert disabled.status_code == 200, disabled.text
+
+    with SessionLocal() as db:
+        row = db.get(Artist if resource_type == "artist" else Venue, profile_id)
+        row.calendar_confirmed_through = baseline - timedelta(seconds=1)
+        db.commit()
+    blocked = client.put(
+        publication_path,
+        json={"enabled": True, "state_version": 2},
+        headers=headers,
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert "calendar_30d" in blocked.json()["detail"]["reason_codes"]
+
+    with SessionLocal() as db:
+        row = db.get(Artist if resource_type == "artist" else Venue, profile_id)
+        row.calendar_confirmed_through = baseline
+        db.commit()
+    enabled = client.put(
+        publication_path,
+        json={"enabled": True, "state_version": 2},
+        headers=headers,
+    )
+    assert enabled.status_code == 200, enabled.text
+    public_index = client.get("/catalog/public-index").json()
+    assert {"type": resource_type, "id": profile_id} in public_index["items"]
 
 
 def test_busy_only_calendar_cannot_publish_artist(client, SessionLocal):

@@ -407,3 +407,94 @@ def test_page_venue_query_count_is_bounded_for_24_published(client, SessionLocal
     assert len(response.json()["venues"]) == 24
     assert statements <= 25
     print(f"P07 isolated SQLite 24 venues: SQL={statements}, HTTP-ms={elapsed_ms:.2f}")
+
+
+def test_mixed_cursor_pages_preserve_guest_filtered_multi_hall_catalog(
+    client, SessionLocal, engine
+):
+    _seed_artists(client, SessionLocal, 12, published=set(range(12)))
+    _seed_venues(client, SessionLocal, 24)
+    start = now() + timedelta(days=5)
+    with SessionLocal() as db:
+        for index in range(24):
+            hall_id = f"big-hall-{index:03d}"
+            db.add(
+                VenueHall(
+                    id=hall_id,
+                    venue_id=f"venue-{index:03d}",
+                    name="Large",
+                    capacity=200,
+                )
+            )
+            db.add(
+                AvailabilitySlot(
+                    resource_type="hall",
+                    resource_id=hall_id,
+                    starts_at=start,
+                    ends_at=start + timedelta(hours=3),
+                    status="open",
+                )
+            )
+            if index == 11:
+                db.add(
+                    AvailabilitySlot(
+                        resource_type="hall",
+                        resource_id=hall_id,
+                        starts_at=start + timedelta(hours=1),
+                        ends_at=start + timedelta(hours=2),
+                        status="busy",
+                    )
+                )
+        db.commit()
+
+    params = {"guests": 150, "limit": 24}
+    legacy = client.get("/catalog/search", params=params)
+    assert legacy.status_code == 200, legacy.text
+
+    statements_per_page = []
+
+    def count_sql(_conn, _cursor, _statement, _parameters, _context, _executemany):
+        statements_per_page[-1] += 1
+
+    artists = []
+    venues = []
+    page_sizes = []
+    cursor = None
+    event.listen(engine, "before_cursor_execute", count_sql)
+    try:
+        for _ in range(5):
+            statements_per_page.append(0)
+            page_params = {**params, **({"cursor": cursor} if cursor else {})}
+            response = client.get("/catalog/search-page", params=page_params)
+            assert response.status_code == 200, response.text
+            page = response.json()
+            artists.extend(page["items"])
+            venues.extend(page["venues"])
+            page_sizes.append((len(page["items"]), len(page["venues"])))
+            if not page["has_more"]:
+                assert page["next_cursor"] is None
+                break
+            assert page["next_cursor"] and page["next_cursor"] != cursor
+            cursor = page["next_cursor"]
+        else:
+            raise AssertionError("catalog cursor did not terminate")
+    finally:
+        event.remove(engine, "before_cursor_execute", count_sql)
+
+    assert page_sizes == [(12, 12), (0, 11)]
+    assert [item["id"] for item in artists] == [f"artist-{i:03d}" for i in range(12)]
+    assert [item["id"] for item in venues] == [
+        f"venue-{i:03d}" for i in range(24) if i != 11
+    ]
+    assert all(
+        len(venue["matching_halls"]) == 1
+        and venue["matching_halls"][0]["capacity"] == 200
+        for venue in venues
+    )
+    assert max(statements_per_page) <= 25
+    assert {venue["id"]: venue for venue in venues} == {
+        venue["id"]: venue for venue in legacy.json()["venues"]
+    }
+    assert {artist["id"]: artist for artist in artists} == {
+        artist["id"]: artist for artist in legacy.json()["items"]
+    }

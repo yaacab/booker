@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -181,17 +181,26 @@ def revoke_shortlist(
 
 
 @router.get("/shared/{token}")
-def public_shared_shortlist(token: str, db: Session = Depends(get_db)):
+def public_shared_shortlist(token: str, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
     row = db.query(SharedShortlist).filter(SharedShortlist.token == token).one_or_none()
     if not row or row.revoked_at is not None or aware(row.expires_at) <= utcnow():
-        raise HTTPException(404, "Ссылка недоступна")
+        raise HTTPException(
+            404,
+            "Ссылка недоступна",
+            headers={"Cache-Control": "no-store"},
+        )
     public_items = [
         it
         for it in sorted(row.items, key=lambda i: i.sort_order)
         if target_is_public(db, row.target_type, it.target_id)
     ]
     if not public_items:
-        raise HTTPException(404, "Ссылка недоступна")
+        raise HTTPException(
+            404,
+            "Ссылка недоступна",
+            headers={"Cache-Control": "no-store"},
+        )
     # Public payload: no phones, private budget, chat, owner identity
     return {
         "title": row.title,
