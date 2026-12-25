@@ -25,6 +25,7 @@ export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onS
   const sorted = [...requests].sort((a, b) => (b.event_date || "").localeCompare(a.event_date || ""));
   const visible = sorted.filter(request => filter === "all" || requestGroup(request) === filter);
   const selected = visible.find(request => request.id === selectedId) || visible[0];
+  const archived = selected ? requestGroup(selected) === "archive" : false;
   const filters: [Filter, string][] = [["all", "Все"], ["new", "Новые"], ["progress", "В работе"], ["archive", "Архив"]];
 
   return <section className="workspace-inbox" aria-label="Входящие заявки">
@@ -60,10 +61,10 @@ export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onS
             <div><dt>Ваш тариф в каталоге</dt><dd>{selected.honorarium_rub ? money(selected.honorarium_rub) : "не задан"}</dd></div>
             <div><dt>Статус заявки</dt><dd>{STATUS_LABEL[selected.status] || selected.status}</dd></div>
           </dl>
-          <div className="request-detail-note"><CabinetIcon name="request" /><div><strong>{selected.booking_id ? "Обсуждение события" : selected.offer_id ? "Предложение отправлено" : "Ответьте на запрос"}</strong><p>{selected.booking_id ? "Все договорённости, документы и переписка — в комнате сделки." : selected.offer_id ? "Заказчик получит ваше предложение и сможет подтвердить условия." : "Отправьте предложение с выбранной датой и стоимостью. Итоговые условия можно согласовать в комнате сделки."}</p></div></div>
+          <div className="request-detail-note"><CabinetIcon name="request" /><div><strong>{selected.booking_id ? "Обсуждение события" : selected.offer_id ? "Предложение отправлено" : archived ? "Заявка в архиве" : "Ответьте на запрос"}</strong><p>{selected.booking_id ? "Все договорённости, документы и переписка — в комнате сделки." : selected.offer_id ? "Заказчик получит ваше предложение и сможет подтвердить условия." : archived ? "Ответить на этот запрос нельзя: отправка предложения недоступна." : "Отправьте предложение с выбранной датой и стоимостью. Итоговые условия можно согласовать в комнате сделки."}</p></div></div>
           <div className="request-detail-actions">
             {selected.booking_id ? <Link className="btn" href={`/deals/${selected.booking_id}`}>Открыть сделку <CabinetIcon name="arrow" /></Link>
-              : !selected.offer_id && requestGroup(selected) !== "archive" && role !== "viewer" ? (() => {
+              : !selected.offer_id && !archived && role !== "viewer" ? (() => {
                 const raw = amounts[selected.id] ?? (selected.honorarium_rub ? String(selected.honorarium_rub) : "");
                 const amount = Math.floor(Number(raw));
                 const valid = raw !== "" && amount > 0;
@@ -75,7 +76,7 @@ export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onS
                   <button type="submit" disabled={!valid || offerBusy === selected.id}>{offerBusy === selected.id ? "Отправляем…" : "Создать предложение"}<CabinetIcon name="arrow" /></button>
                 </form>;
               })()
-                : !selected.offer_id && role === "viewer" ? <p className="timeline">Предложения отправляет менеджер. Вам доступен просмотр заявки.</p> : null}
+                : !selected.offer_id && role === "viewer" && !archived ? <p className="timeline">Предложения отправляет менеджер. Вам доступен просмотр заявки.</p> : null}
           </div>
         </article> : <div className="request-no-selection"><CabinetIcon name="request" /><h2>Заявки на ваши события</h2><p>Выберите заявку, чтобы посмотреть дату, стоимость и ответить заказчику.</p></div>}
       </div>
