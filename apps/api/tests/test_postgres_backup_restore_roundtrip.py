@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import uuid
 
@@ -36,15 +37,33 @@ def _snapshot(engine, schema: str) -> tuple[str, str, str, str]:
     return revision, marker.email, marker.subject, marker.body
 
 
+def _pg_tool(container_id: str, tool: str, *args: str, archive: bytes | None = None) -> bytes:
+    docker = ["docker", "exec"]
+    if archive is not None:
+        docker.append("-i")
+    try:
+        return subprocess.run(
+            [*docker, container_id, tool, *args],
+            input=archive, check=True, capture_output=True, timeout=90,
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b"")[-2048:].decode("utf-8", errors="replace")
+        pytest.fail(f"{tool} exited with {exc.returncode}: {detail}", pytrace=False)
+
+
 def test_postgres_schema_dump_restore_roundtrip_in_ci_service():
+    if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("GITHUB_JOB") != "postgres-integration":
+        pytest.skip("Requires the dedicated GitHub Actions PostgreSQL service")
     dsn = os.environ.get("TEST_POSTGRES_DSN", "")
-    if not dsn:
-        pytest.skip("TEST_POSTGRES_DSN absent: PostgreSQL backup restore not run")
     container_id = os.environ.get("POSTGRES_SERVICE_CONTAINER_ID", "")
-    if not container_id:
-        pytest.fail("PostgreSQL CI service container ID is required for pg_dump/pg_restore")
+    if not re.fullmatch(r"[0-9a-f]{64}", container_id):
+        pytest.fail("Expected the full PostgreSQL CI service container ID")
 
     url = validate_test_postgres_dsn(dsn)
+    if (url.host, url.port, url.username, url.database, url.password) != (
+        "127.0.0.1", 5432, "booker_test", "booker_test", "ci-only-pass"
+    ):
+        pytest.fail("Expected the dedicated PostgreSQL CI fixture DSN")
     target_database = f"booker_restore_test_{uuid.uuid4().hex}"
     target_url = url.set(database=target_database)
     validate_test_postgres_dsn(target_url.render_as_string(hide_password=False))
@@ -58,15 +77,12 @@ def test_postgres_schema_dump_restore_roundtrip_in_ci_service():
             "pg-user@booker.test", "Existing ticket", "Existing body"
         )
 
-        dump = subprocess.run(
-            [
-                "docker", "exec", container_id, "pg_dump", "--username", url.username,
-                "--dbname", url.database, "--schema", source_schema,
-                "--format=custom", "--no-owner", "--no-acl",
-            ],
-            check=True, capture_output=True, timeout=90,
+        dump = _pg_tool(
+            container_id, "pg_dump", "--username", url.username,
+            "--dbname", url.database, "--schema", source_schema,
+            "--format=custom", "--no-owner", "--no-acl",
         )
-        assert dump.stdout.startswith(b"PGDMP"), "pg_dump did not produce a custom archive"
+        assert dump.startswith(b"PGDMP"), "pg_dump did not produce a custom archive"
 
         with psycopg.connect(
             host=url.host, port=url.port or 5432, dbname=url.database,
@@ -79,13 +95,9 @@ def test_postgres_schema_dump_restore_roundtrip_in_ci_service():
             )
 
         # The target is test-only and remains inside the service container until job teardown.
-        subprocess.run(
-            [
-                "docker", "exec", "-i", container_id, "pg_restore", "--exit-on-error",
-                "--no-owner", "--no-acl", "--username", url.username,
-                "--dbname", target_database, "-",
-            ],
-            input=dump.stdout, check=True, capture_output=True, timeout=90,
+        _pg_tool(
+            container_id, "pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
+            "--username", url.username, "--dbname", target_database, archive=dump,
         )
 
         restored_engine = create_engine(target_url, future=True)
