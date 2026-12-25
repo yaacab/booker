@@ -521,3 +521,77 @@ def test_failed_backup_wrapper_records_private_failure(tmp_path):
     assert json.loads(marker.read_text())["status"] == "failed"
     assert marker.stat().st_mode & 0o777 == 0o600
     assert "booker-nonexistent" not in marker.read_text()
+
+
+def test_service_inactive_alert_stays_active_when_systemctl_unavailable(
+    tmp_path, monkeypatch, capsys, SessionLocal
+):
+    state = tmp_path / "ops-state.json"
+    sink = tmp_path / "alerts.jsonl"
+    monkeypatch.setattr(ops_monitor.settings, "runtime_env", "test")
+    monkeypatch.setattr(ops_monitor.settings, "ops_alert_transport", "test_file")
+    monkeypatch.setattr("booker_api.db.SessionLocal", SessionLocal)
+    monkeypatch.setattr("booker_api.main.app", SimpleNamespace(routes=[]))
+    monkeypatch.setattr(ops_monitor, "_journal_lines", lambda _now: [])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ops_monitor",
+            "--backup-dir",
+            str(tmp_path / "missing-backups"),
+            "--state-file",
+            str(state),
+            "--test-sink",
+            str(sink),
+        ],
+    )
+    results = iter(
+        [
+            SimpleNamespace(returncode=3),
+            subprocess.TimeoutExpired("systemctl", 5),
+            OSError("synthetic systemctl unavailable"),
+            SimpleNamespace(returncode=0),
+        ]
+    )
+
+    def systemctl_stub(command, **kwargs):
+        assert command == ["systemctl", "is-active", "--quiet", "booker-api.service"]
+        assert kwargs == {"check": False, "timeout": 5}
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(ops_monitor.subprocess, "run", systemctl_stub)
+
+    def cycle():
+        ops_monitor.main()
+        return json.loads(capsys.readouterr().out)
+
+    assert cycle()["transitions"] >= 1
+    assert json.loads(state.read_text())["alerts"]["api_service_inactive"]["active"]
+
+    for _ in range(2):
+        cycle()
+        events = [json.loads(line) for line in sink.read_text().splitlines()]
+        assert any(
+            event["key"] == "monitor_service_source_failed"
+            and event["state"] == "firing"
+            for event in events
+        )
+        assert json.loads(state.read_text())["alerts"]["api_service_inactive"]["active"]
+        assert not any(
+            event["key"] == "api_service_inactive" and event["state"] == "recovered"
+            for event in events
+        )
+
+    cycle()
+    events = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert (
+        sum(
+            event["key"] == "api_service_inactive" and event["state"] == "recovered"
+            for event in events
+        )
+        == 1
+    )
