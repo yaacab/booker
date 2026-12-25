@@ -1,0 +1,112 @@
+name: postgres-integration
+
+on:
+  pull_request:
+    branches:
+      - master
+      - main
+      - codex/plan-evidence-dec25
+    paths:
+      - ".github/workflows/postgres-integration.yml"
+      - "apps/api/booker_api/**"
+      - "apps/api/alembic/**"
+      - "apps/api/pyproject.toml"
+      - "apps/api/requirements.lock"
+      - "apps/api/tests/**"
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: booker_test
+          POSTGRES_USER: booker_test
+          POSTGRES_PASSWORD: ci-only-pass
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U booker_test -d booker_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BOOKER_RUNTIME_ENV: test
+      BOOKER_PAYMENT_PROVIDER: stub
+      BOOKER_EMAIL_PROVIDER: disabled
+      BOOKER_DATABASE_URL: sqlite:////tmp/booker-postgres-${{ github.run_id }}-${{ github.run_attempt }}.db
+      BOOKER_UPLOAD_DIR: /tmp/booker-postgres-${{ github.run_id }}-${{ github.run_attempt }}-uploads
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install locked API test dependencies
+        working-directory: apps/api
+        run: |
+          python -m pip install -r requirements.lock
+          python -m pip install -e ".[dev]" --no-deps
+          python -m pip check
+      - name: Build loopback-only test DSN
+        env:
+          POSTGRES_DB: booker_test
+          POSTGRES_PASSWORD: ci-only-pass
+          POSTGRES_USER: booker_test
+        run: |
+          {
+            printf 'TEST_POSTGRES_DSN='
+            printf 'postgresql+psycopg://'
+            printf '%s:%s@127.0.0.1:5432/%s\n' \
+              "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB"
+          } >> "$GITHUB_ENV"
+      - name: Validate isolated PostgreSQL target
+        working-directory: apps/api
+        run: |
+          python - <<'PY'
+          import os
+          from tests.postgres_harness import validate_test_postgres_dsn
+
+          validate_test_postgres_dsn(os.environ["TEST_POSTGRES_DSN"])
+          print("PostgreSQL target validated as loopback test database")
+          PY
+      - name: Run all marked PostgreSQL integration tests
+        working-directory: apps/api
+        env:
+          POSTGRES_SERVICE_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: >-
+          python -m pytest -q --strict-markers -m postgres_integration
+          --junitxml="$RUNNER_TEMP/postgres-marked.xml"
+      - name: Run PostgreSQL harness and backup contract tests
+        working-directory: apps/api
+        run: >-
+          python -m pytest -q
+          tests/test_postgres_harness.py
+          tests/test_backup_contract.py::test_postgres_contract_harness_is_opt_in
+          --junitxml="$RUNNER_TEMP/postgres-safety-contract.xml"
+      - name: Require non-empty runs with no skips
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          for name in ("postgres-marked.xml", "postgres-safety-contract.xml"):
+              root = ET.parse(Path(os.environ["RUNNER_TEMP"]) / name).getroot()
+              suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+              totals = {
+                  key: sum(int(suite.attrib.get(key, "0")) for suite in suites)
+                  for key in ("tests", "failures", "errors", "skipped")
+              }
+              if totals["tests"] < 1 or totals["failures"] or totals["errors"] or totals["skipped"]:
+                  print(f"{name}: invalid PostgreSQL test result: {totals}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"{name}: {totals['tests']} tests, 0 failures, 0 errors, 0 skips")
+          PY
