@@ -439,6 +439,7 @@ def main() -> None:
     signals = http_signals(lines, allowed_routes)
     if source_failed:
         signals.append(Signal("monitor_http_source_failed", "critical", 1))
+    service_failed = False
     if not args.journal_file:
         if len(lines) >= MAX_HTTP_EVENTS:
             signals.append(Signal("monitor_http_sample_saturated", "warning", len(lines)))
@@ -450,6 +451,7 @@ def main() -> None:
             if service.returncode != 0:
                 signals.append(Signal("api_service_inactive", "critical", 1))
         except (OSError, subprocess.SubprocessError):
+            service_failed = True
             signals.append(Signal("monitor_service_source_failed", "critical", 1))
     database_failed = False
     try:
@@ -467,6 +469,8 @@ def main() -> None:
         signals.append(Signal("monitor_backup_source_failed", "critical", 1))
     snapshot_alerts = snapshot_signals(snapshot)
     preserve_active_prefixes = ("http_5xx:", "http_slow:") if source_failed else ()
+    if service_failed:
+        preserve_active_prefixes += ("api_service_inactive",)
     if database_failed:
         database_prefixes = ("outbox_", "support_", "reconciliation_")
         snapshot_alerts = [
