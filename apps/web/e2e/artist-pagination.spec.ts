@@ -87,7 +87,15 @@ with SessionLocal() as db:
       for (const [key,value] of q) expect(u.searchParams.get(key)).toBe(value);
       expect(u.searchParams.has("cursor")).toBeFalsy();
     }
-    await expect(page.getByRole("link",{name:"К началу выдачи"})).toHaveAttribute("href", /\/search\?/);
+    const firstPage=page.getByRole("link",{name:"К началу выдачи"});
+    await expect(firstPage).toHaveAttribute("href", /\/search\?/);
+    await firstPage.click();
+    await expect(page).toHaveURL(url=>!url.searchParams.has("cursor"));
+    await expect(cards).toHaveCount(24);
+    expect(await ids()).toEqual(Array.from({length:24},(_,i)=>"zz-proto-"+String(i+1).padStart(2,"0")));
+    await page.getByRole("link",{name:"Следующие варианты"}).click();
+    await expect(page).toHaveURL(url=>url.searchParams.has("cursor"));
+    await expect(cards).toHaveCount(2);
     await page.locator("#catalog-search-budget").fill("25000");
     await page.getByRole("button",{name:"Найти",exact:true}).click();
     await expect(page).toHaveURL(url=>url.searchParams.get("budget_max")==="25000"&&!url.searchParams.has("cursor"));
