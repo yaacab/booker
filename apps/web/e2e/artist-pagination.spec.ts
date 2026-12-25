@@ -29,11 +29,35 @@ assert path.resolve()==path and path.parent.parent==Path("/tmp") and path.parent
 with SessionLocal() as db:
     owner=db.query(User).filter_by(email="artist@booker.test").one()
     team=db.query(TeamMember).filter_by(user_id=owner.id,role="owner").first()
-    start=now()+timedelta(days=5)
-    for i in range(27+514):
+    # Playwright runs beforeAll again in a replacement worker after a failure.
+    ids = [f"zz-proto-{i:02}" for i in range(27)] + [f"zz-sp-{i:04}" for i in range(514)]
+    artists = {a.id: a for a in db.query(Artist).filter(Artist.id.in_(ids))}
+    tariffs = db.query(ArtistTariff).filter(ArtistTariff.artist_id.in_(ids)).all()
+    slots = db.query(AvailabilitySlot).filter(
+        AvailabilitySlot.resource_type == "artist", AvailabilitySlot.resource_id.in_(ids)
+    ).all()
+    reuse = bool(artists or tariffs or slots)
+    start = now() + timedelta(days=5)
+    if reuse:
+        if len(artists) != len(ids) or len(tariffs) != len(ids) or len(slots) != len(ids):
+            raise RuntimeError("Incomplete artist pagination fixture")
+        start = artists[ids[0]].calendar_confirmed_at
+        valid_tariffs = {t.artist_id for t in tariffs
+                         if t.title == "Synthetic" and t.honorarium_rub == 30000 and t.hours == 2}
+        if start is None or valid_tariffs != set(ids):
+            raise RuntimeError("Unexpected artist pagination timestamp or tariff")
+        valid_slots = {s.resource_id for s in slots
+                       if s.starts_at == start and s.ends_at == start + timedelta(hours=3) and s.status == "open"}
+        if valid_slots != set(ids):
+            raise RuntimeError("Unexpected artist pagination availability")
+    for i, aid in enumerate(ids):
         sparse=i>=27
-        aid=f"zz-sp-{i-27:04}" if sparse else f"zz-proto-{i:02}"
-        db.add(Artist(id=aid,organization_id=team.organization_id,name=f"Pagination Artist {i:02}",city="Москва",category="host" if sparse else "dj",verified=True,verified_status="approved",publication_enabled=True,media_url="/test/artist.jpg",media_source_url="/test/artist.jpg",media_rights_status="owned",media_rights_attested_at=start,media_rights_attested_by_user_id=owner.id,calendar_confirmed_through=start+timedelta(days=90),calendar_confirmed_at=start,calendar_confirmed_by_user_id=owner.id,rider_json=json.dumps({"format": ("page-sparse" if i==27+513 else "other") if sparse else "page-proto"})))
+        fields = dict(organization_id=team.organization_id,name=f"Pagination Artist {i:02}",city="Москва",category="host" if sparse else "dj",verified=True,verified_status="approved",publication_enabled=True,media_url="/test/artist.jpg",media_source_url="/test/artist.jpg",media_rights_status="owned",media_rights_attested_at=start,media_rights_attested_by_user_id=owner.id,calendar_confirmed_through=start+timedelta(days=90),calendar_confirmed_at=start,calendar_confirmed_by_user_id=owner.id,rider_json=json.dumps({"format": ("page-sparse" if i==27+513 else "other") if sparse else "page-proto"}))
+        if reuse:
+            if any(getattr(artists[aid], key) != value for key, value in fields.items()):
+                raise RuntimeError(f"Unexpected pagination artist {aid}")
+            continue
+        db.add(Artist(id=aid, **fields))
         db.add(ArtistTariff(artist_id=aid,title="Synthetic",honorarium_rub=30000))
         db.add(AvailabilitySlot(resource_type="artist",resource_id=aid,starts_at=start,ends_at=start+timedelta(hours=3),status="open"))
     db.commit()
