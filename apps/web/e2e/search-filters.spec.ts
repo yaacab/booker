@@ -58,8 +58,12 @@ test.describe("Public search", () => {
     await expect(page.locator(".catalog-count")).toContainText("0 вариантов");
     await expect(nova).toHaveCount(0);
     await page.getByRole("link", { name: "Сбросить фильтры" }).click();
+    await expect(page).toHaveURL(url => url.searchParams.get("date") === date
+      && !url.searchParams.has("category") && !url.searchParams.has("budget_max"));
     await expect(budget).toHaveValue("");
     await expect(nova).toBeVisible();
+    const resetProfile = new URL((await nova.getAttribute("href"))!, page.url());
+    expect(resetProfile.searchParams.get("date")).toBe(date);
 
     for (const query of ["city=Москва&category=host", "city=Казань&category=dj"]) {
       await page.goto(`/search?kind=service&${query}`);

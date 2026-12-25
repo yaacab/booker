@@ -96,6 +96,7 @@ export function CatalogFilters(props: CatalogFilterValues) {
 
   const reset = new URLSearchParams({ city });
   if (kind) reset.set("kind", kind);
+  if (kind === "service" && date) reset.set("date", date);
   if (event) reset.set("event", event);
   if (requirement) reset.set("requirement", requirement);
   if (exclude) reset.set("exclude", exclude);
