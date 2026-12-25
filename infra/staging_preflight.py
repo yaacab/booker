@@ -161,24 +161,23 @@ def check_uploads(path: str | None) -> CheckResult:
             "uploads_not_isolated",
             f"uploads must be under {ALLOWED_UPLOAD_PREFIXES}, got {real}",
         )
-    # Symlink escape: final component or any parent under /opt/booker after resolve
-    if os.path.lexists(real):
-        try:
-            resolved = os.path.realpath(real)
-        except OSError as exc:
-            return CheckResult(False, "uploads_unresolvable", str(exc))
-        if any(marker in resolved for marker in ("/opt/booker", "/etc/booker")):
-            return CheckResult(
-                False,
-                "uploads_symlink_escape",
-                f"uploads resolves to forbidden path: {resolved}",
-            )
-        if not any(resolved.startswith(prefix) for prefix in ALLOWED_UPLOAD_PREFIXES):
-            return CheckResult(
-                False,
-                "uploads_symlink_escape",
-                f"uploads symlink escapes allowlist: {resolved}",
-            )
+    # Resolve symlinked parents even if the configured leaf does not exist yet.
+    try:
+        resolved = str(Path(value).resolve(strict=False))
+    except (OSError, RuntimeError) as exc:
+        return CheckResult(False, "uploads_unresolvable", str(exc))
+    if any(marker in resolved for marker in ("/opt/booker", "/etc/booker")):
+        return CheckResult(
+            False,
+            "uploads_symlink_escape",
+            f"uploads resolves to forbidden path: {resolved}",
+        )
+    if not any(resolved.startswith(prefix) for prefix in ALLOWED_UPLOAD_PREFIXES):
+        return CheckResult(
+            False,
+            "uploads_symlink_escape",
+            f"uploads symlink escapes allowlist: {resolved}",
+        )
     return CheckResult(True, "uploads_ok", real)
 
 
@@ -244,6 +243,14 @@ def check_database_url(url: str | None) -> CheckResult:
                 "sqlite_not_isolated",
                 f"sqlite path must be under /tmp/booker-staging, got {abs_path}",
             )
+        try:
+            resolved = str(Path(dbname).resolve(strict=False))
+        except (OSError, RuntimeError) as exc:
+            return CheckResult(False, "sqlite_unresolvable", str(exc))
+        if any(marker in resolved for marker in ("/opt/booker", "/etc/booker")) or not resolved.startswith(
+            "/tmp/booker-staging"
+        ):
+            return CheckResult(False, "sqlite_symlink_escape", resolved)
         return CheckResult(True, "sqlite_ok", abs_path)
 
     if _is_unreplaced_secret_template(password):
