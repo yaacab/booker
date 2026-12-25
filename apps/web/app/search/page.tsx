@@ -103,9 +103,14 @@ export default async function SearchPage({
       <p>Скоро здесь появятся площадки, которые сами разместились в Букере, с фото и условиями от владельцев. Пока опишите событие — оператор подберёт место под ваш формат и бюджет.</p></header>
       <p style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}><Link className="btn" href="/events/new">Создать заявку</Link><Link className="btn secondary" href="/search?kind=artist">Найти артиста</Link></p></main>;
   }
-  const q = { ...raw, kind:raw.kind||"artist", category: raw.kind === "venue" || ((raw.kind === "artist" || raw.kind === "service") && raw.category === "venue") ? undefined : raw.category };
+  const serviceMode = raw.kind === "service";
+  const { city: queryCity, date, category, event, requirement, budget_max } = raw;
+  const q: SearchQuery = {
+    ...(serviceMode ? { city: queryCity, date, event, requirement, budget_max } : raw),
+    kind: raw.kind || "artist",
+    category: (raw.kind === "artist" || serviceMode) && category === "venue" ? undefined : category,
+  };
   const city = (q.city || "").trim(); // empty = all cities
-  const serviceMode = q.kind === "service";
   const extra = new URLSearchParams();
   if (city) extra.set("city", city);
   if (q.category) extra.set("category", q.category);
@@ -185,7 +190,7 @@ export default async function SearchPage({
         </fieldset>
         <label className="catalog-search-field" htmlFor="catalog-search-date">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="3" /><path d="M8 3v4M16 3v4M4 11h16M8 15h2M14 15h2" /></svg>
-          <span>Дата<input id="catalog-search-date" type="date" name="date" defaultValue={q.date || ""} /></span>
+          <span>{serviceMode ? "Дата события" : "Дата"}<input id="catalog-search-date" type="date" name="date" defaultValue={q.date || ""} /></span>
         </label>
         <label className="catalog-search-field" htmlFor="catalog-search-city">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></svg>
@@ -224,7 +229,9 @@ export default async function SearchPage({
           </div>
           <p className="timeline catalog-query-summary">
             {city || "Все города"}
-            {q.date ? ` · ${formatDay(`${q.date}T12:00:00+03:00`)}` : " · любые даты"}
+            {q.date
+              ? ` · ${serviceMode ? "дата события: " : ""}${formatDay(`${q.date}T12:00:00+03:00`)}`
+              : serviceMode ? "" : " · любые даты"}
             {q.category
               ? ` · ${categories.find((c) => c.code === q.category)?.title || categoryLabel(q.category)}`
               : ""}
@@ -253,14 +260,14 @@ export default async function SearchPage({
             <article className="card empty">
               <h2>
                 {serviceMode
-                  ? "В публичном каталоге пока нет опубликованных услуг"
+                  ? "По этим условиям услуги не найдены"
                   : q.date
                     ? "На выбранную дату свободных вариантов нет"
                     : "В публичном каталоге пока нет доступных артистов"}
               </h2>
               <p>
                 {serviceMode
-                  ? "Показываем только опубликованные услуги привязанных и допущенных к публикации профилей. Можно перейти к артистам или создать заявку."
+                  ? "Попробуйте изменить город, категорию или бюджет."
                   : q.date
                     ? "Попробуйте соседнюю дату или отправьте заявку оператору. Если каталог пуст целиком — смена даты не поможет."
                     : "Это не из‑за города или бюджета: в выдачу попадают только профили с аккаунтом участника (не QA). Можно создать заявку — подберём вручную."}
