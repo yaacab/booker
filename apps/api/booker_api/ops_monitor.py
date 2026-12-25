@@ -317,7 +317,8 @@ def snapshot_signals(snapshot: dict[str, int | str | None]) -> list[Signal]:
 
 
 def transitions(
-    active: list[Signal], state: dict, now: datetime, cooldown_seconds: int
+    active: list[Signal], state: dict, now: datetime, cooldown_seconds: int,
+    *, preserve_active_keys: set[str] | None = None,
 ) -> tuple[list[dict], dict]:
     epoch = int(now.timestamp())
     current = {signal.key: signal for signal in active}
@@ -338,6 +339,9 @@ def transitions(
     for key, prior in previous.items():
         if key in current or not isinstance(prior, dict):
             continue
+        if key in (preserve_active_keys or set()) and prior.get("active"):
+            next_state[key] = prior
+            continue
         if prior.get("active"):
             events.append({"key": key, "severity": "info", "state": "recovered",
                            "value": 0, "at": epoch})
@@ -351,6 +355,7 @@ def transitions(
 def run_cycle(
     signals: list[Signal], *, state_file: Path, now: datetime,
     transport: str = "disabled", test_sink: Path | None = None,
+    preserve_active_prefixes: tuple[str, ...] = (),
 ) -> list[dict]:
     if transport not in {"disabled", "test_file"}:
         raise ValueError("unsupported alert transport")
@@ -366,8 +371,15 @@ def run_cycle(
         if state_file.is_symlink() or (state_file.exists() and state_file.stat().st_size > MAX_STATE_BYTES):
             raise ValueError("unsafe operations state")
         state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+        previous = state.get("alerts", {}) if isinstance(state, dict) else {}
+        preserve_active_keys = {
+            key for key, prior in previous.items()
+            if isinstance(key, str) and key.startswith(preserve_active_prefixes)
+            and isinstance(prior, dict) and prior.get("active")
+        } if preserve_active_prefixes and isinstance(previous, dict) else set()
         events, next_state = transitions(
-            signals, state, now, settings.ops_alert_cooldown_minutes * 60
+            signals, state, now, settings.ops_alert_cooldown_minutes * 60,
+            preserve_active_keys=preserve_active_keys,
         )
         if transport == "test_file":
             if test_sink is None or not test_sink.is_absolute() or test_sink.is_symlink():
@@ -427,6 +439,7 @@ def main() -> None:
     signals = http_signals(lines, allowed_routes)
     if source_failed:
         signals.append(Signal("monitor_http_source_failed", "critical", 1))
+    service_failed = False
     if not args.journal_file:
         if len(lines) >= MAX_HTTP_EVENTS:
             signals.append(Signal("monitor_http_sample_saturated", "warning", len(lines)))
@@ -438,21 +451,45 @@ def main() -> None:
             if service.returncode != 0:
                 signals.append(Signal("api_service_inactive", "critical", 1))
         except (OSError, subprocess.SubprocessError):
+            service_failed = True
             signals.append(Signal("monitor_service_source_failed", "critical", 1))
+    database_failed = False
     try:
         with SessionLocal() as db:
             snapshot = database_snapshot(db, now)
     except (OSError, SQLAlchemyError, ValueError):
         snapshot = {}
+        database_failed = True
         signals.append(Signal("monitor_database_failed", "critical", 1))
+    evidence_failed = False
     try:
         snapshot.update(evidence_snapshot(args.backup_dir, now))
     except OSError:
+        evidence_failed = True
         signals.append(Signal("monitor_backup_source_failed", "critical", 1))
-    signals.extend(snapshot_signals(snapshot))
+    snapshot_alerts = snapshot_signals(snapshot)
+    preserve_active_prefixes = ("http_5xx:", "http_slow:") if source_failed else ()
+    if service_failed:
+        preserve_active_prefixes += ("api_service_inactive",)
+    if database_failed:
+        database_prefixes = ("outbox_", "support_", "reconciliation_")
+        snapshot_alerts = [
+            signal for signal in snapshot_alerts
+            if not signal.key.startswith(database_prefixes)
+        ]
+        preserve_active_prefixes += database_prefixes
+    if evidence_failed:
+        evidence_prefixes = ("backup_", "restore_", "db_engine_mismatch")
+        snapshot_alerts = [
+            signal for signal in snapshot_alerts
+            if not signal.key.startswith(evidence_prefixes)
+        ]
+        preserve_active_prefixes += evidence_prefixes
+    signals.extend(snapshot_alerts)
     events = run_cycle(
         signals, state_file=args.state_file, now=now,
         transport=settings.ops_alert_transport, test_sink=args.test_sink,
+        preserve_active_prefixes=preserve_active_prefixes,
     )
     print(json.dumps({"active": len(signals), "transitions": len(events)}, sort_keys=True))
 

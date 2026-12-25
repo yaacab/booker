@@ -30,7 +30,7 @@ export function SharedShortlistClient({ token }: { token: string }) {
     setShareUrl(`${window.location.origin}${window.location.pathname}`);
     setReady(false);
     setError("");
-    api<{ title: string; items: SharedItem[] }>(`/shared/${encodeURIComponent(token)}`)
+    api<{ title: string; items: SharedItem[] }>(`/shared/${encodeURIComponent(token)}`, { cache: "no-store" })
       .then(async (data) => {
         const enriched = await Promise.all((data.items || []).map(async (item) => {
           if (!/^\/(artists|venues)\/[^/?#]+$/.test(item.profile_path)) return item;

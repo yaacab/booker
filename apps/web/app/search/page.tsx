@@ -93,9 +93,9 @@ type SearchQuery = {
 export default async function SearchPage({
   searchParams,
 }: {
-  searchParams: Promise<SearchQuery>;
+  searchParams: Promise<SearchQuery & { cursor?: string }>;
 }) {
-  const raw = await searchParams;
+  const { cursor: rawCursor, ...raw } = await searchParams;
   // Venue selection is hidden until venues connect themselves: the research set (third-party photos, prices and texts)
   // is investor-demo only and must not be public.
   if(raw.kind==="venue"){
@@ -103,9 +103,16 @@ export default async function SearchPage({
       <p>Скоро здесь появятся площадки, которые сами разместились в Букере, с фото и условиями от владельцев. Пока опишите событие — оператор подберёт место под ваш формат и бюджет.</p></header>
       <p style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}><Link className="btn" href="/events/new">Создать заявку</Link><Link className="btn secondary" href="/search?kind=artist">Найти артиста</Link></p></main>;
   }
-  const q = { ...raw, kind:raw.kind||"artist", category: raw.kind === "venue" || ((raw.kind === "artist" || raw.kind === "service") && raw.category === "venue") ? undefined : raw.category };
+  const serviceMode = raw.kind === "service";
+  const { city: queryCity, date, category, event, requirement, budget_max } = raw;
+  const q: SearchQuery = {
+    ...(serviceMode ? { city: queryCity, date, event, requirement, budget_max } : raw),
+    kind: raw.kind || "artist",
+    category: (raw.kind === "artist" || serviceMode) && category === "venue" ? undefined : category,
+  };
+  const artistPage = q.kind === "artist" && q.category !== "venue";
+  const cursor = artistPage && typeof rawCursor === "string" ? rawCursor : undefined;
   const city = (q.city || "").trim(); // empty = all cities
-  const serviceMode = q.kind === "service";
   const extra = new URLSearchParams();
   if (city) extra.set("city", city);
   if (q.category) extra.set("category", q.category);
@@ -122,6 +129,11 @@ export default async function SearchPage({
   if(q.district) extra.set("district",q.district);
   if(q.metro) extra.set("metro",q.metro);
   const itemQs = extra.toString();
+  const pageHref = (next?: string) => {
+    const query = new URLSearchParams(extra);
+    if (next) query.set("cursor", next);
+    return `/search?${query.toString()}`;
+  };
   const params = new URLSearchParams();
   if (city) params.set("city", city);
   if (q.category) params.set("category", q.category);
@@ -135,6 +147,11 @@ export default async function SearchPage({
   if (q.seating) params.set("seating", q.seating);
   if(q.district) params.set("district",q.district);
   if(q.metro) params.set("metro",q.metro);
+  if (artistPage) {
+    params.set("limit", "24");
+    if (cursor) params.set("cursor", cursor);
+  }
+  let nextCursor: string | undefined;
   let items: SearchItem[] = [];
   let venues: SearchItem[] = [];
   let services: PublicServiceItem[] = [];
@@ -146,7 +163,7 @@ export default async function SearchPage({
   const [catalogRes, servicesRes, categories] = await Promise.all([
     serviceMode
       ? Promise.resolve(null)
-      : fetch(`${API}/catalog/search?${params.toString()}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null),
+      : fetch(`${API}/catalog/${artistPage ? "search-page" : "search"}?${params.toString()}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null),
     serviceMode
       ? fetch(`${API}/services/public?${serviceParams.toString()}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null)
       : Promise.resolve(null),
@@ -160,15 +177,27 @@ export default async function SearchPage({
       } else error = "Каталог услуг временно недоступен.";
     } else if (catalogRes?.ok) {
       const data = await catalogRes.json();
-      items = Array.isArray(data.items) ? data.items : [];
-      venues = Array.isArray(data.venues) ? data.venues : [];
-    } else error = "Каталог временно недоступен.";
+      if (artistPage) {
+        if (!Array.isArray(data.items) || data.items.length > 24 || !Array.isArray(data.venues) || data.venues.length !== 0
+          || typeof data.has_more !== "boolean"
+          || (data.has_more ? typeof data.next_cursor !== "string" || !data.next_cursor || data.next_cursor === cursor : data.next_cursor !== null)) {
+          throw new Error("Invalid catalog page");
+        }
+        items = data.items;
+        nextCursor = data.has_more ? data.next_cursor : undefined;
+      } else {
+        items = Array.isArray(data.items) ? data.items : [];
+        venues = Array.isArray(data.venues) ? data.venues : [];
+      }
+    } else error = artistPage && cursor && catalogRes?.status === 400
+      ? "Эта страница поиска недоступна. Вернитесь к началу выдачи."
+      : "Каталог временно недоступен.";
   } catch {
     error = serviceMode ? "Каталог услуг временно недоступен." : "Каталог временно недоступен.";
   }
   const empty = serviceMode
     ? services.length === 0 && !error
-    : items.length === 0 && venues.length === 0 && !error;
+    : items.length === 0 && venues.length === 0 && !error && !nextCursor && !cursor;
   const total = serviceMode ? services.length : items.length + venues.length;
   return (
     <main className="page-enter catalog-page catalog-reference">
@@ -185,7 +214,7 @@ export default async function SearchPage({
         </fieldset>
         <label className="catalog-search-field" htmlFor="catalog-search-date">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="3" /><path d="M8 3v4M16 3v4M4 11h16M8 15h2M14 15h2" /></svg>
-          <span>Дата<input id="catalog-search-date" type="date" name="date" defaultValue={q.date || ""} /></span>
+          <span>{serviceMode ? "Дата события" : "Дата"}<input id="catalog-search-date" type="date" name="date" defaultValue={q.date || ""} /></span>
         </label>
         <label className="catalog-search-field" htmlFor="catalog-search-city">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></svg>
@@ -219,12 +248,14 @@ export default async function SearchPage({
         />
         <div className="catalog-results">
           <div className="catalog-results-heading">
-            {!error && <p className="catalog-count" role="status">{total} {pluralRu(total, "вариант", "варианта", "вариантов")} для вашего события</p>}
+            {!error && <p className="catalog-count" role="status">{artistPage ? "На этой странице: " : ""}{total} {pluralRu(total, "вариант", "варианта", "вариантов")} для вашего события</p>}
             <Link href="/cabinet/customer/favorites" className="catalog-favorites-link"><span aria-hidden="true">♡</span> Избранное</Link>
           </div>
           <p className="timeline catalog-query-summary">
             {city || "Все города"}
-            {q.date ? ` · ${formatDay(`${q.date}T12:00:00+03:00`)}` : " · любые даты"}
+            {q.date
+              ? ` · ${serviceMode ? "дата события: " : ""}${formatDay(`${q.date}T12:00:00+03:00`)}`
+              : serviceMode ? "" : " · любые даты"}
             {q.category
               ? ` · ${categories.find((c) => c.code === q.category)?.title || categoryLabel(q.category)}`
               : ""}
@@ -248,19 +279,20 @@ export default async function SearchPage({
               </p>
             </article>
           ) : null}
-          {error ? <article className="card empty" role="alert"><h2>Не получилось загрузить каталог</h2><p>{error} Попробуйте открыть страницу ещё раз.</p><Link className="btn secondary" href={`/search?${new URLSearchParams(Object.entries(q).filter((entry): entry is [string, string] => Boolean(entry[1]))).toString()}`}>Попробовать ещё раз</Link></article> : null}
+          {error ? <article className="card empty" role="alert"><h2>Не получилось загрузить каталог</h2><p>{error} Попробуйте открыть страницу ещё раз.</p>{artistPage ? <a className="btn secondary" href={pageHref(cursor)}>Попробовать ещё раз</a> : <Link className="btn secondary" href={`/search?${new URLSearchParams(Object.entries(q).filter((entry): entry is [string, string] => Boolean(entry[1]))).toString()}`}>Попробовать ещё раз</Link>}</article> : null}
+          {artistPage && !error && !items.length && (nextCursor || cursor) ? <article className="card empty"><h2>{nextCursor ? "В этой части выдачи нет подходящих артистов" : "Следующих вариантов нет"}</h2><p>{nextCursor ? "Проверьте следующую страницу." : "Вернитесь к началу выдачи или измените фильтры."}</p></article> : null}
           {empty ? (
             <article className="card empty">
               <h2>
                 {serviceMode
-                  ? "В публичном каталоге пока нет опубликованных услуг"
+                  ? "По этим условиям услуги не найдены"
                   : q.date
                     ? "На выбранную дату свободных вариантов нет"
                     : "В публичном каталоге пока нет доступных артистов"}
               </h2>
               <p>
                 {serviceMode
-                  ? "Показываем только опубликованные услуги привязанных и допущенных к публикации профилей. Можно перейти к артистам или создать заявку."
+                  ? "Попробуйте изменить город, категорию или бюджет."
                   : q.date
                     ? "Попробуйте соседнюю дату или отправьте заявку оператору. Если каталог пуст целиком — смена даты не поможет."
                     : "Это не из‑за города или бюджета: в выдачу попадают только профили с аккаунтом участника (не QA). Можно создать заявку — подберём вручную."}
@@ -320,6 +352,12 @@ export default async function SearchPage({
                 ))}
               </div>
             </>
+          ) : null}
+          {artistPage && (cursor || nextCursor) ? (
+            <nav aria-label="Страницы каталога" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+              {cursor ? <a className="btn secondary" href={pageHref()}>К началу выдачи</a> : null}
+              {nextCursor && !error ? <a className="btn" href={pageHref(nextCursor)}>Следующие варианты</a> : null}
+            </nav>
           ) : null}
         </div>
       </div>
