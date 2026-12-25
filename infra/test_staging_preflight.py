@@ -324,3 +324,43 @@ def test_cli_redact_file(tmp_path):
     raw = tmp_path / "compose.yml"
     raw.write_text("POSTGRES_PASSWORD: test-staging-local-only\nport: 15432\n", encoding="utf-8")
     assert main(["--redact-file", str(raw)]) == 0
+
+
+def test_staging_paths_reject_existing_sqlite_symlink(tmp_path):
+    import tempfile
+
+    outside = tmp_path / "outside.sqlite"
+    outside.touch()
+    with tempfile.TemporaryDirectory(prefix="booker-staging-path-test-", dir="/tmp") as directory:
+        alias = Path(directory) / "database.sqlite"
+        alias.symlink_to(outside)
+        result = check_database_url("sqlite:///" + str(alias))
+        assert not result.ok, result
+
+
+@pytest.mark.parametrize("kind", ["sqlite", "uploads"])
+def test_staging_paths_reject_missing_child_of_symlink(tmp_path, kind):
+    import tempfile
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with tempfile.TemporaryDirectory(prefix="booker-staging-path-test-", dir="/tmp") as directory:
+        alias = Path(directory) / "alias"
+        alias.symlink_to(outside, target_is_directory=True)
+        child = alias / "new-child"
+        assert not child.exists()
+        result = (
+            check_database_url("sqlite:///" + str(child))
+            if kind == "sqlite"
+            else check_uploads(str(child))
+        )
+        assert not result.ok, result
+        assert not (outside / "new-child").exists()
+
+
+def test_staging_paths_allow_valid_disposable_namespace():
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="booker-staging-path-test-", dir="/tmp") as directory:
+        assert check_uploads(directory).ok
+        assert check_database_url(f"sqlite:///{directory}/booker.db").ok
