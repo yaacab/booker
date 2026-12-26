@@ -99,3 +99,61 @@ def test_missing_pg_metadata_is_not_ready():
 def test_unknown_engine_is_not_ready():
     with pytest.raises(RuntimeError, match="Event create schema"):
         verify_event_create_schema(SimpleNamespace(dialect=SimpleNamespace(name="other")))
+
+
+def _assert_startup_gates_capability(engine, monkeypatch, drift_sql):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from booker_api import main
+    from booker_api.routers import identity
+
+    monkeypatch.setattr(main, "engine", engine)
+    sessions = sessionmaker(bind=engine)
+    monkeypatch.setattr(main, "SessionLocal", sessions)
+    monkeypatch.setattr(identity, "SessionLocal", sessions)
+    # A fresh startup must migrate the selected engine before advertising.
+    with TestClient(main.app) as client:
+        assert client.get("/health").json() == {
+            "ok": True, "event_create_idempotency_v1": True,
+        }
+    assert main.app.state.event_create_idempotency_v1 is False
+
+    # Same named index with incompatible semantics must never advertise readiness.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX uq_events_org_create_key")
+        connection.exec_driver_sql(drift_sql)
+    monkeypatch.setattr(main.app.state, "event_create_idempotency_v1", True)
+    with pytest.raises(RuntimeError, match="Event create schema"), TestClient(main.app):
+        pytest.fail("Startup proceeded with invalid event create schema")
+    assert main.app.state.event_create_idempotency_v1 is False
+
+
+def test_sqlite_startup_gates_capability_on_actual_schema(tmp_path, monkeypatch):
+    from booker_api.db import make_engine
+
+    engine = make_engine(f"sqlite:///{tmp_path / 'startup.sqlite'}")
+    try:
+        _assert_startup_gates_capability(
+            engine, monkeypatch,
+            "CREATE INDEX uq_events_org_create_key ON events(organization_id,create_key_hash)",
+        )
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.postgres_integration
+def test_postgres_startup_gates_capability_on_actual_schema(monkeypatch):
+    import os
+
+    from tests.postgres_harness import isolated_postgres_schema
+
+    dsn = os.environ.get("TEST_POSTGRES_DSN", "")
+    if not dsn:
+        pytest.skip("TEST_POSTGRES_DSN absent: real PostgreSQL integration not run")
+    with isolated_postgres_schema(dsn) as (engine, _config, _schema):
+        _assert_startup_gates_capability(
+            engine, monkeypatch,
+            "CREATE UNIQUE INDEX uq_events_org_create_key "
+            "ON events(organization_id,create_key_hash) NULLS NOT DISTINCT",
+        )

@@ -7,6 +7,7 @@ from booker_api.auth_providers.oauth_stub import router as oauth_stub_router
 from booker_api.composition import seed_categories
 from booker_api.config import settings, validate_runtime_config
 from booker_api.db import SessionLocal, engine, init_schema
+from booker_api.event_create_schema import verify_event_create_schema
 from booker_api.legal_registry import seed_draft_versions
 from booker_api.ops_http import OpsHttpMiddleware
 from booker_api.rate_limit import initialize_rate_limit_store
@@ -37,8 +38,11 @@ from booker_api.seed import link_orphan_verified_artists
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _app.state.event_create_idempotency_v1 = False
     validate_runtime_config()
     init_schema(engine)
+    with engine.connect() as connection:
+        verify_event_create_schema(connection)
     initialize_rate_limit_store()
     db = SessionLocal()
     try:
@@ -50,7 +54,11 @@ async def lifespan(_app: FastAPI):
         db.commit()
     finally:
         db.close()
-    yield
+    _app.state.event_create_idempotency_v1 = True
+    try:
+        yield
+    finally:
+        _app.state.event_create_idempotency_v1 = False
 
 
 app = FastAPI(title="Букер API", version="0.1.0", lifespan=lifespan)
