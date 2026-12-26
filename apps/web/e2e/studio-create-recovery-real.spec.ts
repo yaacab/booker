@@ -66,7 +66,7 @@ test("real committed event with lost HTTP acknowledgement replays once and never
   await page.goto("/events/new?event_studio_map_v1=1&m04=0#review");
   await expect(page.getByLabel("Название события")).toHaveValue(draft.title, { timeout: 15_000 });
   // The real catalog must have arrived; wait for the actual selected artist card.
-  await expect(page.locator(".talent-card.is-selected").getByRole("heading", { name: artist!.name })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: `Артист: ${artist!.name} — изменить` })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Отправить заявку" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось подтвердить создание события" })).toBeVisible({ timeout: 15_000 });
   expect(creates).toHaveLength(1);
