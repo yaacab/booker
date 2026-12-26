@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 import { API_BASE, getJson, injectSession, postJson, register } from "./helpers";
 
 const DRAFT_KEY = "booker.eventStudioMapDraft";
@@ -11,7 +11,7 @@ type Created = {
   requirements: { id: string; category_code: string; qty: number }[];
 };
 
-test("real committed event with lost HTTP acknowledgement replays once and never claims request delivery", async ({ page, request }) => {
+async function checkLostAcknowledgement({ page, request }: { page: Page; request: APIRequestContext }) {
   // This proof is deliberately restricted to an isolated synthetic API.
   expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
   expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
@@ -67,6 +67,10 @@ test("real committed event with lost HTTP acknowledgement replays once and never
   await expect(page.getByLabel("Название события")).toHaveValue(draft.title, { timeout: 15_000 });
   // The real catalog must have arrived; wait for the actual selected artist card.
   await expect(page.getByRole("button", { name: `Артист: ${artist!.name} — изменить` })).toBeVisible({ timeout: 15_000 });
+  if ((page.viewportSize()?.width ?? 1440) <= 390) {
+    await expect(page.getByRole("button", { name: "Отправить заявку" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
   await page.getByRole("button", { name: "Отправить заявку" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось подтвердить создание события" })).toBeVisible({ timeout: 15_000 });
   expect(creates).toHaveLength(1);
@@ -86,10 +90,18 @@ test("real committed event with lost HTTP acknowledgement replays once and never
 
   await page.reload();
   await expect(page.getByLabel("Название события")).toHaveValue(draft.title);
+  if ((page.viewportSize()?.width ?? 1440) <= 390) {
+    await expect(page.getByRole("button", { name: "Отправить заявку" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
   await page.getByRole("button", { name: "Отправить заявку" }).click();
   const alert = page.getByRole("alert").filter({ hasText: unconfirmed });
   await expect(alert).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("link", { name: "Открыть событие" })).toHaveAttribute("href", `/events/${first.result.id}`);
+  if ((page.viewportSize()?.width ?? 1440) <= 390) {
+    await expect(page.getByRole("link", { name: "Открыть событие" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
   await expect(page).toHaveURL(/\/events\/new/);
   await expect(page.getByText("Заявка отправлена", { exact: true })).toHaveCount(0);
   expect(creates).toHaveLength(2);
@@ -109,6 +121,16 @@ test("real committed event with lost HTTP acknowledgement replays once and never
   await page.reload();
   await expect(alert).toBeVisible();
   await expect(page.getByRole("link", { name: "Открыть событие" })).toHaveAttribute("href", `/events/${first.result.id}`);
+  if ((page.viewportSize()?.width ?? 1440) <= 390) {
+    await expect(page.getByRole("link", { name: "Открыть событие" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
   expect(creates).toHaveLength(2);
   expect(requestPosts).toBe(0);
+}
+
+test("real committed event with lost HTTP acknowledgement replays once and never claims request delivery", checkLostAcknowledgement);
+test.describe("mobile 320×568 viewport", () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+  test("real committed event with lost HTTP acknowledgement replays once and never claims request delivery", checkLostAcknowledgement);
 });

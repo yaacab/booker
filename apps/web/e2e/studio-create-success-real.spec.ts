@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 import { API_BASE, getJson, injectSession, postJson, register } from "./helpers";
 
 const DRAFT_KEY = "booker.eventStudioMapDraft";
@@ -6,7 +6,7 @@ const SUBMIT_KEY = "booker.eventStudioSubmitKey";
 type Requirement = { id: string; category_code: string; qty: number };
 type Requested = { id: string; resource_type: string; resource_id: string; requirement_id: string; status: string };
 
-test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", async ({ page, request }) => {
+async function checkNormalCreation({ page, request }: { page: Page; request: APIRequestContext }) {
   expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
   expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
   expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
@@ -77,6 +77,10 @@ test("first keyed Studio creation sends exactly the selected real requests and c
     if (url.origin !== new URL(API_BASE).origin || !/^\/events\/[^/]+\/requests$/.test(url.pathname) || res.request().method() !== "POST") return false;
     return res.request().postDataJSON().resource_id === resource.resource_id;
   }));
+  if ((page.viewportSize()?.width ?? 1440) <= 390) {
+    await expect(page.getByRole("button", { name: "Отправить заявку" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
   await page.getByRole("button", { name: "Отправить заявку" }).click();
   const response = await createdResponse;
   expect(response.status()).toBe(200);
@@ -132,4 +136,10 @@ test("first keyed Studio creation sends exactly the selected real requests and c
   await expect(page).toHaveURL(new RegExp(`/events/${created.id}$`));
   await checkStored();
   expect(posts.map(p => p.path)).toEqual(exactPaths);
+}
+
+test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", checkNormalCreation);
+test.describe("mobile 390×844 viewport", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", checkNormalCreation);
 });
