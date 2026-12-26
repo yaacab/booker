@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DEMO_ACCOUNTS, fetchMe, injectSession, login } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -79,15 +80,22 @@ for (const width of [320, 390]) {
         await expect(page.getByRole("navigation", { name: "Мобильная навигация" }).getByRole("link", { name: "Сделки" })).toBeFocused();
       });
     }
-    test("selected navigation cells fill their bounds on venue, deals and profile routes", async ({ page }, info) => {
+    test("selected navigation cells fill their bounds on venue, deals and profile routes", async ({ page, request }, info) => {
       await page.goto("/search?kind=venue");
       await expect(page.getByRole("heading", { name: "Площадки подключаются" })).toBeVisible();
       await activeCell(page, "Каталог");
       await page.screenshot({ path: info.outputPath("venue.png"), animations: "disabled" });
+      const { token } = await login(request, DEMO_ACCOUNTS.customer);
+      const me = await fetchMe(request, token);
+      const org = me.organizations.find((org) => org.kind === "customer");
+      expect(org).toBeDefined();
+      await injectSession(page, token, org!.id);
       await page.goto("/cabinet/customer");
+      await expect(page.locator("main.cabinet-reference").getByRole("link", { name: "Найти артиста", exact: true })).toBeVisible();
       await activeCell(page, "Сделки");
       await page.screenshot({ path: info.outputPath("deals.png"), animations: "disabled" });
       await page.goto("/profile");
+      await expect(page.getByRole("heading", { name: "Мой профиль", exact: true })).toBeVisible();
       await activeCell(page, "Профиль");
       await page.screenshot({ path: info.outputPath("profile.png"), animations: "disabled" });
       await page.goto("/");
