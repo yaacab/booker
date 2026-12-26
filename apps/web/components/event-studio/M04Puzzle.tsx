@@ -426,6 +426,8 @@ export default function M04Puzzle(p: Props) {
         const W = window.innerWidth, H = window.innerHeight, at = (r: number) => `circle(${r}px at ${c.x}px ${c.y}px)`;
         F.style.clipPath = at(c.r); F.style.opacity = "1";
         if (finGlow.current) Object.assign(finGlow.current.style, { left: `${c.x}px`, top: `${c.y}px`, width: `${c.r * 2.4}px`, height: `${c.r * 2.4}px` });
+        const sc = Math.max(W / box.w, H / box.h) * 1.04, tx = W / 2 - (box.x + box.w / 2), ty = H / 2 - (box.y + box.h / 2);
+        const grow = [{ transform: "translate(0px,0px) scale(1)" }, { transform: `translate(${tx}px,${ty}px) scale(${sc})` }];
         if (!reduced()) {
           await Promise.all([
             finVivid.current!.animate([{ clipPath: `circle(0px at ${c.x - box.x}px ${c.y - box.y}px)` }, { clipPath: `circle(${c.r * 1.25}px at ${c.x - box.x}px ${c.y - box.y}px)` }], { duration: 1300, easing: "cubic-bezier(.25,.6,.2,1)", fill: "forwards" }).finished,
@@ -433,14 +435,16 @@ export default function M04Puzzle(p: Props) {
           ]);
           finVivid.current!.getAnimations().forEach((a) => a.cancel()); finVivid.current!.style.clipPath = "none";
           const Rc = Math.max(...[[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => Math.hypot(x - c.x, y - c.y))) + 4;
-          const sc = Math.max(W / box.w, H / box.h) * 1.04, tx = W / 2 - (box.x + box.w / 2), ty = H / 2 - (box.y + box.h / 2);
-          const grow = [{ transform: "translate(0px,0px) scale(1)" }, { transform: `translate(${tx}px,${ty}px) scale(${sc})` }];
           await Promise.all([
             F.animate([{ clipPath: at(c.r) }, { clipPath: at(Rc) }], { duration: 1150, easing: "cubic-bezier(.65,0,.25,1)", fill: "forwards" }).finished,
             finMuted.current!.animate(grow, { duration: 1150, easing: "cubic-bezier(.65,0,.25,1)", fill: "forwards" }).finished,
             finVivid.current!.animate(grow, { duration: 1150, easing: "cubic-bezier(.65,0,.25,1)", fill: "forwards" }).finished,
           ]);
-        } else { finVivid.current!.style.clipPath = "none"; F.style.clipPath = "none"; }
+        } else {
+          finVivid.current!.style.clipPath = "none"; F.style.clipPath = "none";
+          finMuted.current!.style.transform = grow[1].transform;
+          finVivid.current!.style.transform = grow[1].transform;
+        }
       }
       if (!alive) return;
       setFin("title"); announce(p.submitted?.reused ? "Заявка уже отправлена" : "Заявка отправлена");
