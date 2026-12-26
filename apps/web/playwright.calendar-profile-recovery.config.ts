@@ -19,5 +19,6 @@ export default defineConfig(isolated, {
     "studio-autosave-complete-proof.spec.ts",
     "studio-create-idempotency.spec.ts",
     "studio-create-recovery-real.spec.ts",
+    "event-read-recovery.spec.ts",
   ],
 });
