@@ -3,7 +3,8 @@ from datetime import timedelta
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from booker_api.models import Booking, Dispute, DisputeEvidence
+from booker_api.models import Booking, Dispute, DisputeEvidence, TeamMember
+from booker_api.notifications.inbox import persist_safe_notice
 from booker_api.security import now
 
 ACTIVE_DISPUTE_STATUSES = ("open", "in_review")
@@ -54,6 +55,27 @@ def create_dispute(
     db.add(dispute)
     db.flush()
     return dispute
+
+
+def queue_dispute_resolution_notices(
+    db: Session, *, dispute: Dispute, participant_org_ids: tuple[str, str]
+) -> None:
+    """Store one static private notice per current deal participant, before commit."""
+    recipients = (
+        db.query(TeamMember.user_id)
+        .filter(TeamMember.organization_id.in_(participant_org_ids))
+        .distinct()
+        .order_by(TeamMember.user_id)
+        .all()
+    )
+    for (user_id,) in recipients:
+        persist_safe_notice(
+            db,
+            recipient_user_id=user_id,
+            template="dispute.resolved",
+            entity_type="dispute",
+            entity_id=dispute.id,
+        )
 
 
 def dispute_payload(db: Session, dispute: Dispute, *, include_internal: bool = False) -> dict:

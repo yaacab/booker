@@ -10,7 +10,12 @@ from booker_api.analytics_taxonomy import FUNNEL_STEPS
 from booker_api.av_scan import AVScanError, scan_clamd
 from booker_api.config import settings
 from booker_api.db import get_db
-from booker_api.disputes import ACTIVE_DISPUTE_STATUSES, create_dispute, dispute_payload
+from booker_api.disputes import (
+    ACTIVE_DISPUTE_STATUSES,
+    create_dispute,
+    dispute_payload,
+    queue_dispute_resolution_notices,
+)
 from booker_api.external_evidence import (
     append_event,
     effective_review_state,
@@ -42,6 +47,7 @@ from booker_api.payment_scheduler import enqueue_payment_reminders
 from booker_api.rate_limit import admin_sensitive_limiter, client_key
 from booker_api.reconciliation import import_reconciliation_report, resolve_discrepancy
 from booker_api.routers.deals import (
+    _booking_participant_orgs,
     _transition,
     read_verified_attachment,
 )
@@ -595,6 +601,9 @@ def resolve_dispute(
             "from_version": body.state_version,
             "automatic_money_movement": False,
         },
+    )
+    queue_dispute_resolution_notices(
+        db, dispute=dispute, participant_org_ids=_booking_participant_orgs(db, booking)
     )
     db.commit()
     db.expire_all()
