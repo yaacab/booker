@@ -91,11 +91,18 @@ export default function EventStudioShell() {
       if (ev.key !== EVENT_STUDIO_DRAFT_STORAGE_KEY) return;
       const incoming = loadStoredDraft();
       if (!incoming) return;
+      if (isDraftVersionConflict(draft, incoming.draft)) {
+        // The stale tab has already overwritten shared storage; keep the newer local draft durable.
+        try {
+          saveStoredDraft(draft);
+          setSaveStatus(online ? "saved" : "offline");
+        } catch {
+          setSaveStatus("error");
+        }
+        return;
+      }
       setDraft((local) => {
-        if (
-          isDraftVersionConflict(local, incoming.draft) ||
-          (incoming.draft.version || 0) > (local.version || 0)
-        ) {
+        if ((incoming.draft.version || 0) > (local.version || 0)) {
           setSaveStatus("conflict");
           return incoming.draft;
         }
@@ -104,7 +111,7 @@ export default function EventStudioShell() {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [hydrated]);
+  }, [hydrated, draft, online]);
 
   const reloadCatalog = useCallback(async () => {
     catalogAbortRef.current?.abort();
