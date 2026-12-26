@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { parseBookerDate } from "@/lib/format";
 import type { PerformerBooking, PerformerVacationItem } from "./types";
@@ -12,30 +12,40 @@ export function usePerformerCalendarOverview(orgId: string, artistId: string, bo
   const [vacation, setVacation] = useState<PerformerVacationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const key = `${orgId}:${artistId}`;
+  const [loadedKey, setLoadedKey] = useState("");
+  const generation = useRef(0);
 
   const reload = useCallback(async () => {
     if (!orgId) return;
+    const request = ++generation.current;
     setLoading(true);
     try {
       const [calendarResult, vacationResult] = await Promise.allSettled([
         artistId ? api<{ slots: CalendarSlot[] }>(`/artists/${encodeURIComponent(artistId)}`) : Promise.resolve({ slots: [] }),
         api<{ items: PerformerVacationItem[] }>(`/organizations/${encodeURIComponent(orgId)}/vacation`),
       ]);
+      if (request !== generation.current) return;
       setVacation(vacationResult.status === "fulfilled" ? vacationResult.value.items : []);
       if (calendarResult.status === "rejected") throw calendarResult.reason;
       setSlots(calendarResult.value.slots || []);
       setError("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить календарь");
+    } catch {
+      if (request !== generation.current) return;
+      setError("Не удалось загрузить календарь. Повторите загрузку.");
       setVacation([]);
       setSlots([]);
     } finally {
-      setLoading(false);
+      if (request === generation.current) {
+        setLoadedKey(key);
+        setLoading(false);
+      }
     }
-  }, [orgId, artistId]);
+  }, [orgId, artistId, key]);
 
   useEffect(() => {
     void reload();
+    return () => { generation.current++; };
   }, [reload]);
 
   const now = Date.now();
@@ -76,8 +86,8 @@ export function usePerformerCalendarOverview(orgId: string, artistId: string, bo
     busySlots,
     activeVacation,
     confirmedDates,
-    loading,
-    error,
+    loading: loading || loadedKey !== key,
+    error: loadedKey === key ? error : "",
     reload,
   };
 }
