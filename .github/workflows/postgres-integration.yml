@@ -76,6 +76,11 @@ jobs:
           validate_test_postgres_dsn(os.environ["TEST_POSTGRES_DSN"])
           print("PostgreSQL target validated as loopback test database")
           PY
+      - name: Require runner PostgreSQL 16 binaries for private socket restore
+        run: |
+          for tool in initdb postgres pg_ctl pg_dump pg_restore; do
+            "/usr/lib/postgresql/16/bin/$tool" --version | grep -F ' 16.'
+          done
       - name: Run all marked PostgreSQL integration tests
         working-directory: apps/api
         env:
