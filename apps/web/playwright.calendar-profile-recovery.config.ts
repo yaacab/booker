@@ -1,0 +1,13 @@
+import { defineConfig } from "@playwright/test";
+import isolated from "./playwright.support-isolated.config";
+
+// Each spec uses a fresh synthetic fixture database and existing production build.
+export default defineConfig(isolated, {
+  testMatch: [
+    "artist-calendar-read-error.spec.ts",
+    "favorites-list-read-error.spec.ts",
+    "venue-profile-read-error.spec.ts",
+    "venue-calendar-read-error.spec.ts",
+    "venue-calendar-hall-identity.spec.ts",
+  ],
+});

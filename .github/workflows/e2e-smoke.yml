@@ -82,3 +82,14 @@ jobs:
             mkdir "$BOOKER_UPLOAD_DIR"
             npx playwright test --config=playwright.deal-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
           done
+      - name: Isolated calendar and profile recovery
+        working-directory: apps/web
+        run: |
+          for spec in artist-calendar-read-error favorites-list-read-error venue-profile-read-error venue-calendar-read-error venue-calendar-hall-identity; do
+            dir=$(mktemp -d /tmp/booker-calendar-recovery-XXXXXX)
+            export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+            export BOOKER_UPLOAD_DIR="$dir/uploads"
+            export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+            mkdir "$BOOKER_UPLOAD_DIR"
+            npx playwright test --config=playwright.calendar-profile-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
+          done
