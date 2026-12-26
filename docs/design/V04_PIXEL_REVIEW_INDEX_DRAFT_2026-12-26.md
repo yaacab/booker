@@ -8,7 +8,7 @@ D = Default; L = Loading; E = Empty; R = Error; F = Forbidden/Signed-out; M = Re
 
 | Leaf | Семейство и локальная основа | Figma evidence (node IDs) | Что предъявить на review |
 |---|---|---|---|
-| D-F01 | Home — [preview](previews/home-states.html) | D: 7:2 / 8:5; M: 9:6 / 9:49; 320 reflow: 18:18; [40:6 draft page](https://www.figma.com/design/6QGCbvU9NIW9Ba27LpDWLn?node-id=40-6) — шесть L/E/R кадров 1440/390, точные IDs кадров не зафиксированы в Master Plan | Свести D/L/E/R/M, проверить palette и 390 CTA, reflow и no-JS fallback; draft page не утверждена |
+| D-F01 | Home — [preview](previews/home-states.html) | D: 7:2 / 8:5; M: 9:6 / 9:49; 320 reflow: 18:18; [40:6 draft page](https://www.figma.com/design/6QGCbvU9NIW9Ba27LpDWLn?node-id=40-6) — шесть L/E/R кадров 1440/390: 40:7, 40:52, 40:85, 40:126, 40:157, 40:198 (создание подтверждено 26.12, визуальное соответствие палитре не подтверждено) | Свести D/L/E/R/M, проверить palette и 390 CTA, reflow и no-JS fallback; draft page не утверждена |
 | D-F02 | Поиск — [preview](previews/search-states.html) | Choice D: 11:10/13:11; L/E/R/Conflict desktop 14:12/14:69/14:126/14:183; mobile 15:15/15:57/15:99/15:141; 768 35:50; 320/200% 35:93 | Сопоставить именно V04 Search с историческим Choice; полный D/L/E/R/Conflict @1440/768/390/320, сохранение фильтров, конечный список, keyboard/contrast |
 | D-F03 | Профиль артиста — [profile](previews/profile-states.html), [ART-07 #6](previews/artist-vnext-storyboards.html) | — | D/L/E/R/F, галерея, слоты, sticky CTA без перекрытий; нет обещаний доступности |
 | D-F04 | Профиль площадки — [profile](previews/profile-states.html) | — | D/L/E/R/F, конкретный зал, календарь, галерея, CTA без перекрытий |

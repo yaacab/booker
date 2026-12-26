@@ -9,5 +9,9 @@ export default defineConfig(isolated, {
     "venue-profile-read-error.spec.ts",
     "venue-calendar-read-error.spec.ts",
     "venue-calendar-hall-identity.spec.ts",
+    "venue-calendar-hall-id.spec.ts",
+    "venue-calendar-hall-id-real.spec.ts",
+    "compare-read-error.spec.ts",
+    "studio-stale-draft.spec.ts",
   ],
 });
