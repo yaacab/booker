@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, ApiError, getToken } from "@/lib/api";
+import { api, ApiError, getActiveOrg, getToken } from "@/lib/api";
 import { loginHref } from "@/lib/next";
 
 type InboxItem = {
@@ -19,30 +19,35 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
   const [items, setItems] = useState<InboxItem[]>([]);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    if (!getToken()) {
-      setReady(true);
-      return;
-    }
+    const token = getToken(), org = getActiveOrg();
+    setItems([]);
+    setError("");
+    setReady(!token);
+    if (!token) return;
+
     let cancelled = false;
-    api<{ items: InboxItem[] }>("/messages/inbox")
+    const controller = new AbortController();
+    const sameScope = () => getToken() === token && getActiveOrg() === org;
+    api<{ items: InboxItem[] }>("/messages/inbox", { signal: controller.signal })
       .then((data) => {
-        if (!cancelled) {
-          setItems(data.items || []);
-          setError("");
-        }
+        if (cancelled) return;
+        if (sameScope()) setItems(data.items || []);
+        else setError("Рабочее пространство изменилось. Повторите загрузку сообщений.");
       })
       .catch((e: Error) => {
-        if (!cancelled) setError(e instanceof ApiError ? e.message : "Не удалось загрузить сообщения");
+        if (!cancelled) setError(sameScope() && e instanceof ApiError ? e.message : "Не удалось загрузить сообщения");
       })
       .finally(() => {
         if (!cancelled) setReady(true);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, []);
+  }, [backHref, retry]);
 
   if (!getToken()) {
     return (
@@ -68,8 +73,15 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
           К кабинету
         </Link>
       </p>
-      {!ready ? <p>Загрузка…</p> : null}
-      {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
+      {!ready ? <p role="status">Загрузка…</p> : null}
+      {error ? (
+        <div>
+          <p role="alert" style={{ color: "var(--danger)" }}>{error}</p>
+          <button type="button" className="btn secondary" onClick={() => setRetry((value) => value + 1)}>
+            Повторить загрузку сообщений
+          </button>
+        </div>
+      ) : null}
       {ready && !error && items.length === 0 ? (
         <article className="card empty" style={{ marginTop: 16 }}>
           <h2>Пока тихо</h2>
