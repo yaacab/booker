@@ -872,6 +872,7 @@ function ReviewStage({ j, go, L, onSent }: SP & { onSent: () => void }) {
           {row("budget", "Бюджет")}
           <div className="jr-rev-est"><span>Предварительный ориентир</span><b>{total ? `от ${rub(total)}` : "По запросу"}</b></div>
         </div>
+        {live.submitError && <div className="v5-alert" role="alert">{live.submitError}</div>}
         <div className="jr-actions">
           <button type="button" className={`jr-btn${sending ? " is-busy" : ""}`} onClick={send} disabled={!ready || live.submitting}>
             <span key={sending ? "s" : "n"} className="jr-btn-l">{live.submitting ? "Отправляем…" : "Отправить заявку"}</span>
@@ -950,7 +951,7 @@ return function LiveScene(props:EventStudioMapProps){
   <EventCanvas j={j} L={L} onOpen={p=>navigate(SCENE_OF[p])} status={null} drawSpokes/>
   <Swap k={scene} rect={L.stage} className={`jr-stage-wrap is-${scene}`}>{stage}</Swap>
   {scene!=='eventOverview'&&<button className="v5-back jr-link-btn" onClick={()=>navigate('eventOverview')}>← К сборке события</button>}
-  {props.submitError&&<div className="v5-alert" role="alert">{props.submitError}</div>}
+  {scene!=='review'&&props.submitError&&<div className="v5-alert" role="alert">{props.submitError}</div>}
  </div></FlightCtx.Provider>;
 };
 

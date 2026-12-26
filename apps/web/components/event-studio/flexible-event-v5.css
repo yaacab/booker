@@ -1294,3 +1294,4 @@ html[data-booker-theme="cream"] .jr-root.v5-live .v5-catalog .jr-search input {w
 /* Short desktop windows scroll the summary instead of shrinking text into adjacent fields. */
 html[data-booker-theme="cream"] .jr-root.v5-live .jr-rev-side {justify-content:flex-start;}
 html[data-booker-theme="cream"] .jr-root.v5-live .jr-rev-side > * {flex-shrink:0;}
+html[data-booker-theme="cream"] .jr-root.v5-live .jr-rev-side .v5-alert {position:static;max-width:100%;margin-top:14px;}
