@@ -45,9 +45,16 @@
 
 **Открытые ворота.** Для staging всё ещё нужны конкретные host/IP, доступ/SSH и DNS; адрес не задан. На staging не проверены выбранный реальный engine и DB+uploads restore/rollback, supply-based p95/EXPLAIN и mobile HAR, межорганизационная AV/retention изоляция, nginx/systemd/cron/alerts и роли на физических устройствах. PostgreSQL CI #51822147392 — ephemeral CI PG16 только. Юридическое утверждение, подтверждение платёжного партнёра, live payments и реальная SMTP delivery не выполнены; production approval/deploy не выполнялись. CI и browser smoke выше — тестовые доказательства точного SHA, не staging или production.
 
-**Следующая безопасная задача.** Выполнить read-only gap review `infra/run-booker-ops-restore-drill.sh`, `infra/restore-drill.sh` и `infra/backup_contract.py` против T10/O05 и CI roundtrip-теста PostgreSQL: описать, какие проверки сейчас SQLite-only, какой точный изолированный verifier и артефакт потребуются для выбранного engine на staging. Не запускать ops restore, не менять код/архивы и не считать CI PostgreSQL roundtrip внешним restore. Это review не закрывает T10/O05.
+## Актуальное дополнение · 26 декабря 2026
 
-Реестр остаётся 89/135; взвешенные оценки не меняются: 61,00% полного запуска, 56,00% технического MVP и 35,00% дизайна. Открытые или ожидающие внешних ворот критерии баллов не добавляют.
+Сводка фиксирует проверяемые результаты, не закрывает критерии реестра и не меняет баллы.
+
+- **Единый candidate PR #73** основан на master `017f3a57ef833e353314d401fd733eea49ddd2d5`, head `028d1b94a8796c78bfb7e4cf121120043cfb3694`, 47 commits / 47 paths. [Standard CI run 51864350440](https://github.com/yaacab/booker/actions/runs/51864350440) — 5/5 jobs: API 890 PASS / 17 SKIP / 1 warning, web 72/72, critical E2E 5 PASS + 1 reserved skip, staff recovery 1 PASS. [PostgreSQL CI run 51864350436](https://github.com/yaacab/booker/actions/runs/51864350436) — 24 PASS / 0 SKIP on ephemeral PostgreSQL 16. [Smoke run 51864292329](https://github.com/yaacab/booker/actions/runs/51864292329) — 21 main smoke plus 2 artist-pagination E2E passed, no skips.
+- **PR #68–70:** PG restore monitor asserts an unverified PostgreSQL restore stays `unknown` and warning-visible. It did not perform an operational restore. Smoke surfaced a Playwright worker restart fixture collision. The fixture now reuses the full 541 synthetic records, tariffs, slots and matching metadata, and fails closed on partial or mismatched data. Local isolated dev runs passed 4/4 across fresh and reused DB checks.
+- **PR #71–72:** artist pagination and recovery use document navigation after production-build E2E evidence showed client navigation retained the old URL and 24 cards while cursor API and direct navigation returned 2. Local production runs passed 2/2 twice on parent source `a05d84dcfe3c22c14154d3f6c5cd3ab5c3dfcf1e`. Mobile browser checks at 320×720 and 390×844 were viewport emulation, 2/2 each, with scroll width equal to viewport width. These are not physical-device or staging results.
+- Staging, PostgreSQL operations restore, real supply measurement, physical-device acceptance, legal approval, SMTP and payment readiness remain unverified. Registry counts and weighted progress remain 89/135, 61.00% / 56.00% / 35.00%.
+
+**Следующая безопасная задача.** Провести точную production-build проверку перехода «Следующие варианты» на candidate SHA, сохранив проверки курсора и перехода с 24 карточек до 2. Использовать одну сборку и одну синтетическую SQLite для двух последовательных прогонов. Зафиксировать точный SHA и результаты. Это локальная техническая проверка и она не закрывает внешние критерии.
 
 ## Исторический журнал плана v2.0
 
