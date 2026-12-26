@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -57,8 +58,12 @@ def create_dispute(
     return dispute
 
 
-def queue_dispute_resolution_notices(
-    db: Session, *, dispute: Dispute, participant_org_ids: tuple[str, str]
+def queue_dispute_party_notices(
+    db: Session,
+    *,
+    dispute: Dispute,
+    participant_org_ids: tuple[str, str],
+    template: Literal["dispute.opened", "dispute.resolved"],
 ) -> None:
     """Store one static private notice per current deal participant, before commit."""
     recipients = (
@@ -72,7 +77,7 @@ def queue_dispute_resolution_notices(
         persist_safe_notice(
             db,
             recipient_user_id=user_id,
-            template="dispute.resolved",
+            template=template,
             entity_type="dispute",
             entity_id=dispute.id,
         )
