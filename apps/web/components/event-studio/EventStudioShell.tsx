@@ -12,6 +12,8 @@ import {
   clearSubmitIdempotency,
   EVENT_STUDIO_DRAFT_STORAGE_KEY,
   getOrCreateSubmitIdempotencyKey,
+  hasPendingCreate,
+  pendingCreateDraft,
   isDraftVersionConflict,
   loadCatalog,
   loadStoredDraft,
@@ -51,12 +53,15 @@ export default function EventStudioShell() {
 
   useEffect(() => {
     const stored = loadStoredDraft();
+    const pendingDraft = pendingCreateDraft();
     const cached = peekSubmitOutcome(getOrCreateSubmitIdempotencyKey());
     if (stored) {
       setDraft(stored.draft);
-    } else if (cached?.completion !== "unconfirmed") {
-      // Fresh studio session — don't reuse a completed event; retain any uncertain one.
+    } else if (cached?.completion === "complete" || (!hasPendingCreate() && cached?.completion !== "unconfirmed")) {
+      // Only a confirmed completion or a genuinely fresh session may release the previous key.
       clearSubmitIdempotency();
+    } else if (pendingDraft) {
+      setDraft(pendingDraft);
     }
     idempotencyRef.current = getOrCreateSubmitIdempotencyKey();
     if (cached?.completion === "unconfirmed") setPartialEventId(cached.eventId);

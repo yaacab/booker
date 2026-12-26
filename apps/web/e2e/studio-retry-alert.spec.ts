@@ -21,10 +21,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 
     await page.route((url) => url.origin === api.origin, async (route) => {
       const path = new URL(route.request().url()).pathname;
       const method = route.request().method();
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org", "access-control-allow-methods": "GET,POST,OPTIONS" };
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org,idempotency-key", "access-control-allow-methods": "GET,POST,OPTIONS" };
       if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
       const reply = (json: unknown, status = 200) => route.fulfill({ status, headers, json });
-      if (path === "/me") return reply({ email: "fixture@booker.test", organizations: [{ id: "org-fixture", kind: "customer", role: "owner", name: "Fixture" }], active_organization_id: "org-fixture" });
+      if (path === "/health") return reply({ ok: true, event_create_idempotency_v1: true });
+      if (path === "/me") return reply({ id: "actor", email: "fixture@booker.test", organizations: [{ id: "org-fixture", kind: "customer", role: "owner", name: "Fixture" }], active_organization_id: "org-fixture" });
       if (path === "/catalog/search") return reply({ items: [{ id: "a1", name: "Synthetic artist", city: "Москва", category: "dj" }], venues: [] });
       if (path === "/events" && method === "POST") {
         attempts++;
@@ -42,7 +43,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 
     await expect(page.getByLabel("Название события")).toHaveValue(draft.title, { timeout: 15_000 });
     const button = page.getByRole("button", { name: "Отправить заявку" });
     await button.click();
-    const alert = page.getByRole("alert").filter({ hasText: "Сервис временно недоступен" });
+    const alert = page.getByRole("alert").filter({ hasText: "Не удалось подтвердить создание события" });
     await expect(alert).toBeVisible({ timeout: 15_000 });
     expect(attempts).toBe(1);
     await expect(button).toBeEnabled();

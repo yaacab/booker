@@ -17,5 +17,6 @@ export default defineConfig(isolated, {
     "studio-hall-preference.spec.ts",
     "studio-retry-alert.spec.ts",
     "studio-autosave-complete-proof.spec.ts",
+    "studio-create-idempotency.spec.ts",
   ],
 });

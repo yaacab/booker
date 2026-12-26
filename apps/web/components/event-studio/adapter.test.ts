@@ -144,7 +144,7 @@ test("v5 sends real IDs, user budget and rider notes through existing API", asyn
  Object.assign(globalThis,{window:globalThis,sessionStorage:storage,localStorage:storage});
  const calls:{url:string;body:any}[]=[];
  globalThis.fetch=async(url,init)=>{const path=String(url);const body=init?.body?JSON.parse(String(init.body)):null;calls.push({url:path,body});
-  return new Response(JSON.stringify(path.endsWith('/me')?{organizations:[{id:'customer-real',kind:'customer'}]}:path.endsWith('/events')?{id:'event-real',requirements:[{id:'req-real',category_code:'dj'}]}:{id:'request-real'}),{status:200});};
+  return new Response(JSON.stringify(path.endsWith('/health')?{event_create_idempotency_v1:true}:path.endsWith('/me')?{id:'actor-real',organizations:[{id:'customer-real',kind:'customer'}]}:path.endsWith('/events')?{id:'event-real',replayed:false,requirements:[{id:'req-real',category_code:'dj'}]}:{id:'request-real'}),{status:200});};
  try {
   const {submitEventStudioDraft}=await import('./adapter');
   const {fromVisual,toVisual}=await import('./v5Adapter');
@@ -172,8 +172,8 @@ test("unresolved artist selections cannot create an incomplete event; refreshed 
   globalThis.fetch = async (url, init) => {
     const path = String(url);
     calls.push({ path, method: init?.method || "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
-    return new Response(JSON.stringify(path.endsWith("/me") ? { organizations: [{ id: "customer-fixture", kind: "customer" }] } :
-      path.endsWith("/events") ? { id: "event-fixture", requirements: [{ id: "req-dj", category_code: "dj" }] } : { id: "request-fixture" }), { status: 200 });
+    return new Response(JSON.stringify(path.endsWith("/health") ? { event_create_idempotency_v1: true } : path.endsWith("/me") ? { id: "actor-fixture", organizations: [{ id: "customer-fixture", kind: "customer" }] } :
+      path.endsWith("/events") ? { id: "event-fixture", replayed: false, requirements: [{ id: "req-dj", category_code: "dj" }] } : { id: "request-fixture" }), { status: 200 });
   };
   try {
     const draft = { ...baseDraft, talentIds: ["a1", "missing"] };
@@ -216,8 +216,9 @@ test("known partial submission preserves draft and never replays unconfirmed req
   globalThis.fetch = async (url, init) => {
     const path = String(url);
     if (init?.method === "POST") calls.push(path.endsWith("/requests") ? JSON.parse(String(init.body)).resource_id : "create");
-    if (path.endsWith("/me")) return Response.json({ organizations: [{ id: "org-fixture", kind: "customer" }] });
-    if (path.endsWith("/events")) return Response.json({ id: "partial-fixture", requirements: [{ id: "req-dj", category_code: "dj" }] });
+    if (path.endsWith("/health")) return Response.json({ event_create_idempotency_v1: true });
+    if (path.endsWith("/me")) return Response.json({ id: "actor-fixture", organizations: [{ id: "org-fixture", kind: "customer" }] });
+    if (path.endsWith("/events")) return Response.json({ id: "partial-fixture", replayed: false, requirements: [{ id: "req-dj", category_code: "dj" }] });
     return calls.at(-1) === "a2" ? Response.json({ detail: "unconfirmed" }, { status: 503 }) : Response.json({ id: "confirmed-request" });
   };
   try {
@@ -257,7 +258,7 @@ test("after known event creation, unavailable completion storage cannot report s
   globalThis.fetch = async (url, init) => {
     const path = String(url);
     if (init?.method === "POST") posts.push(path.endsWith("/requests") ? "request" : "create");
-    return Response.json(path.endsWith("/me") ? { organizations: [{ id: "org", kind: "customer" }] } : { id: "known-event" });
+    return Response.json(path.endsWith("/health") ? { event_create_idempotency_v1: true } : path.endsWith("/me") ? { id: "actor-fixture", organizations: [{ id: "org", kind: "customer" }] } : { id: "known-event", replayed: false });
   };
   try {
     const talent = mapCatalogTalent({ id: "a1", name: "DJ", city: "Москва", category: "dj" });
@@ -274,6 +275,140 @@ test("after known event creation, unavailable completion storage cannot report s
     assert.deepEqual(await submitEventStudioDraft(baseDraft, [talent], newKey), { eventId: "known-event", reused: false, completion: "unconfirmed" });
     assert.deepEqual(posts, ["create", "request", "create"]);
     assert.deepEqual(loadStoredDraft()?.draft, baseDraft);
+  } finally {
+    globalThis.fetch = prev.fetch;
+    for (const name of ["window", "sessionStorage", "localStorage"] as const) {
+      if (prev[name] === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else Object.assign(globalThis, { [name]: prev[name] });
+    }
+  }
+});
+
+test("ambiguous event create retries the frozen actor/workspace/key/body only on capable server and never replays requests on recovered event", async (t) => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, String(v)); }, removeItem: (k: string) => { store.delete(k); } } as Storage;
+  const prev = { window: globalThis.window, sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  Object.assign(globalThis, { window: globalThis, sessionStorage: storage, localStorage: storage });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-02-01T12:00:00Z") });
+  let actor = "actor-fixture";
+  let workspace = "org-fixture";
+  let capable = false;
+  const posts: { path: string; body: string; key: string | null; pending: boolean }[] = [];
+  globalThis.fetch = async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/health")) return Response.json(capable ? { ok: true, event_create_idempotency_v1: true } : { ok: true });
+    if (path.endsWith("/me")) return Response.json({ id: actor, organizations: [{ id: "org-fixture", kind: "customer" }, { id: "other-org", kind: "customer" }], active_organization_id: workspace });
+    if (init?.method === "POST") posts.push({ path, body: String(init.body), key: new Headers(init.headers).get("Idempotency-Key"), pending: Boolean(store.get("booker.eventStudioSubmitKey:pending")) });
+    if (posts.length === 1) return Response.json({ detail: "lost response" }, { status: 503 });
+    return Response.json({ id: "replayed-event", replayed: true, requirements: [] });
+  };
+  try {
+    const draft = { ...baseDraft, date: "" };
+    const talent = mapCatalogTalent({ id: "a1", name: "DJ", city: "Москва", category: "dj" });
+    saveStoredDraft(draft);
+    const key = getOrCreateSubmitIdempotencyKey();
+    await assert.rejects(submitEventStudioDraft(draft, [talent], key));
+    assert.equal(posts.length, 0);
+    capable = true;
+    await assert.rejects(submitEventStudioDraft(draft, [talent], key));
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].key, key);
+    assert.equal(posts[0].pending, true);
+    const frozen = posts[0].body;
+    t.mock.timers.setTime(new Date("2027-02-03T12:00:00Z").getTime());
+    capable = false;
+    await assert.rejects(submitEventStudioDraft(draft, [], key));
+    assert.equal(posts.length, 1);
+    capable = true;
+    actor = "other-actor";
+    await assert.rejects(submitEventStudioDraft(draft, [], key));
+    actor = "actor-fixture";
+    workspace = "other-org";
+    await assert.rejects(submitEventStudioDraft(draft, [], key));
+    workspace = "org-fixture";
+    await assert.rejects(submitEventStudioDraft({ ...draft, title: "Changed" }, [], key));
+    await assert.rejects(submitEventStudioDraft(draft, [], "different-key"));
+    assert.equal(posts.length, 1);
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "replayed-event", reused: true, completion: "unconfirmed" });
+    assert.equal(posts.length, 2);
+    assert.equal(posts[1].body, frozen);
+    assert.equal(posts[1].key, key);
+    assert.deepEqual(loadStoredDraft()?.draft, draft);
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "replayed-event", reused: true, completion: "unconfirmed" });
+    assert.equal(posts.length, 2);
+  } finally {
+    globalThis.fetch = prev.fetch;
+    for (const name of ["window", "sessionStorage", "localStorage"] as const) {
+      if (prev[name] === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else Object.assign(globalThis, { [name]: prev[name] });
+    }
+  }
+});
+
+test("pending storage failure blocks create and missing replay proof never sends requests", async () => {
+  const store = new Map<string, string>();
+  let failPending = true;
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { if (failPending && k.endsWith(":pending")) throw new Error("quota"); store.set(k, String(v)); }, removeItem: (k: string) => { store.delete(k); } } as Storage;
+  const prev = { window: globalThis.window, sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  Object.assign(globalThis, { window: globalThis, sessionStorage: storage, localStorage: storage });
+  const posts: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const path = String(url);
+    if (init?.method === "POST") posts.push(path);
+    return Response.json(path.endsWith("/health") ? { event_create_idempotency_v1: true } :
+      path.endsWith("/me") ? { id: "actor", organizations: [{ id: "org", kind: "customer" }] } : { id: "no-proof-event" });
+  };
+  try {
+    const talent = mapCatalogTalent({ id: "a1", name: "DJ", city: "Москва", category: "dj" });
+    saveStoredDraft(baseDraft);
+    const key = getOrCreateSubmitIdempotencyKey();
+    await assert.rejects(submitEventStudioDraft(baseDraft, [talent], key), /quota/);
+    assert.deepEqual(posts, []);
+    failPending = false;
+    assert.deepEqual(await submitEventStudioDraft(baseDraft, [talent], key), { eventId: "no-proof-event", reused: false, completion: "unconfirmed" });
+    assert.equal(posts.length, 1);
+    assert.deepEqual(await submitEventStudioDraft(baseDraft, [], key), { eventId: "no-proof-event", reused: true, completion: "unconfirmed" });
+    assert.equal(posts.length, 1);
+    assert.deepEqual(loadStoredDraft()?.draft, baseDraft);
+  } finally {
+    globalThis.fetch = prev.fetch;
+    for (const name of ["window", "sessionStorage", "localStorage"] as const) {
+      if (prev[name] === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else Object.assign(globalThis, { [name]: prev[name] });
+    }
+  }
+});
+
+test("a confirmed first-owner retry uses frozen request plan and completion marker", async () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, String(v)); }, removeItem: (k: string) => { store.delete(k); } } as Storage;
+  const prev = { window: globalThis.window, sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  Object.assign(globalThis, { window: globalThis, sessionStorage: storage, localStorage: storage });
+  const creates: string[] = [];
+  const requests: unknown[] = [];
+  globalThis.fetch = async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/health")) return Response.json({ event_create_idempotency_v1: true });
+    if (path.endsWith("/me")) return Response.json({ id: "actor", organizations: [{ id: "org", kind: "customer" }] });
+    if (path.endsWith("/events")) {
+      creates.push(String(init?.body));
+      return creates.length === 1 ? Response.json({}, { status: 503 }) : Response.json({ id: "first-owner-event", replayed: false, requirements: [{ id: "dj-need", category_code: "dj" }, { id: "venue-need", category_code: "venue" }] });
+    }
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ id: "request" });
+  };
+  try {
+    const draft = { ...baseDraft, venueId: "v1" };
+    const talent = mapCatalogTalent({ id: "a1", name: "DJ", city: "Москва", category: "dj" });
+    saveStoredDraft(draft);
+    const key = getOrCreateSubmitIdempotencyKey();
+    await assert.rejects(submitEventStudioDraft(draft, [talent], key));
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "first-owner-event", reused: false, completion: "complete" });
+    assert.deepEqual(creates, [creates[0], creates[0]]);
+    assert.deepEqual(requests, [{ resource_type: "artist", resource_id: "a1", requirement_id: "dj-need" }, { resource_type: "venue", resource_id: "v1", requirement_id: "venue-need" }]);
+    assert.equal(loadStoredDraft(), null);
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "first-owner-event", reused: true, completion: "complete" });
+    assert.equal(requests.length, 2);
   } finally {
     globalThis.fetch = prev.fetch;
     for (const name of ["window", "sessionStorage", "localStorage"] as const) {

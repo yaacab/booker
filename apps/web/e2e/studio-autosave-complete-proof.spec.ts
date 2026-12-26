@@ -19,14 +19,15 @@ test("completed submit cannot be resurrected by pending autosave before a slow n
   await page.route(`${API_BASE}/**`, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
-    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org", "access-control-allow-methods": "GET,POST,OPTIONS" };
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org,idempotency-key", "access-control-allow-methods": "GET,POST,OPTIONS" };
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
     const reply = (json: unknown, status = 200) => route.fulfill({ status, headers, json });
+    if (path === "/health") return reply({ ok: true, event_create_idempotency_v1: true });
     if (path === "/me") return reply({ id: "actor", email: "fixture@booker.test", organizations: [{ id: "org-fixture", kind: "customer", role: "owner", name: "Fixture" }], active_organization_id: "org-fixture" });
     if (path === "/catalog/search") return reply({ items: [], venues: [] });
     if (path === "/events" && method === "POST") {
       creates++;
-      return reply({ id: eventId, requirements: [] });
+      return reply({ id: eventId, replayed: false, requirements: [] });
     }
     if (path === `/events/${eventId}` && method === "GET") return reply({ id: eventId, title: "Событие после правки", requests: [] });
     return reply({ items: [] });
@@ -100,14 +101,15 @@ test("unconfirmed request delivery keeps the latest edited draft durable", async
   await page.route(`${API_BASE}/**`, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
-    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org", "access-control-allow-methods": "GET,POST,OPTIONS" };
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org,idempotency-key", "access-control-allow-methods": "GET,POST,OPTIONS" };
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
     const reply = (json: unknown, status = 200) => route.fulfill({ status, headers, json });
+    if (path === "/health") return reply({ ok: true, event_create_idempotency_v1: true });
     if (path === "/me") return reply({ id: "actor", email: "fixture@booker.test", organizations: [{ id: "org-fixture", kind: "customer", role: "owner", name: "Fixture" }], active_organization_id: "org-fixture" });
     if (path === "/catalog/search") return reply({ items: [{ id: "a1", name: "DJ", city: "Москва", category: "dj" }], venues: [] });
     if (path === "/events" && method === "POST") {
       creates++;
-      return reply({ id: eventId, requirements: [{ id: "requirement-fixture", category_code: "dj" }] });
+      return reply({ id: eventId, replayed: false, requirements: [{ id: "requirement-fixture", category_code: "dj" }] });
     }
     if (path === `/events/${eventId}/requests` && method === "POST") {
       requests++;
