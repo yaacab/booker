@@ -465,3 +465,61 @@ def test_dispute_open_notifies_both_parties_privately(client, admin_open):
     assert inbox.status_code == 200
     assert dispute["id"] not in inbox.text
     assert data["notes"] not in inbox.text
+
+
+
+def test_dispute_assignment_notices_follow_authorized_transition(client):
+    ctx = _confirm(client)
+    customer_headers = auth_header(ctx["customer"]["token"])
+    private_notes = "Частное описание для рассмотрения оператором"
+    opened = client.post(
+        f"/bookings/{ctx['booking_id']}/disputes",
+        json={"category": "quality", "notes": private_notes},
+        headers=customer_headers,
+    )
+    assert opened.status_code == 200
+    dispute_id = opened.json()["id"]
+    assigner = _promote_admin(client, "assignment-actor@booker.test", totp=TEST_TOTP_SECRET)
+    first = _promote_admin(client, "assignment-first@booker.test", totp=TEST_TOTP_SECRET)
+    second = _promote_admin(client, "assignment-second@booker.test", totp=TEST_TOTP_SECRET)
+    outsider = register(client, "assignment-outsider@booker.test", "Outsider")
+    path = f"/admin/disputes/{dispute_id}/assignment"
+    headers = auth_header(assigner["token"])
+    data = {"assignee_user_id": first["user_id"], "state_version": 0, "totp": totp_code()}
+    denied = client.put(path, json=data, headers=auth_header(outsider["token"]))
+    assert denied.status_code == 403
+    denied = client.put(path, json={**data, "assignee_user_id": outsider["user_id"]}, headers=headers)
+    assert denied.status_code == 400
+    denied = client.put(path, json={**data, "totp": None}, headers=headers)
+    assert denied.status_code == 403
+    with client.app.state.SessionLocal() as db:
+        assert db.query(UserNotification).filter_by(template="dispute.assigned").count() == 0
+        assert db.get(Dispute, dispute_id).state_version == 0
+
+    for version, target in enumerate((first, second, first)):
+        body = {**data, "assignee_user_id": target["user_id"], "state_version": version}
+        assigned = client.put(path, json=body, headers=headers)
+        assert assigned.status_code == 200, assigned.text
+        assert assigned.json()["state_version"] == version + 1
+        assert assigned.json()["assigned_to_user_id"] == target["user_id"]
+        duplicate = client.put(path, json=body, headers=headers)
+        assert duplicate.status_code == 409
+        event_id = f"{dispute_id}:{version + 1}"
+        with client.app.state.SessionLocal() as db:
+            notices = db.query(UserNotification).filter_by(
+                template="dispute.assigned", entity_type="dispute_assignment", entity_id=event_id,
+            ).all()
+            assert [row.recipient_user_id for row in notices] == [target["user_id"]]
+            assert db.query(UserNotification).filter_by(template="dispute.assigned").count() == version + 1
+        for reader in (assigner, first, second, outsider, ctx["customer"], ctx["owner"]):
+            inbox = client.get("/notifications", headers=auth_header(reader["token"]))
+            assert inbox.status_code == 200
+            items = [item for item in inbox.json()["items"] if item["entity_id"] == event_id]
+            if reader["user_id"] == target["user_id"]:
+                assert len(items) == 1
+                assert items[0]["channel"] == "in_app"
+                assert items[0]["template"] == "dispute.assigned"
+                assert "очередь споров" in items[0]["body"]
+                assert private_notes not in inbox.text
+            else:
+                assert items == []

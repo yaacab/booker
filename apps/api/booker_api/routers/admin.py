@@ -43,6 +43,7 @@ from booker_api.models import (
     Verification,
 )
 from booker_api.money_movements import append_money_movement
+from booker_api.notifications.inbox import persist_safe_notice
 from booker_api.payment_scheduler import enqueue_payment_reminders
 from booker_api.rate_limit import admin_sensitive_limiter, client_key
 from booker_api.reconciliation import import_reconciliation_report, resolve_discrepancy
@@ -537,6 +538,15 @@ def assign_dispute(
         entity_type="dispute",
         entity_id=dispute_id,
         payload={"assigned_to_user_id": assignee.id, "from_version": body.state_version},
+    )
+    # The successful CAS creates one versioned assignment event; a reassignment
+    # back to an earlier operator is a distinct event, not a duplicate notice.
+    persist_safe_notice(
+        db,
+        recipient_user_id=assignee.id,
+        template="dispute.assigned",
+        entity_type="dispute_assignment",
+        entity_id=f"{dispute_id}:{body.state_version + 1}",
     )
     db.commit()
     db.expire_all()
