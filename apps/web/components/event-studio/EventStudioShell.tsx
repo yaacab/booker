@@ -47,6 +47,7 @@ export default function EventStudioShell() {
   const idempotencyRef = useRef("");
   const catalogAbortRef = useRef<AbortController | null>(null);
   const submitLockRef = useRef(false);
+  const completedRef = useRef(false);
 
   useEffect(() => {
     const stored = loadStoredDraft();
@@ -76,9 +77,10 @@ export default function EventStudioShell() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated || partialEventId) return;
+    if (!hydrated || partialEventId || completedRef.current) return;
     setSaveStatus(online ? "saving" : "offline");
     const timer = window.setTimeout(() => {
+      if (completedRef.current) return;
       try {
         saveStoredDraft(draft);
         setSaveStatus(online ? "saved" : "offline");
@@ -90,9 +92,9 @@ export default function EventStudioShell() {
   }, [draft, hydrated, online, partialEventId]);
 
   useEffect(() => {
-    if (!hydrated || partialEventId) return;
+    if (!hydrated || partialEventId || completedRef.current) return;
     const onStorage = (ev: StorageEvent) => {
-      if (ev.key !== EVENT_STUDIO_DRAFT_STORAGE_KEY) return;
+      if (completedRef.current || ev.key !== EVENT_STUDIO_DRAFT_STORAGE_KEY) return;
       const incoming = loadStoredDraft();
       if (!incoming) return;
       if (isDraftVersionConflict(draft, incoming.draft)) {
@@ -148,7 +150,7 @@ export default function EventStudioShell() {
   const budgetHint = useMemo(() => budgetHintFromSelection(talents, venues, draft), [talents, venues, draft]);
 
   async function handleContinue() {
-    if (submitLockRef.current || partialEventId) return;
+    if (submitLockRef.current || partialEventId || completedRef.current) return;
     try { saveStoredDraft(draft); } catch { setSubmitError("Не удалось сохранить черновик. Проверьте доступ к хранилищу браузера."); return; }
     if (!getToken()) {
       router.push(loginHref("/events/new?event_studio_map_v1=1"));
@@ -174,6 +176,8 @@ export default function EventStudioShell() {
         setPartialEventId(eventId);
         return;
       }
+      // A completed submission has closed this draft; a still-mounted screen may have queued saves.
+      completedRef.current = true;
       if (!useV5) {
         // M04: the finale plays only after the server confirmed; the user then opens the event or goes home.
         setSubmitted({ eventId, reused });
@@ -229,6 +233,7 @@ export default function EventStudioShell() {
       talentsError,
       saveStatus,
       onRetrySave: () => {
+        if (completedRef.current) return;
         try {
           saveStoredDraft(draft);
           setSaveStatus(online ? "saved" : "offline");
@@ -266,6 +271,7 @@ export default function EventStudioShell() {
       talentsError={talentsError}
       saveStatus={saveStatus}
       onRetrySave={() => {
+        if (completedRef.current) return;
         try {
           saveStoredDraft(draft);
           setSaveStatus(online ? "saved" : "offline");
