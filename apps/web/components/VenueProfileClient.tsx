@@ -261,7 +261,7 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
           <section className="profile-calendar-panel" aria-labelledby="venue-calendar-heading">
             <div className="profile-section-heading"><h2 id="venue-calendar-heading">Ближайшие даты</h2><span>МСК</span></div>
             {synthetic ? <p className="profile-calendar-notice">Календарь ориентировочный. Доступность уточнит оператор.</p> : null}
-            <SlotList slots={data.slots} highlightDay={day} />
+            <SlotList slots={data.slots} highlightDay={day} approximate={synthetic} />
           </section>
         </aside>
         <div className="public-profile-content">

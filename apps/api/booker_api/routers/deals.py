@@ -1821,6 +1821,7 @@ async def upload_booking_attachment(
     booking_id: str,
     request: HttpRequest,
     file: UploadFile = File(...),
+    x_booker_org: str | None = Header(default=None, alias="X-Booker-Org"),
     ctx: AuthContext = Depends(auth_context),
     db: Session = Depends(get_db),
 ):
@@ -1832,14 +1833,16 @@ async def upload_booking_attachment(
     if not booking:
         raise HTTPException(404, "Бронь не найдена")
     cust_org, sup_org = _booking_participant_orgs(db, booking)
-    if not (membership_ok(db, user, cust_org) or membership_ok(db, user, sup_org)):
-        raise HTTPException(403, "Нет доступа")
-    if user.is_platform_admin:
-        pass
-    elif membership_ok(db, user, cust_org):
-        require_org_writer(db, user, cust_org)
-    else:
-        require_org_writer(db, user, sup_org)
+    if not user.is_platform_admin:
+        _resolve_acting_party(
+            db,
+            user,
+            cust_org,
+            sup_org,
+            x_booker_org=x_booker_org,
+            claimed_side=None,
+            writer_required=True,
+        )
     raw = await file.read(settings.max_upload_bytes + 1)
     if len(raw) > settings.max_upload_bytes:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Файл слишком большой")

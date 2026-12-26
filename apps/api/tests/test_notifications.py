@@ -138,6 +138,72 @@ def test_security_notice_outbox_commits_atomically_without_auth_secret(
     assert any(item["id"] == notice_id for item in response.json()["items"])
 
 
+@pytest.mark.parametrize("provider", ["disabled", "dev", "smtp"])
+def test_security_event_matrix_binds_recipient_and_queues_only_static_copy(
+    client, SessionLocal, monkeypatch, provider,
+):
+    import json
+
+    from booker_api.models import AuditLog, EmailOutbox, User, UserNotification
+    from booker_api.notifications.inbox import NOTICE_COPY
+    from booker_api.notifications.security import queue_security_notice
+
+    templates = {
+        "security.identity_linked", "security.identity_unlinked",
+        "security.session_revoked", "security.sessions_revoked",
+        "security.totp_enabled", "security.totp_rotated", "security.totp_recovered",
+        "security.recovery_codes_regenerated", "security.password_reset",
+    }
+    assert templates == {key for key in NOTICE_COPY if key.startswith("security.")}
+    target = register(client, "matrix-target@booker.test")
+    actor = register(client, "matrix-actor@booker.test")
+    monkeypatch.setattr(settings, "email_provider", provider)
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Security event queue must not attempt SMTP delivery")
+
+    monkeypatch.setattr("smtplib.SMTP", no_network)
+    with SessionLocal() as db:
+        recipient = db.get(User, target["user_id"])
+        for template in sorted(templates):
+            queue_security_notice(
+                db, recipient=recipient, template=template, actor_user_id=actor["user_id"],
+            )
+        with pytest.raises(ValueError, match="Unknown security notice template"):
+            queue_security_notice(
+                db, recipient=recipient, template="offer.created", actor_user_id=actor["user_id"],
+            )
+        db.commit()
+        notices = db.query(UserNotification).filter_by(recipient_user_id=recipient.id).all()
+        assert len(notices) == len(templates)
+        assert {notice.template for notice in notices} == templates
+        assert db.query(UserNotification).filter_by(recipient_user_id=actor["user_id"]).count() == 0
+        outbox = db.query(EmailOutbox).filter(EmailOutbox.template.in_(templates)).all()
+        assert len(outbox) == (len(templates) if provider == "smtp" else 0)
+        for row in outbox:
+            assert row.recipient_email == recipient.email
+            assert row.status == "pending" and row.attempts == 0
+            assert (row.subject, row.body) == NOTICE_COPY[row.template]
+        if outbox:
+            assert {row.entity_id for row in outbox} == {notice.entity_id for notice in notices}
+            assert len({row.idempotency_key for row in outbox}) == len(templates)
+        audit_rows = db.query(AuditLog).filter_by(action="security.notice.queued").all()
+        assert len(audit_rows) == len(templates)
+        for row in audit_rows:
+            assert row.actor_user_id == actor["user_id"]
+            assert row.entity_id == recipient.id
+            assert set(json.loads(row.payload)) == {"template", "notice_id", "email_outbox_queued"}
+
+    own = client.get("/notifications", headers=auth_header(target["token"]))
+    other = client.get("/notifications", headers=auth_header(actor["token"]))
+    assert own.status_code == other.status_code == 200
+    own_notices = [item for item in own.json()["items"] if item.get("template") in templates]
+    assert {item["template"] for item in own_notices} == templates
+    for item in own_notices:
+        assert (item["subject"], item["body"]) == NOTICE_COPY[item["template"]]
+    assert not any(item.get("template") in templates for item in other.json()["items"])
+
+
 def test_security_notice_without_email_keeps_private_inbox_and_skips_email(
     client, SessionLocal, monkeypatch,
 ):

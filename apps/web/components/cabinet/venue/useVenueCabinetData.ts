@@ -37,6 +37,7 @@ export function useVenueCabinetData() {
   const [dealRooms, setDealRooms] = useState<VenueDealRoom[]>([]);
   const [completeness, setCompleteness] = useState<ProfileCompleteness | null>(null);
   const [halls, setHalls] = useState<VenueHallTarget[]>([]);
+  const [offerError, setOfferError] = useState<{ requestId: string; message: string } | null>(null);
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -218,13 +219,14 @@ export function useVenueCabinetData() {
     !profileIncomplete;
 
   async function sendOffer(item: VenueRequest, amount?: number) {
+    setOfferError(null);
     if (!item.slot_id) {
-      setError("Нет свободного слота для оффера");
+      setOfferError({ requestId: item.id, message: "Нет свободного слота для оффера" });
       return;
     }
     const honorarium = amount ?? item.honorarium_rub;
     if (!honorarium || honorarium <= 0) {
-      setError("Укажите сумму предложения");
+      setOfferError({ requestId: item.id, message: "Укажите сумму предложения" });
       return;
     }
     setOfferBusy(item.id);
@@ -235,8 +237,8 @@ export function useVenueCabinetData() {
       });
       trackClientEvent("cabinet.offer_sent", { request_id: item.id });
       window.location.href = `/deals/${res.booking_id}`;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось ответить");
+    } catch {
+      setOfferError({ requestId: item.id, message: "Не удалось создать предложение. Попробуйте ещё раз." });
     } finally {
       setOfferBusy(null);
     }
@@ -265,6 +267,7 @@ export function useVenueCabinetData() {
     requests,
     empty,
     offerBusy,
+    offerError,
     sendOffer,
     reload: load,
   };

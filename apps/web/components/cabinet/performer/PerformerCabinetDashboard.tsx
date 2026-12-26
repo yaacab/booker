@@ -35,7 +35,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
   const {
     ready, error, email, orgName, orgId, role, artistId, requests, bookings,
     newRequests, awaitingResponse, negotiations, expiringOffers, activeHolds, upcomingPerformances,
-    calendarConflicts, profileIncomplete, profileCompleteness, offerBusy, sendOffer, reload,
+    calendarConflicts, profileIncomplete, profileCompleteness, offerBusy, offerError, sendOffer, reload,
   } = usePerformerCabinetData();
   const [calendarRevision, setCalendarRevision] = useState(0);
   const completenessScore = profileCompleteness?.score;
@@ -68,9 +68,10 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         <summary>Открыть свободные даты <span aria-hidden="true">＋</span></summary>
         <OpenSlotsWidget orgId={orgId} role={role} orgName={orgName} supplyKind="artist" onChanged={() => { setCalendarRevision(value => value + 1); void reload(); }} />
       </details>
-    </> : section === "requests" ? <RequestsInboxWidget requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+    </> : section === "requests" ? <RequestsInboxWidget offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
       : section === "services" && orgId ? <ServicesWidget orgId={orgId} role={role} />
       : section === "home" ? <div className="workspace-overview-grid">
+        {offerError && <p role="alert">{offerError.message}</p>}
         <NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} />
         {activeHolds.length ? <HoldsWidget holds={activeHolds} /> : negotiations.length ? <AwaitingResponseWidget deals={negotiations} /> : <UpcomingPerformancesWidget bookings={upcomingPerformances} />}
       </div> : null}
@@ -86,10 +87,10 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
           <p>Профиль ещё не в публичном каталоге. Откройте настройки публикации, когда витрина и слот готовы.</p>
           <a
             className="btn secondary"
-            href="#supply-settings"
+            href="#publication-controls"
             onClick={(e) => {
               e.preventDefault();
-              const target = document.getElementById("supply-settings");
+              const target = document.getElementById("publication-controls");
               if (target instanceof HTMLDetailsElement) target.open = true;
               target?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
@@ -105,7 +106,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         {orgId ? <ReputationWidget orgId={orgId} accent="performer" /> : null}
         {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <PerformerOnboardingWidget profileComplete={!profileIncomplete} hasOpenSlots={upcomingPerformances.length > 0 || activeHolds.length > 0} hasRequests={newRequests.length + awaitingResponse.length > 0} />}
       </section>
-      {orgId ? <details className="workspace-disclosure">
+      {orgId ? <details className="workspace-disclosure" id="publication-controls">
         <summary>Витрина, услуги и свободные даты <span aria-hidden="true">＋</span></summary>
         <div className="cabinet-zone-grid">
           <PortfolioRiderWidget orgId={orgId} role={role} />

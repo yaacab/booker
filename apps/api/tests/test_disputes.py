@@ -5,6 +5,7 @@ from booker_api.models import (
     MoneyMovement,
     Payment,
     RefundRequest,
+    UserNotification,
 )
 from tests.conftest import auth_header, register
 from tests.test_admin import _promote_admin
@@ -182,6 +183,15 @@ def test_dispute_case_queue_evidence_and_resolution_are_fail_closed(
     )
     assert hidden.status_code == 403
 
+    viewer = register(client, "dispute-shared-viewer@booker.test", "Viewer")
+    for org, owner in ((ctx["cust_org"], ctx["customer"]), (ctx["artist_org"], ctx["owner"])):
+        membership = client.post(
+            f"/orgs/{org['id']}/members",
+            json={"user_id": viewer["user_id"], "role": "viewer"},
+            headers=auth_header(owner["token"]),
+        )
+        assert membership.status_code == 200, membership.text
+
     upload = client.post(
         f"/bookings/{ctx['booking_id']}/attachments",
         files={"file": ("evidence.pdf", MINIMAL_PDF, "application/pdf")},
@@ -268,6 +278,9 @@ def test_dispute_case_queue_evidence_and_resolution_are_fail_closed(
     assert stale.status_code == 409
 
     with client.app.state.SessionLocal() as db:
+        assert db.query(UserNotification).filter_by(
+            template="dispute.resolved", entity_type="dispute", entity_id=dispute["id"]
+        ).count() == 0
         payment_status_before = db.get(Payment, ctx["payment_id"]).status
         movements_before = db.query(MoneyMovement).filter_by(payment_id=ctx["payment_id"]).count()
         assert db.query(RefundRequest).filter_by(payment_id=ctx["payment_id"]).count() == 0
@@ -291,6 +304,47 @@ def test_dispute_case_queue_evidence_and_resolution_are_fail_closed(
         assert db.query(MoneyMovement).filter_by(payment_id=ctx["payment_id"]).count() == movements_before
         assert db.query(RefundRequest).filter_by(payment_id=ctx["payment_id"]).count() == 0
         assert db.get(Booking, ctx["booking_id"]).status == "Resolved"
+        notices = db.query(UserNotification).filter_by(
+            template="dispute.resolved", entity_type="dispute", entity_id=dispute["id"]
+        ).all()
+        assert {row.recipient_user_id for row in notices} == {
+            ctx["customer"]["user_id"],
+            ctx["owner"]["user_id"],
+            viewer["user_id"],
+        }
+        assert len(notices) == 3
+
+    for participant in (ctx["customer"], ctx["owner"], viewer):
+        inbox = client.get("/notifications", headers=auth_header(participant["token"]))
+        assert inbox.status_code == 200
+        items = [item for item in inbox.json()["items"] if item["entity_id"] == dispute["id"]]
+        assert len(items) == 1
+        assert items[0]["template"] == "dispute.resolved"
+        assert items[0]["channel"] == "in_app"
+        assert "Денежные действия оформляются отдельно" in items[0]["body"]
+        assert "Оплата требует проверки" not in inbox.text
+        assert "Передать на отдельную проверку возврата" not in inbox.text
+        assert attachment_id not in inbox.text
+    for nonparty in (outsider, second_operator):
+        inbox = client.get("/notifications", headers=auth_header(nonparty["token"]))
+        assert inbox.status_code == 200
+        assert dispute["id"] not in inbox.text
+
+    duplicate_resolution = client.put(
+        f"/admin/disputes/{dispute['id']}/resolve",
+        json={
+            "decision_kind": "refund_review_required",
+            "decision_note": "Передать на отдельную проверку возврата",
+            "state_version": resolved.json()["state_version"],
+            "totp": totp_code(),
+        },
+        headers=auth_header(operator["token"]),
+    )
+    assert duplicate_resolution.status_code == 409
+    with client.app.state.SessionLocal() as db:
+        assert db.query(UserNotification).filter_by(
+            template="dispute.resolved", entity_type="dispute", entity_id=dispute["id"]
+        ).count() == 3
 
     closed_evidence = client.post(
         f"/disputes/{dispute['id']}/evidence",
@@ -303,3 +357,53 @@ def test_dispute_case_queue_evidence_and_resolution_are_fail_closed(
     )
     assert participant_view.status_code == 200
     assert participant_view.json()["items"][0]["decision_kind"] == "refund_review_required"
+
+
+def test_dispute_resolution_requires_reason_after_trimming(client):
+    ctx = _confirm(client)
+    customer_headers = auth_header(ctx["customer"]["token"])
+    opened = client.post(
+        f"/bookings/{ctx['booking_id']}/disputes",
+        json={"category": "quality", "notes": "Причина"},
+        headers=customer_headers,
+    )
+    assert opened.status_code == 200
+    admin = _promote_admin(client, "dispute-blank@booker.test", totp=TEST_TOTP_SECRET)
+    headers = auth_header(admin["token"])
+    dispute_id = opened.json()["id"]
+    assigned = client.put(
+        f"/admin/disputes/{dispute_id}/assignment",
+        json={"assignee_user_id": admin["user_id"], "state_version": 0, "totp": totp_code()},
+        headers=headers,
+    )
+    assert assigned.status_code == 200, assigned.text
+    path = f"/admin/disputes/{dispute_id}/resolve"
+    decision = {
+        "decision_kind": "information_only",
+        "state_version": 1,
+        "totp": totp_code(),
+    }
+    for note in ("   ", "  а  ", "\tбв\n"):
+        rejected = client.put(path, json={**decision, "decision_note": note}, headers=headers)
+        assert rejected.status_code == 422, rejected.text
+    with client.app.state.SessionLocal() as db:
+        dispute = db.get(Dispute, dispute_id)
+        assert dispute.status == "in_review"
+        assert dispute.state_version == 1
+        assert dispute.decision_kind is None
+        assert dispute.resolved_by_user_id is None
+        assert db.get(Booking, ctx["booking_id"]).status == "Dispute"
+
+    reason = "  Проверены условия сделки  "
+    unauthorized = client.put(
+        path, json={**decision, "decision_note": reason}, headers=customer_headers
+    )
+    assert unauthorized.status_code == 403
+    resolved = client.put(path, json={**decision, "decision_note": reason}, headers=headers)
+    assert resolved.status_code == 200, resolved.text
+    payload = resolved.json()
+    assert payload["decision_note"] == reason.strip()
+    assert payload["decision_kind"] == "information_only"
+    assert payload["resolved_by_user_id"] == admin["user_id"]
+    assert payload["automatic_money_movement"] is False
+    assert payload["requires_separate_refund_request"] is False
