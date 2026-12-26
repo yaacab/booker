@@ -35,14 +35,29 @@ test("customer dashboard retries unavailable deal detail without hiding known of
   const known = await getJson<{ status: string }>(request, `/deal-room/${offer.booking_id}`, ctx.customer.token, orgId);
   expect(known.status).toBe("Negotiation");
 
+  const otherOrg = await postJson<{ id: string }>(request, "/orgs", ctx.customer.token, {
+    name: "E2E другая организация", kind: "customer", confirm_another_workspace: true,
+  }, orgId);
+  await postJson(request, "/me/active-org", ctx.customer.token, { organization_id: orgId }, orgId);
   let failRead = true;
+  let delayRead = false;
+  let started!: () => void;
+  let release!: () => void;
+  const readStarted = new Promise<void>((resolve) => { started = resolve; });
+  const readReleased = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`${API_BASE}/deal-room/${ctx.bookingId}`, async (route) => {
     if (failRead) await route.fulfill({ status: 503, json: { detail: "Synthetic deal read failure" } });
-    else await route.continue();
+    else if (delayRead) {
+      const response = await route.fetch();
+      started();
+      await readReleased;
+      await route.fulfill({ response });
+    } else await route.continue();
   });
   await page.route(`${API_BASE}/events/${event.id}`, (route) =>
     route.fulfill({ status: 503, json: { detail: "Synthetic planning read failure" } }));
   await injectSession(page, ctx.customer.token, orgId);
+  await page.evaluate(() => localStorage.removeItem("booker.org"));
   await page.goto("/cabinet/customer");
   const main = page.locator("main.cabinet-customer[data-cabinet-section='home']");
   const visibleOffer = main.locator(`.cabinet-deal-card a[href="/deals/${offer.booking_id}"]`);
@@ -61,7 +76,20 @@ test("customer dashboard retries unavailable deal detail without hiding known of
   const retry = alert.getByRole("button", { name: "Повторить загрузку" });
   await expect(retry).toBeEnabled();
 
+  // Hold a real response from the old scope until the selected organization changes.
   failRead = false;
+  delayRead = true;
+  await retry.click();
+  await readStarted;
+  await page.evaluate((id) => localStorage.setItem("booker.org", id), otherOrg.id);
+  release();
+  await expect(retry).toBeEnabled();
+  await expect(hiddenHold).toHaveCount(0);
+  await expect(visibleOffer).toHaveCount(1);
+
+  // The original loaded scope can safely recover the failed room.
+  await page.evaluate((id) => localStorage.setItem("booker.org", id), orgId);
+  delayRead = false;
   await retry.click();
   await expect(hiddenHold).toBeVisible();
   await expect(main.getByRole("heading", { name: "Срок удержания заканчивается" })).toBeVisible();

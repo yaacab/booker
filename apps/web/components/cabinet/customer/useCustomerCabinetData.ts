@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, getActiveOrg, getToken, setActiveOrg, trackClientEvent } from "@/lib/api";
 import { cabinetPathForKind } from "@/lib/cabinetRoutes";
 import type { CustomerBooking, CustomerDealRoom, CustomerEvent } from "./types";
@@ -30,11 +30,19 @@ export function useCustomerCabinetData() {
   const [failedDealRoomIds, setFailedDealRoomIds] = useState<string[]>([]);
   const [retryingDealRooms, setRetryingDealRooms] = useState(false);
   const dealRoomsPartial = failedDealRoomIds.length > 0;
+  const loadGeneration = useRef(0);
+  const loadedDealScope = useRef<{ generation: number; token: string; orgId: string } | null>(null);
   const [planningEvents,setPlanningEvents]=useState<PlanningEvent[]>([]);
   const [planningError,setPlanningError]=useState("");
 
   const load = useCallback(async () => {
-    if (!getToken()) {
+    const generation = ++loadGeneration.current;
+    loadedDealScope.current = null;
+    setRetryingDealRooms(false);
+    const token = getToken();
+    let expectedOrgId = getActiveOrg();
+    const isCurrent = () => generation === loadGeneration.current && getToken() === token && getActiveOrg() === expectedOrgId;
+    if (!token) {
       setError("Нужен вход");
       setReady(true);
       return;
@@ -46,6 +54,10 @@ export function useCustomerCabinetData() {
         organizations?: { id: string; name: string; kind: string }[];
         active_organization_id?: string;
       }>("/me");
+      // WorkspaceSwitcher may select the server default while no org is stored yet.
+      if (generation !== loadGeneration.current || getToken() !== token ||
+          (expectedOrgId !== null && getActiveOrg() !== expectedOrgId)) return;
+      expectedOrgId = getActiveOrg();
       setEmail(me.email);
       setFullName((me.full_name || "").trim());
       const activeOrgId = getActiveOrg() || me.active_organization_id || me.organizations?.[0]?.id;
@@ -60,43 +72,59 @@ export function useCustomerCabinetData() {
         return;
       }
       setActiveOrg(org.id);
+      expectedOrgId = org.id;
       setOrgName(org.name);
       const q = `?organization_id=${encodeURIComponent(org.id)}`;
       const [ev, bk] = await Promise.all([
         api<{ items: CustomerEvent[] }>(`/events${q}`),
         api<{ items: CustomerBooking[] }>(`/bookings${q}`),
       ]);
+      if (!isCurrent()) return;
       setEvents(ev.items);
       const upcoming=ev.items.filter(e=>!["Cancelled","Completed"].includes(e.status)&&new Date(e.event_date).getTime()>=Date.now()-86400000).sort((a,b)=>new Date(a.event_date).getTime()-new Date(b.event_date).getTime()).slice(0,8);
       const planning=await Promise.allSettled(upcoming.map(e=>api<PlanningEvent>(`/events/${e.id}`)));
+      if (!isCurrent()) return;
       setPlanningEvents(planning.flatMap(r=>r.status==="fulfilled"?[r.value]:[]));
       setPlanningError(planning.some(r=>r.status==="rejected")?"Не удалось загрузить состав некоторых событий. Откройте событие, чтобы проверить заявки.":"");
       const activeBookings = bk.items.filter((b) => DEAL_ROOM_STATUSES.has(b.status));
       const { rooms, failedIds } = await readDealRooms(activeBookings.map((b) => b.id));
+      if (!isCurrent()) return;
+      loadedDealScope.current = { generation, token, orgId: org.id };
       setDealRooms(rooms);
       setFailedDealRoomIds(failedIds);
       trackClientEvent("cabinet.viewed", { kind: "customer" });
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка");
+      if (isCurrent()) setError(err instanceof Error ? err.message : "Ошибка");
     } finally {
-      setReady(true);
+      if (isCurrent()) setReady(true);
     }
   }, [router]);
 
   useEffect(() => {
     void load();
+    return () => {
+      ++loadGeneration.current;
+      loadedDealScope.current = null;
+    };
   }, [load]);
 
   async function retryDealRooms() {
-    if (retryingDealRooms || !dealRoomsPartial) return;
+    const scope = loadedDealScope.current;
+    if (!scope || retryingDealRooms || !dealRoomsPartial) return;
+    const isCurrent = () => loadedDealScope.current === scope &&
+      scope.generation === loadGeneration.current && getToken() === scope.token && getActiveOrg() === scope.orgId;
+    if (!isCurrent()) return;
     setRetryingDealRooms(true);
     try {
       const { rooms, failedIds } = await readDealRooms(failedDealRoomIds);
-      setDealRooms((previous) => [...previous, ...rooms]);
+      if (!isCurrent()) return;
+      setDealRooms((previous) => Array.from(
+        new Map([...previous, ...rooms].map((room) => [room.booking_id, room])).values(),
+      ));
       setFailedDealRoomIds(failedIds);
     } finally {
-      setRetryingDealRooms(false);
+      if (scope.generation === loadGeneration.current) setRetryingDealRooms(false);
     }
   }
 
