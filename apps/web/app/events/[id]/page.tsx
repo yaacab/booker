@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, getToken } from "@/lib/api";
+import { api, ApiError, getToken } from "@/lib/api";
 import { CATEGORY, KIND_LABEL, categoryLabel } from "@/lib/copy";
 import { formatWhen, guestsLabel, money, moscowDate } from "@/lib/format";
 import { loginHref } from "@/lib/next";
@@ -389,6 +389,8 @@ export default function EventPage() {
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [retryable, setRetryable] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [canWrite, setCanWrite] = useState(false);
   const [draft, setDraft] = useState<DraftItem[]>([]);
   const [editError, setEditError] = useState("");
@@ -396,11 +398,12 @@ export default function EventPage() {
   const [packError, setPackError] = useState("");
   const [editingRoles, setEditingRoles] = useState(false);
 
-  async function loadEvent(id: string) {
+  async function loadEvent(id: string, isCurrent = () => true) {
     const [data, me] = await Promise.all([
       api<EventDetail>(`/events/${id}`),
       api<{ organizations?: { id: string; role?: string }[] }>("/me"),
     ]);
+    if (!isCurrent()) return;
     setEvent(data);
     setDraft(toDraft(data.requirements ?? []));
     const org = me.organizations?.find((o) => o.id === data.organization_id);
@@ -411,18 +414,24 @@ export default function EventPage() {
   useEffect(() => {
     const id = params.id;
     if (!id) return;
+    let active = true;
+    setReady(false);
+    setRetryable(false);
     if (!getToken()) {
       setError("Нужен вход");
       setReady(true);
       return;
     }
-    loadEvent(id)
+    loadEvent(id, () => active)
       .catch((err: unknown) => {
+        if (!active) return;
         setEvent(null);
         setError(err instanceof Error ? err.message : "Событие недоступно");
+        setRetryable(err instanceof ApiError ? err.status >= 500 : err instanceof TypeError);
       })
-      .finally(() => setReady(true));
-  }, [params.id]);
+      .finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, [params.id, loadAttempt]);
 
   useEffect(() => {
     if (event?.title) document.title = `${event.title} · Букер`;
@@ -472,7 +481,7 @@ export default function EventPage() {
       <main>
         <p className="kicker">Событие</p>
         <h1>Событие</h1>
-        <div className="skeleton" style={{ minHeight: 180 }} />
+        <div className="skeleton" style={{ minHeight: 180 }} role="status" aria-label="Загрузка события" />
       </main>
     );
   }
@@ -482,7 +491,7 @@ export default function EventPage() {
       <main>
         <p className="kicker">Событие</p>
         <h1>Событие</h1>
-        <p>
+        <p role="alert">
           {error || "Событие недоступно"}
           {error === "Нужен вход" || error === "Нужна авторизация" || error === "Сессия недействительна" ? (
             <>
@@ -490,6 +499,12 @@ export default function EventPage() {
             </>
           ) : null}
         </p>
+        {retryable ? (
+          <p><button type="button" className="secondary" onClick={() => {
+            setReady(false);
+            setLoadAttempt(value => value + 1);
+          }}>Повторить загрузку события</button></p>
+        ) : null}
         <p>
           <Link href="/cabinet">Вернуться в кабинет</Link>
         </p>
