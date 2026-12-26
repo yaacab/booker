@@ -91,6 +91,8 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   const [authReady, setAuthReady] = useState(false);
   const [hasToken, setHasToken] = useState(false);
   const [items, setItems] = useState<Ticket[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState("");
   const [humanError, setHumanError] = useState("");
   const [category, setCategory] = useState("other");
   const [subject, setSubject] = useState("");
@@ -119,6 +121,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   const assistantInputRef = useRef<HTMLTextAreaElement | null>(null);
   const relatedBookingId = useRef(bookingId);
   const restoreGeneration = useRef(0);
+  const listGeneration = useRef(0);
 
   function stableKey(ref: { current: StableRequestKey | null }, signature: string): string {
     if (!ref.current || ref.current.signature !== signature) {
@@ -129,12 +132,18 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
 
   async function load() {
     if (!getToken()) return;
+    const generation = ++listGeneration.current;
+    setListLoading(true);
+    setListError("");
     try {
       const data = await api<{ items: Ticket[] }>("/support/tickets");
+      if (listGeneration.current !== generation) return;
       setItems(data.items || []);
-      setHumanError("");
     } catch (e) {
-      setHumanError(e instanceof ApiError ? e.message : "Не удалось загрузить обращения");
+      if (listGeneration.current !== generation) return;
+      setListError(e instanceof ApiError ? e.message : "Попробуйте ещё раз.");
+    } finally {
+      if (listGeneration.current === generation) setListLoading(false);
     }
   }
 
@@ -161,7 +170,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
         }
       })();
     }
-    return () => { cancelled = true; restoreGeneration.current++; };
+    return () => { cancelled = true; restoreGeneration.current++; listGeneration.current++; };
   }, []);
 
   async function restoreLinkedTicket(ticketId: string) {
@@ -778,9 +787,16 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
           {humanBusy ? "Отправляем…" : "Отправить обращение"}
         </button>
       </form>
-      <section style={{ marginTop: 24 }}>
-        <h2>Мои обращения</h2>
-        {items.length === 0 ? <p>Пока пусто.</p> : null}
+      <section style={{ marginTop: 24 }} aria-labelledby="support-ticket-list-heading" aria-busy={listLoading}>
+        <h2 id="support-ticket-list-heading">Мои обращения</h2>
+        {listLoading ? <p role="status">Загружаем обращения…</p> : null}
+        {listError ? (
+          <div>
+            <p role="alert">Не удалось загрузить обращения. {listError}</p>
+            <button className="btn secondary" type="button" disabled={listLoading} onClick={() => void load()}>Повторить загрузку обращений</button>
+          </div>
+        ) : null}
+        {!listLoading && !listError && items.length === 0 ? <p>Пока пусто.</p> : null}
         <ul>
           {items.map((t) => (
             <li key={t.id}>
