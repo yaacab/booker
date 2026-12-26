@@ -21,5 +21,7 @@ export default defineConfig(isolated, {
     "studio-create-recovery-real.spec.ts",
     "event-read-recovery.spec.ts",
     "studio-create-success-real.spec.ts",
+    "event-focus-bottom-nav.spec.ts",
+    "support-session-restore-error.spec.ts",
   ],
 });
