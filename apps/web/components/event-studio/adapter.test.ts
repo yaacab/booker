@@ -7,6 +7,9 @@ import {
   mapCatalogTalent,
   mapCatalogVenue,
   peekSubmitIdempotencyResult,
+  saveStoredDraft,
+  loadStoredDraft,
+  submitEventStudioDraft,
 } from "./adapter";
 import type { EventStudioDraft, TalentItem, VenueItem } from "./types";
 
@@ -152,4 +155,51 @@ test("v5 sends real IDs, user budget and rider notes through existing API", asyn
   assert.deepEqual(calls.filter(c=>c.url.endsWith('/requests')).map(c=>c.body.resource_id),['a1','venue-real']);
   await submitEventStudioDraft(d,[talent],'test-v5-key');assert.equal(calls.filter(c=>c.url.endsWith('/events')).length,1);
  } finally {globalThis.fetch=prev.fetch;for(const [key,value] of [['window',prev.window],['sessionStorage',prev.session],['localStorage',prev.local]] as const){if(value===undefined)delete (globalThis as any)[key];else (globalThis as any)[key]=value;}}
+});
+
+
+test("unresolved artist selections cannot create an incomplete event; refreshed catalog can retry", async () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, String(value)); },
+    removeItem: (key: string) => { store.delete(key); },
+  } as Storage;
+  const prev = { window: globalThis.window, sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  Object.assign(globalThis, { window: globalThis, sessionStorage: storage, localStorage: storage });
+  const calls: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
+  globalThis.fetch = async (url, init) => {
+    const path = String(url);
+    calls.push({ path, method: init?.method || "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+    return new Response(JSON.stringify(path.endsWith("/me") ? { organizations: [{ id: "customer-fixture", kind: "customer" }] } :
+      path.endsWith("/events") ? { id: "event-fixture", requirements: [{ id: "req-dj", category_code: "dj" }] } : { id: "request-fixture" }), { status: 200 });
+  };
+  try {
+    const draft = { ...baseDraft, talentIds: ["a1", "missing"] };
+    const talent = mapCatalogTalent({ id: "a1", name: "DJ One", city: "Москва", category: "dj" });
+    const saved = saveStoredDraft(draft);
+    const key = getOrCreateSubmitIdempotencyKey();
+    await assert.rejects(submitEventStudioDraft(draft, [talent], key), /обновите каталог|выберите.*заново/i);
+    assert.equal(calls.filter((call) => call.method === "POST").length, 0);
+    assert.deepEqual(loadStoredDraft()?.draft.talentIds, saved.draft.talentIds);
+    assert.equal(getOrCreateSubmitIdempotencyKey(), key);
+    assert.equal(peekSubmitIdempotencyResult(key), null);
+
+    const restored = mapCatalogTalent({ id: "missing", name: "DJ Two", city: "Москва", category: "dj" });
+    const result = await submitEventStudioDraft(draft, [talent, restored], key);
+    assert.deepEqual(result, { eventId: "event-fixture", reused: false });
+    const posts = calls.filter((call) => call.method === "POST");
+    assert.equal(posts.filter((call) => call.path.endsWith("/events")).length, 1);
+    assert.deepEqual(posts.find((call) => call.path.endsWith("/events"))?.body?.requirements, [{ category_code: "dj", qty: 2 }]);
+    assert.deepEqual(posts.filter((call) => call.path.endsWith("/requests")).map((call) => call.body?.resource_id), ["a1", "missing"]);
+    assert.equal(loadStoredDraft(), null);
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "event-fixture", reused: true });
+    assert.equal(calls.filter((call) => call.method === "POST").length, posts.length);
+  } finally {
+    globalThis.fetch = prev.fetch;
+    for (const name of ["window", "sessionStorage", "localStorage"] as const) {
+      if (prev[name] === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else Object.assign(globalThis, { [name]: prev[name] });
+    }
+  }
 });

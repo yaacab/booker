@@ -249,6 +249,10 @@ export async function submitEventStudioDraft(
     return { eventId: raced, reused: true };
   }
 
+  if (draft.talentIds.some((id) => !talents.some((talent) => talent.id === id))) {
+    throw new Error("Не удалось подтвердить выбранных артистов. Обновите каталог и повторите попытку или выберите артистов заново.");
+  }
+
   const roleCounts = talentCategoryCodes(draft.talentIds, talents);
   const requirements = [...roleCounts.entries()].map(([category_code, qty]) => ({ category_code, qty }));
   if (draft.venueId) requirements.push({ category_code: "venue", qty: 1 });
