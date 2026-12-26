@@ -71,3 +71,14 @@ jobs:
           export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
           mkdir "$BOOKER_UPLOAD_DIR"
           npx playwright test --config=playwright.ux-recovery.config.ts --reporter=line
+      - name: Isolated partial deal and inbox recovery
+        working-directory: apps/web
+        run: |
+          for spec in artist-deal-partial customer-deal-partial message-inbox-error venue-deal-partial; do
+            dir=$(mktemp -d /tmp/booker-deal-recovery-XXXXXX)
+            export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+            export BOOKER_UPLOAD_DIR="$dir/uploads"
+            export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+            mkdir "$BOOKER_UPLOAD_DIR"
+            npx playwright test --config=playwright.deal-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
+          done
