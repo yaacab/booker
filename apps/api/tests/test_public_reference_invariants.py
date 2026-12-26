@@ -5,12 +5,14 @@ from booker_api.models import CatalogCategory
 
 def test_health_exposes_flags_without_configuration_values(client, monkeypatch):
     from booker_api.config import settings
+    from booker_api.main import app
 
+    monkeypatch.setattr(app.state, "event_create_idempotency_v1", True, raising=False)
     monkeypatch.setattr(settings, "email_api_key", "PRIVATE_EMAIL_API_KEY")
     monkeypatch.setattr(settings, "payment_merchant_id", "PRIVATE_MERCHANT_ID")
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"ok": True}
+    assert response.json() == {"ok": True, "event_create_idempotency_v1": True}
     assert "PRIVATE_EMAIL_API_KEY" not in response.text
     assert "PRIVATE_MERCHANT_ID" not in response.text
 

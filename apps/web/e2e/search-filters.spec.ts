@@ -1,27 +1,108 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("Wave 1 search / home", () => {
-  test("home dual search: venue guests → catalog", async ({ page }) => {
+test.describe("Public search", () => {
+  test("home → event guest count → venue selection", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Площадка" }).click();
-    await expect(page.getByLabel("Гостей от")).toBeVisible();
-    await page.getByRole("button", { name: "Показать свободных" }).click();
-    await expect(page).toHaveURL(/kind=venue/);
-    await expect(page).toHaveURL(/guests=80/);
-    await expect(page.getByRole("heading", { name: "Свободные артисты и площадки" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Основная навигация" })
+      .getByRole("link", { name: "Создать событие" }).click();
+    const parts = page.getByRole("navigation", { name: "Части события" });
+    await parts.getByRole("button", { name: "Гости", exact: true }).click();
+    await page.getByRole("spinbutton", { name: /Своё число/ }).fill("80");
+    await page.getByRole("button", { name: "Выбрать", exact: true }).click();
+    await expect(page.getByRole("listbox", { name: "Формат" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Гости — изменить" })
+      .filter({ hasText: /\b80\b/ })).toBeVisible();
+    await parts.getByRole("button", { name: "Площадка", exact: true }).click();
+    const venue = page.getByRole("option", { name: /Клуб Сигнал/ });
+    await venue.click();
+    await expect(page.getByRole("dialog", { name: "Клуб Сигнал" })).toBeVisible();
   });
 
-  test("catalog filters expose format and budget fields", async ({ page }) => {
+  test("catalog filters preserve artist format and budget", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/search?city=Москва&kind=artist");
-    await expect(page.getByLabel("Формат (исполнитель)")).toBeVisible();
-    await expect(page.getByLabel("Бюджет до, ₽")).toBeVisible();
-    await expect(page.getByLabel("Гостей от (зал)")).toBeVisible();
+    const format = page.getByRole("textbox", { name: "Формат (исполнитель)" });
+    const budget = page.getByRole("spinbutton", { name: "Бюджет до, ₽" });
+    await expect(page.locator('input[name="travel"]')).toHaveCount(3);
+    await format.fill("club");
+    await budget.fill("90000");
+    await page.getByRole("button", { name: "Показать варианты" }).click();
+    await expect(page).toHaveURL(url => url.searchParams.get("format") === "club"
+      && url.searchParams.get("budget_max") === "90000" && url.searchParams.get("kind") === "artist");
+    await expect(format).toHaveValue("club");
+    await expect(budget).toHaveValue("90000");
   });
 
-  test("E03: synthetic venues never show confirmed-free chip as sole claim", async ({ page }) => {
+  test("services keep event date and apply only supported filters", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const date = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+    await page.goto(`/search?kind=service&city=Москва&category=dj&date=${date}&format=club&travel=true&guests=80&exclude=old`);
+    await expect(page.locator("form :is([name=format],[name=travel],[name=guests],[name=exclude],[name=seating],[name=district],[name=metro])")).toHaveCount(0);
+    await expect(page.locator(".catalog-query-summary")).not.toContainText(/club|гостей|отменённых/);
+    await expect(page.getByLabel("Дата события", { exact: true })).toHaveValue(date);
+    const budget = page.getByRole("spinbutton", { name: "Бюджет до, ₽" });
+    const apply = page.getByRole("button", { name: "Показать варианты" });
+    const nova = page.getByTestId("public-services-grid").getByRole("link", { name: "Открыть профиль: DJ Nova" });
+    await budget.fill("90000");
+    await apply.click();
+    await expect(page).toHaveURL(url => url.searchParams.get("budget_max") === "90000");
+    await expect(nova).toBeVisible();
+    const profile = new URL((await nova.getAttribute("href"))!, page.url());
+    expect(profile.pathname).toMatch(/^\/artists\//);
+    expect(profile.searchParams.get("date")).toBe(date);
+    expect(profile.searchParams.get("city")).toBe("Москва");
+    expect(profile.searchParams.get("category")).toBe("dj");
+    await budget.fill("75000");
+    await apply.click();
+    await expect(page).toHaveURL(url => url.searchParams.get("budget_max") === "75000");
+    await expect(page.locator(".catalog-count")).toContainText("0 вариантов");
+    await expect(nova).toHaveCount(0);
+    await page.getByRole("link", { name: "Сбросить фильтры" }).click();
+    await expect(page).toHaveURL(url => url.searchParams.get("date") === date
+      && !url.searchParams.has("category") && !url.searchParams.has("budget_max"));
+    await expect(budget).toHaveValue("");
+    await expect(nova).toBeVisible();
+    const resetProfile = new URL((await nova.getAttribute("href"))!, page.url());
+    expect(resetProfile.searchParams.get("date")).toBe(date);
+
+    for (const query of ["city=Москва&category=host", "city=Казань&category=dj"]) {
+      await page.goto(`/search?kind=service&${query}`);
+      await expect(page.locator(".catalog-count")).toContainText("0 вариантов");
+      await expect(nova).toHaveCount(0);
+    }
+  });
+
+  test("E03: synthetic venue slots never claim confirmed availability", async ({ page }) => {
     await page.goto("/search?city=Москва&kind=venue");
-    const synth = page.getByText("календарь ориентировочный").first();
-    await expect(synth).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: "Площадки подключаются" })).toBeVisible();
+
+    // Exercise the public profile with a synthetic open slot even while venue search is closed.
+    const id = "e03-synthetic";
+    const name = "Тестовый зал E03";
+    const hall = "Зал с ориентировочным календарём";
+    const starts = Date.now() + 7 * 86400_000;
+    let availabilityMode = "synthetic";
+    await page.route(`**/venues/${id}`, async route => {
+      if (route.request().isNavigationRequest()) return route.continue();
+      await route.fulfill({ json: {
+        id, name, city: "Москва", verified: true, availability_mode: availabilityMode,
+        halls: [{ id: "e03-hall", name: hall, capacity: 100 }], facts: { reviews: 0 }, tariffs: [],
+        slots: [{ id: "e03-slot", hall, status: "open", starts_at: new Date(starts).toISOString(),
+          ends_at: new Date(starts + 3600_000).toISOString() }],
+      } });
+    });
+    await page.goto(`/venues/${id}`);
+    await expect(page.getByRole("heading", { level: 1, name: new RegExp(name) })).toBeVisible();
+    const calendar = page.getByRole("region", { name: "Ближайшие даты" });
+    await expect(calendar.getByText(/Календарь ориентировочный/)).toBeVisible();
+    const slot = calendar.getByRole("listitem").filter({ hasText: hall });
+    await expect(slot).toBeVisible();
+    await expect(slot.getByText("уточнить доступность", { exact: true })).toBeVisible();
+    await expect(slot.getByText(/^(свободен|есть свободные даты)$/i)).toHaveCount(0);
+
+    availabilityMode = "owner";
+    await page.reload();
+    await expect(slot.getByText("свободен", { exact: true })).toBeVisible();
+    await expect(calendar.getByText(/Календарь ориентировочный/)).toHaveCount(0);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { api, isWriteRole, trackClientEvent } from "@/lib/api";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError, isWriteRole, trackClientEvent } from "@/lib/api";
 import { DashboardWidget } from "../../DashboardWidget";
 
 type CalendarTarget = { resource_type: string; resource_id: string; label: string };
@@ -30,7 +30,10 @@ function addDaysIso(from: Date, days: number): string {
 }
 
 export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", onChanged }: OpenSlotsWidgetProps) {
-  const [targets, setTargets] = useState<CalendarTarget[]>([]);
+  const [targetState, setTargetState] = useState<{
+    orgId: string; status: "loading" | "ready" | "error"; targets: CalendarTarget[];
+  }>({ orgId: "", status: "loading", targets: [] });
+  const targetLoadId = useRef(0);
   const [targetId, setTargetId] = useState("");
   const [days, setDays] = useState(14);
   const [busy, setBusy] = useState(false);
@@ -38,25 +41,37 @@ export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", o
   const [result, setResult] = useState("");
   const [constellationDays, setConstellationDays] = useState(0);
 
+  const targetStatus = targetState.orgId === orgId ? targetState.status : "loading";
   const slotTargets = useMemo(
-    () => targets.filter((t) => t.resource_type === "artist" || t.resource_type === "hall"),
-    [targets],
+    () => targetStatus === "ready"
+      ? targetState.targets.filter((t) => t.resource_type === "artist" || t.resource_type === "hall")
+      : [],
+    [targetState.targets, targetStatus],
   );
   const target = slotTargets.find((t) => t.resource_id === targetId) || slotTargets[0] || null;
   const canManage = isWriteRole(role);
 
   async function reloadTargets() {
-    const res = await api<{ items: CalendarTarget[] }>(
-      `/organizations/${encodeURIComponent(orgId)}/calendar-targets`,
-    );
-    setTargets(res.items);
-    const firstSlot = res.items.find((t) => t.resource_type === "artist" || t.resource_type === "hall");
-    if (firstSlot) setTargetId(firstSlot.resource_id);
+    const id = ++targetLoadId.current;
+    setTargetState({ orgId, status: "loading", targets: [] });
+    try {
+      const res = await api<{ items: CalendarTarget[] }>(
+        `/organizations/${encodeURIComponent(orgId)}/calendar-targets`,
+      );
+      if (id !== targetLoadId.current) return false;
+      setTargetState({ orgId, status: "ready", targets: res.items });
+      const firstSlot = res.items.find((t) => t.resource_type === "artist" || t.resource_type === "hall");
+      setTargetId(firstSlot?.resource_id || "");
+      return true;
+    } catch {
+      if (id === targetLoadId.current) setTargetState({ orgId, status: "error", targets: [] });
+      return false;
+    }
   }
 
   useEffect(() => {
     if (!orgId) return;
-    void reloadTargets().catch(() => setTargets([]));
+    void reloadTargets();
   }, [orgId]);
 
   async function ensureCatalogProfile() {
@@ -84,9 +99,11 @@ export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", o
           }),
         });
       }
-      await reloadTargets();
+      const loaded = await reloadTargets();
       onChanged?.();
-      setResult("Профиль в каталоге создан — можно открывать свободные слоты.");
+      setResult(loaded
+        ? "Профиль в каталоге создан — можно открывать свободные слоты."
+        : "Профиль в каталоге создан, но календари пока не загружены.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось создать профиль");
     } finally {
@@ -106,7 +123,8 @@ export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", o
     setConstellationDays(0);
     const today = new Date();
     let created = 0;
-    let skipped = 0;
+    let conflicts = 0;
+    let failed = 0;
     try {
       for (let i = 1; i <= days; i++) {
         const day = addDaysIso(today, i);
@@ -121,20 +139,20 @@ export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", o
             }),
           });
           created += 1;
-        } catch {
-          skipped += 1;
+        } catch (err) {
+          // POST /slots uses 409 for overlapping slots. Other failures do not
+          // confirm whether a date was opened; never automatically retry it.
+          if (err instanceof ApiError && err.status === 409) conflicts += 1;
+          else failed += 1;
         }
       }
-      trackClientEvent("cabinet.slots_opened", { created, skipped, days });
+      trackClientEvent("cabinet.slots_opened", { created, skipped: conflicts, failed, days });
       if (created > 0) setConstellationDays(created);
       if (created > 0) onChanged?.();
-      setResult(
-        created > 0
-          ? `Открыто свободных вечеров: ${created}${skipped ? ` · уже занято: ${skipped}` : ""}.`
-          : skipped
-            ? "На этот период слоты уже есть."
-            : "Не удалось открыть слоты.",
-      );
+      setResult(!created && conflicts && !failed
+        ? "На этот период слоты уже есть."
+        : `Открыто свободных вечеров: ${created}${conflicts ? ` · пересечение слотов: ${conflicts}` : ""}${failed ? ` · не подтверждено: ${failed}` : ""}.`);
+      if (failed) setError("Не удалось подтвердить открытие всех дат. Проверьте календарь перед повторной попыткой.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось открыть слоты");
     } finally {
@@ -159,12 +177,20 @@ export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", o
     >
       {!canManage ? (
         <p className="timeline">Только просмотр: слоты открывает менеджер.</p>
+      ) : targetStatus === "loading" ? (
+        <p className="timeline" role="status">Загружаем календари…</p>
+      ) : targetStatus === "error" ? (
+        <div className="cabinet-inline-form">
+          <p role="alert" style={{ color: "var(--danger)" }}>Не удалось загрузить календари. Попробуйте ещё раз.</p>
+          {result ? <p className="timeline">{result}</p> : null}
+          <button type="button" disabled={busy} onClick={() => void reloadTargets()}>Повторить загрузку</button>
+        </div>
       ) : slotTargets.length === 0 ? (
         <div className="cabinet-inline-form">
           <p className="timeline">
             Чтобы открыть даты, нужен профиль в каталоге. Один шаг — и можно публиковать свободные вечера.
           </p>
-          {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
+          {error ? <p role="alert" style={{ color: "var(--danger)" }}>{error}</p> : null}
           {result ? <p className="timeline">{result}</p> : null}
           <button type="button" disabled={busy} onClick={() => void ensureCatalogProfile()}>
             {busy ? "Создаём…" : supplyKind === "venue" ? "Создать площадку в каталоге" : "Создать профиль в каталоге"}
@@ -194,7 +220,7 @@ export function OpenSlotsWidget({ orgId, role, orgName, supplyKind = "artist", o
               <option value={30}>30 дней</option>
             </select>
           </label>
-          {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
+          {error ? <p role="alert" style={{ color: "var(--danger)" }}>{error}</p> : null}
           {result ? (
             <div className="slot-success">
               <p className="timeline">{result}</p>

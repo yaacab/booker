@@ -23,7 +23,7 @@ test("M04 sends every chosen artist, the venue and the chosen hall as a note; on
   const calls: { url: string; body: any }[] = [];
   globalThis.fetch = async (url, init) => {
     const path = String(url); const body = init?.body ? JSON.parse(String(init.body)) : null; calls.push({ url: path, body });
-    return new Response(JSON.stringify(path.endsWith("/me") ? { organizations: [{ id: "c1", kind: "customer" }] } : path.endsWith("/events") ? { id: "e1", requirements: [] } : { id: "r1" }), { status: 200 });
+    return new Response(JSON.stringify(path.endsWith("/health") ? { event_create_idempotency_v1: true } : path.endsWith("/me") ? { id: "actor-fixture", organizations: [{ id: "c1", kind: "customer" }] } : path.endsWith("/events") ? { id: "e1", replayed: false, requirements: [] } : { id: "r1" }), { status: 200 });
   };
   try {
     const { submitEventStudioDraft } = await import("./adapter");

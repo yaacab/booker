@@ -12,6 +12,7 @@ async function clearStudioStorage(page: import("@playwright/test").Page) {
       localStorage.removeItem(map);
       sessionStorage.removeItem(submit);
       sessionStorage.removeItem(`${submit}:result`);
+      sessionStorage.removeItem(`${submit}:complete`);
     },
     { classic: CLASSIC_DRAFT_KEY, map: MAP_DRAFT_KEY, submit: SUBMIT_KEY },
   );
@@ -116,6 +117,7 @@ test.describe("E06 Event Studio autosave", () => {
         // Prior successful create in this tab — retry must reuse, not POST again.
         sessionStorage.setItem(submitKey, "e06-stable-submit-key");
         sessionStorage.setItem(`${submitKey}:result`, eventId);
+        sessionStorage.setItem(`${submitKey}:complete`, JSON.stringify([sessionStorage.getItem(submitKey), eventId]));
       },
       { draftKey: MAP_DRAFT_KEY, submitKey: SUBMIT_KEY, eventId: cachedEventId },
     );
@@ -163,6 +165,7 @@ test.describe("E06 Event Studio autosave", () => {
     await page.addInitScript(() => {
       sessionStorage.removeItem("booker.eventStudioSubmitKey");
       sessionStorage.removeItem("booker.eventStudioSubmitKey:result");
+      sessionStorage.removeItem("booker.eventStudioSubmitKey:complete");
       localStorage.removeItem("booker.eventStudioMapDraft");
     });
     await injectSession(page, session.token, org!.id);

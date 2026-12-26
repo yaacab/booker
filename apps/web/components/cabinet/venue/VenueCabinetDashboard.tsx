@@ -32,27 +32,34 @@ const SECTION_COPY = {
 } as const;
 
 export function VenueCabinetDashboard({ section = "home" }: { section?: VenueCabinetSection }) {
-  const { ready, error, email, orgName, orgId, role, newRequests, awaitingResponse, expiringOffers, activeHolds, upcomingEvents, calendarConflicts, profileIncomplete, profileCompleteness, halls, venueId, bookingStats, requestCount, requests, offerBusy, sendOffer, reload } = useVenueCabinetData();
+  const { ready, error, email, orgName, orgId, role, newRequests, awaitingResponse, expiringOffers, activeHolds, dealRoomsPartial, dealRoomsLoading, retryDealRooms, upcomingEvents, calendarConflicts, profileIncomplete, profileCompleteness, halls, venueId, bookingStats, requestCount, requests, offerBusy, offerError, sendOffer, reload } = useVenueCabinetData();
   const [calendarRevision, setCalendarRevision] = useState(0);
   const realHalls = halls.filter(hall => hall.resource_type === "hall");
   const [title, subtitle] = SECTION_COPY[section];
   const calendarSetup = orgId ? <details className="workspace-disclosure" id="calendar-manage"><summary>Открыть свободные даты <span aria-hidden="true">＋</span></summary><OpenSlotsWidget orgId={orgId} role={role} orgName={orgName} supplyKind="venue" onChanged={() => { setCalendarRevision(value => value + 1); void reload(); }} /></details> : null;
 
+  const dealWarning = dealRoomsPartial ? (
+    <div className="cabinet-alert">
+      <p role="alert">Не удалось загрузить данные некоторых сделок. Проверьте сделки или повторите загрузку.</p>
+      <button type="button" className="secondary" disabled={dealRoomsLoading} onClick={() => void retryDealRooms()}>Повторить загрузку сделок</button>
+    </div>
+  ) : null;
+
   return <CabinetPageShell mode="venue" section={section} title={title} subtitle={subtitle} ready={ready} error={error} email={email} orgName={orgName} empty={false} emptyState={null}
     actions={section === "calendar" ? [{ href: "#calendar-manage", label: "Открыть свободные даты", primary: true }] : section === "requests" ? [{ href: "/cabinet/venue/calendar", label: "Открыть календарь" }] : [{ href: "/cabinet/venue/halls", label: "Управлять залами", primary: true }, { href: "/cabinet/venue/calendar", label: "Открыть календарь" }]}
     metrics={section === "home" ? [
       { label: "Новые заявки", value: newRequests.length, hint: "требуют ответа" },
-      { label: "Активные удержания", value: activeHolds.length, hint: "даты закреплены за заказчиком" },
+      { label: "Активные удержания", value: dealRoomsPartial ? `≥${activeHolds.length}` : activeHolds.length, hint: dealRoomsPartial ? "по загруженным сделкам" : "даты закреплены за заказчиком" },
       { label: "Предстоящие события", value: upcomingEvents.length, hint: "подтверждённые и активные" },
       { label: "Залы", value: realHalls.length, hint: "ваши пространства" },
     ] : section === "stats" ? [
       { label: "Бронирования", value: bookingStats.total }, { label: "Подтверждено", value: bookingStats.confirmed }, { label: "Ближайшие события", value: bookingStats.upcoming }, { label: "Заявки", value: requestCount },
     ] : undefined}
     lead={section === "calendar" ? <>{venueId ? <VenueMonthCalendar key={calendarRevision} venueId={venueId} hallNames={realHalls.map(hall => hall.label)} /> : <div className="workspace-soft-empty"><h2>Ваш календарь начинается с площадки</h2><p>Создайте площадку и добавьте залы, чтобы открыть свободные даты.</p></div>}{calendarSetup}</>
-      : section === "requests" ? <RequestsInboxWidget requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+      : section === "requests" ? <>{dealWarning}<RequestsInboxWidget offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} /></>
         : section === "halls" ? venueId ? <VenueHallsPanel venueId={venueId} venueName={orgName} role={role} /> : <div className="workspace-soft-empty"><h2>Сначала создайте площадку</h2><p>После этого вы сможете добавить залы и открыть свободные даты.</p>{calendarSetup}</div>
           : section === "stats" ? <VenueStatsWidget stats={bookingStats} requestCount={requestCount} />
-            : <div className="workspace-overview-grid"><UpcomingPerformancesWidget bookings={upcomingEvents} title="Ближайшие события" />{profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <VenueOnboardingWidget hasHalls={realHalls.length > 0} profileComplete={!profileIncomplete} hasRequests={newRequests.length + awaitingResponse.length > 0} />}</div>}
+            : <>{dealWarning}<div className="workspace-overview-grid">{offerError && <p role="alert">{offerError.message}</p>}<UpcomingPerformancesWidget bookings={upcomingEvents} title="Ближайшие события" />{profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <VenueOnboardingWidget hasHalls={realHalls.length > 0} profileComplete={!profileIncomplete} hasRequests={newRequests.length + awaitingResponse.length > 0} />}</div></>}
     footer={orgId ? <details className="workspace-disclosure workspace-settings" id="supply-settings"><summary>Настройки площадки, календаря и услуг <span aria-hidden="true">＋</span></summary><SupplyCabinetSection orgId={orgId} role={role} /></details> : null}
   >
     {section === "home" ? <div className="cabinet-zone-grid workspace-secondary-grid"><NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} /><VenueHallsWidget halls={halls} role={role} onChanged={() => void reload()} />{orgId ? <ReputationWidget orgId={orgId} accent="venue" /> : null}</div> : null}

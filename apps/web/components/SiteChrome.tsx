@@ -45,11 +45,14 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const [authed, setAuthed] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [cabinetMode, setCabinetMode] = useState<CabinetMode | null>(null);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const notificationsRef = useRef<HTMLSpanElement>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState<"desktop" | "mobile" | null>(null);
+  const notificationsDesktopRef = useRef<HTMLSpanElement>(null);
+  const notificationsMobileRef = useRef<HTMLSpanElement>(null);
   const [notifications, setNotifications] = useState<
     { id: string; subject?: string | null; body?: string | null }[]
   >([]);
+  const [notificationsStatus, setNotificationsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [notificationsRetry, setNotificationsRetry] = useState(0);
   const path = usePathname();
   // Флаг студии зависит от window.location.search — считаем только после маунта,
   // иначе SSR и первая клиентская отрисовка расходятся (hydration mismatch).
@@ -57,24 +60,32 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!notificationsOpen) return;
+    const activeRef = notificationsOpen === "mobile" ? notificationsMobileRef : notificationsDesktopRef;
     const closeOutside = (event: PointerEvent) => {
-      if (!notificationsRef.current?.contains(event.target as Node)) setNotificationsOpen(false);
+      if (!activeRef.current?.contains(event.target as Node)) setNotificationsOpen(null);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setNotificationsOpen(false);
-        if (notificationsRef.current?.contains(document.activeElement)) notificationsRef.current.querySelector("button")?.focus();
+        setNotificationsOpen(null);
+        if (activeRef.current?.contains(document.activeElement)) activeRef.current.querySelector("button")?.focus();
       }
     };
+    const mobileBreakpoint = window.matchMedia("(max-width: 767px)");
+    const closeOnBreakpoint = () => setNotificationsOpen(null);
     document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
-    return () => { document.removeEventListener("pointerdown", closeOutside); document.removeEventListener("keydown", closeOnEscape); };
+    mobileBreakpoint.addEventListener("change", closeOnBreakpoint);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+      mobileBreakpoint.removeEventListener("change", closeOnBreakpoint);
+    };
   }, [notificationsOpen]);
 
   useEffect(() => {
     setAuthed(Boolean(getToken()));
     setAdmin(sessionStorage.getItem("booker.demo.token") ? sessionStorage.getItem("booker.demo.admin") === "1" : localStorage.getItem(ADMIN_KEY) === "1");
-    setNotificationsOpen(false);
+    setNotificationsOpen(null);
   }, [path]);
 
   useEffect(() => {
@@ -97,13 +108,24 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authed || !getToken()) {
       setNotifications([]);
-      setNotificationsOpen(false);
+      setNotificationsStatus("loading");
+      setNotificationsOpen(null);
       return;
     }
-    void api<{ items: { id: string; subject?: string | null; body?: string | null }[] }>("/notifications")
-      .then((res) => setNotifications(res.items || []))
-      .catch(() => setNotifications([]));
-  }, [path, authed]);
+    const controller = new AbortController();
+    setNotifications([]);
+    setNotificationsStatus("loading");
+    void api<{ items: { id: string; subject?: string | null; body?: string | null }[] }>("/notifications", { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setNotifications(res.items || []);
+        setNotificationsStatus("ready");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNotificationsStatus("error");
+      });
+    return () => controller.abort();
+  }, [path, authed, notificationsRetry]);
 
   useEffect(() => {
     setFullScreenStudio(path === "/events/new" && isEventStudioMapV1());
@@ -148,6 +170,83 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const primaryWorkLabel = isSupply ? "Мой календарь" : "Создать заявку";
   const onCalendar = isSupply && path.includes("/calendar");
   const onRequests = isSupply && path.includes("/requests");
+
+  function renderNotifications(mode: "desktop" | "mobile") {
+    const mobile = mode === "mobile";
+    const anchorRef = mobile ? notificationsMobileRef : notificationsDesktopRef;
+    const open = notificationsOpen === mode;
+    const panelId = mobile ? "notification-list-mobile" : "notification-list";
+    return (
+      <span ref={anchorRef} style={mobile ? { flexShrink: 0 } : { position: "relative" }}>
+        <button
+          type="button"
+          className="linkish"
+          aria-label={mobile ? `Уведомления${notifications.length ? `, ${notifications.length}` : ""}` : undefined}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setNotificationsOpen((current) => current === mode ? null : mode)}
+          style={mobile ? { position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", width: 44, minWidth: 44, minHeight: 44, padding: 0 } : undefined}
+        >
+          {mobile ? (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+            </svg>
+          ) : "Уведомления"}
+          {notifications.length > 0 ? (
+            <span className="chip wait" aria-hidden={mobile || undefined} style={mobile ? { position: "absolute", right: 0, top: 0, minHeight: 16, padding: "0 4px", fontSize: 10 } : { marginLeft: 6 }}>
+              {mobile && notifications.length > 99 ? "99+" : notifications.length}
+            </span>
+          ) : null}
+        </button>
+        {open ? (
+          <div
+            className="card surface-glass"
+            id={panelId}
+            role="region"
+            aria-label="Уведомления"
+            aria-busy={notificationsStatus === "loading"}
+            style={{
+              position: "absolute",
+              right: mobile ? 12 : 0,
+              top: "calc(100% + 8px)",
+              zIndex: 40,
+              width: mobile ? "min(320px, calc(100vw - 24px))" : 320,
+              maxHeight: 360,
+              overflow: "auto",
+              display: "grid",
+              gap: 8,
+              padding: 12,
+            }}
+          >
+            {notificationsStatus === "loading" ? (
+              <p className="timeline" role="status">Загружаем уведомления…</p>
+            ) : notificationsStatus === "error" ? (
+              <div>
+                <p className="timeline" role="alert">Не удалось загрузить уведомления.</p>
+                <button
+                  type="button"
+                  className="linkish"
+                  onClick={() => {
+                    anchorRef.current?.querySelector("button")?.focus();
+                    setNotificationsRetry((value) => value + 1);
+                  }}
+                >Попробовать ещё раз</button>
+              </div>
+            ) : notifications.length === 0 ? (
+              <p className="timeline" role="status">Пока пусто</p>
+            ) : (
+              notifications.map((item) => (
+                <div key={item.id}>
+                  <strong>{item.subject || "Уведомление"}</strong>
+                  {item.body ? <p className="timeline">{item.body}</p> : null}
+                </div>
+              ))
+            )}
+          </div>
+        ) : null}
+      </span>
+    );
+  }
 
   if (fullScreenStudio) {
     return (
@@ -225,55 +324,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
                 Оператор
               </Link>
             ) : null}
-            {authed ? (
-              <span ref={notificationsRef} style={{ position: "relative" }}>
-                <button
-                  type="button"
-                  className="linkish"
-                  aria-expanded={notificationsOpen}
-                  aria-controls="notification-list"
-                  onClick={() => setNotificationsOpen((open) => !open)}
-                >
-                  Уведомления
-                  {notifications.length > 0 ? (
-                    <span className="chip wait" style={{ marginLeft: 6 }}>
-                      {notifications.length}
-                    </span>
-                  ) : null}
-                </button>
-                {notificationsOpen ? (
-                  <div
-                    className="card surface-glass"
-                    id="notification-list"
-                    role="region"
-                    aria-label="Уведомления"
-                    style={{
-                      position: "absolute",
-                      right: 0,
-                      top: "calc(100% + 8px)",
-                      zIndex: 40,
-                      width: 320,
-                      maxHeight: 360,
-                      overflow: "auto",
-                      display: "grid",
-                      gap: 8,
-                      padding: 12,
-                    }}
-                  >
-                    {notifications.length === 0 ? (
-                      <p className="timeline">Пока пусто</p>
-                    ) : (
-                      notifications.map((item) => (
-                        <div key={item.id}>
-                          <strong>{item.subject || "Уведомление"}</strong>
-                          {item.body ? <p className="timeline">{item.body}</p> : null}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                ) : null}
-              </span>
-            ) : null}
+            {authed ? renderNotifications("desktop") : null}
             {authed ? <WorkspaceSwitcher /> : null}
             {authed ? (
               <button
@@ -291,6 +342,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
           </nav>
           <EditionToggle />
           <div className={`nav-mobile-auth${!authed ? " reference-login" : ""}`}>
+            {authed ? renderNotifications("mobile") : null}
             {authed ? (
               <button
                 type="button"

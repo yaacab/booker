@@ -16,6 +16,7 @@ type Props = {
 export function VenueHallsPanel({ venueId, venueName, role }: Props) {
   const [halls, setHalls] = useState<VenueHall[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hallsError, setHallsError] = useState(false);
   const [name, setName] = useState("");
   const [capacity, setCapacity] = useState("100");
   const [busy, setBusy] = useState(false);
@@ -23,15 +24,21 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
   const canManage = isWriteRole(role);
   const [editing, setEditing] = useState<string | null>(null);
   const [tariffs, setTariffs] = useState<{ id: string; title: string; honorarium_rub: number }[]>([]);
+  const [tariffsLoading, setTariffsLoading] = useState(true);
+  const [tariffsError, setTariffsError] = useState(false);
   const [tariffEditing, setTariffEditing] = useState<string | null>(null);
 
   const loadTariffs = useCallback(async () => {
     if (!venueId) return;
+    setTariffsLoading(true);
+    setTariffsError(false);
     try {
       const v = await api<{ tariffs?: { id: string; title: string; honorarium_rub: number }[] }>(`/venues/${encodeURIComponent(venueId)}`);
       setTariffs(v.tariffs || []);
     } catch {
-      setTariffs([]);
+      setTariffsError(true);
+    } finally {
+      setTariffsLoading(false);
     }
   }, [venueId]);
   useEffect(() => { void loadTariffs(); }, [loadTariffs]);
@@ -59,14 +66,14 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
       return;
     }
     setLoading(true);
+    setHallsError(false);
     try {
       const res = await api<{ items: VenueHall[] }>(
         `/venues/${encodeURIComponent(venueId)}/halls`,
       );
       setHalls(res.items || []);
-      setError("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить залы");
+    } catch {
+      setHallsError(true);
     } finally {
       setLoading(false);
     }
@@ -78,7 +85,7 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
 
   async function addHall(e: FormEvent) {
     e.preventDefault();
-    if (!canManage || !venueId) return;
+    if (!canManage || !venueId || busy || loading || hallsError) return;
     const title = name.trim();
     if (!title) {
       setError("Укажите название зала");
@@ -127,11 +134,15 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
       }
       accent="venue"
       span="full"
-      isEmpty={!loading && halls.length === 0 && !canManage}
-      empty="Залы ещё не заведены."
     >
       {loading ? <p className="timeline">Загружаем залы…</p> : null}
-      {!loading && halls.length > 0 ? (
+      {!loading && hallsError ? (
+        <div>
+          <p role="alert">Не удалось загрузить залы</p>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void loadHalls()}>Повторить загрузку залов</button>
+        </div>
+      ) : null}
+      {!loading && !hallsError && halls.length > 0 ? (
         <ul className="dashboard-list">
           {halls.map((h) => (
             <li key={h.id}>
@@ -164,8 +175,8 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
           ))}
         </ul>
       ) : null}
-      {!loading && halls.length === 0 ? (
-        <p className="timeline">Пока нет залов — добавьте первый ниже.</p>
+      {!loading && !hallsError && halls.length === 0 ? (
+        <p className={canManage ? "timeline" : "timeline dashboard-empty"}>{canManage ? "Пока нет залов — добавьте первый ниже." : "Залы ещё не заведены."}</p>
       ) : null}
       {canManage ? (
         <form className="cabinet-inline-form" onSubmit={(e) => void addHall(e)}>
@@ -187,8 +198,8 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
               onChange={(e) => setCapacity(e.target.value)}
             />
           </label>
-          {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
-          <button type="submit" disabled={busy}>
+          {error ? <p role="alert" style={{ color: "var(--danger)" }}>{error}</p> : null}
+          <button type="submit" disabled={busy || loading || hallsError}>
             {busy ? "Добавляем…" : "Добавить зал"}
           </button>
         </form>
@@ -196,7 +207,12 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
       <section className="venue-tariffs" aria-labelledby="venue-tariffs-heading">
         <h3 id="venue-tariffs-heading">Стоимость аренды</h3>
         <p className="timeline">Эта цена подставится в предложение по заявке — её можно изменить для каждой заявки. Без тарифа заказчик видит «Цена по запросу».</p>
-        {tariffs.length ? <ul className="dashboard-list">{tariffs.map((t) => <li key={t.id}>
+        {tariffsLoading ? <p className="timeline">Загружаем тарифы…</p> : tariffsError ? (
+          <div>
+            <p role="alert">Не удалось загрузить тарифы</p>
+            <button type="button" className="secondary" disabled={busy} onClick={() => void loadTariffs()}>Повторить загрузку тарифов</button>
+          </div>
+        ) : tariffs.length ? <ul className="dashboard-list">{tariffs.map((t) => <li key={t.id}>
           {tariffEditing === t.id ? (
             <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); const d = new FormData(e.currentTarget); if (await run(() => api(`${base}/tariffs/${encodeURIComponent(t.id)}`, { method: "PATCH", body: JSON.stringify({ title: String(d.get("title") || "").trim(), honorarium_rub: Number(d.get("amount") || 0) }) }), loadTariffs)) setTariffEditing(null); }}>
               <label>Название<input name="title" defaultValue={t.title} required /></label>
@@ -206,10 +222,10 @@ export function VenueHallsPanel({ venueId, venueName, role }: Props) {
             </form>
           ) : <span>{t.title} · {money(t.honorarium_rub)}{canManage ? <> <button type="button" className="linkish" onClick={() => setTariffEditing(t.id)}>Изменить</button> <button type="button" className="linkish" disabled={busy} onClick={() => { if (window.confirm(`Удалить тариф «${t.title}»?`)) void run(() => api(`${base}/tariffs/${encodeURIComponent(t.id)}`, { method: "DELETE" }), loadTariffs); }}>Удалить</button></> : null}</span>}
         </li>)}</ul> : <p className="timeline">Тарифов пока нет.</p>}
-        {canManage ? <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); const f = e.currentTarget; const d = new FormData(f); const title = String(d.get("title") || "").trim(); const amount = Number(d.get("amount") || 0); if (!title || !(amount > 0)) { setError("Укажите название тарифа и стоимость больше нуля"); return; } if (await run(() => api(`${base}/tariffs`, { method: "POST", body: JSON.stringify({ title, honorarium_rub: amount }) }), loadTariffs)) f.reset(); }}>
+        {canManage ? <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); if (busy || tariffsLoading || tariffsError) return; const f = e.currentTarget; const d = new FormData(f); const title = String(d.get("title") || "").trim(); const amount = Number(d.get("amount") || 0); if (!title || !(amount > 0)) { setError("Укажите название тарифа и стоимость больше нуля"); return; } if (await run(() => api(`${base}/tariffs`, { method: "POST", body: JSON.stringify({ title, honorarium_rub: amount }) }), loadTariffs)) f.reset(); }}>
           <label>Тариф<input name="title" placeholder="Вечер до 23:00" required /></label>
           <label>Стоимость, ₽<input name="amount" type="number" min={1} required /></label>
-          <button type="submit" disabled={busy}>Добавить тариф</button>
+          <button type="submit" disabled={busy || tariffsLoading || tariffsError}>Добавить тариф</button>
         </form> : null}
       </section>
     </DashboardWidget>

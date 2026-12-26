@@ -30,25 +30,32 @@ function CompareInner() {
   const [columns, setColumns] = useState<CompareColumn[]>([]);
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
+  const [readError, setReadError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    setReadError(false);
+    setColumns([]);
+    setFields([]);
+    setNote("");
     if (ids.length < 2 || ids.length > 4 || new Set(ids).size !== ids.length || !["artist", "venue"].includes(targetType)) {
       setReady(true);
-      setColumns([]);
-      setFields([]);
       setError("Выберите от 2 до 4 разных артистов или площадок в избранном.");
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setReady(false);
     setError("");
     api<{ fields: string[]; columns: CompareColumn[]; note?: string }>(
       `/compare?target_type=${encodeURIComponent(targetType)}&ids=${encodeURIComponent(ids.join(","))}`,
+      { signal: controller.signal },
     )
       .then(async (data) => {
+        if (cancelled) return;
         const enriched = await Promise.all((data.columns || []).map(async (column) => {
           try {
-            const profile = await api<{ media_url?: string | null }>(`/${targetType === "artist" ? "artists" : "venues"}/${encodeURIComponent(column.id)}`);
+            const profile = await api<{ media_url?: string | null }>(`/${targetType === "artist" ? "artists" : "venues"}/${encodeURIComponent(column.id)}`, { signal: controller.signal });
             return { ...column, media_url: profile.media_url };
           } catch { return column; }
         }));
@@ -59,15 +66,19 @@ function CompareInner() {
         setError("");
       })
       .catch((e: Error) => {
-        if (!cancelled) { setColumns([]); setError(e instanceof ApiError ? e.message : "Не удалось сравнить"); }
+        if (!cancelled) {
+          setReadError(!(e instanceof ApiError && [400, 404].includes(e.status)));
+          setError(e instanceof ApiError ? e.message : "Не удалось загрузить сравнение");
+        }
       })
       .finally(() => {
         if (!cancelled) setReady(true);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [targetType, idsParam]);
+  }, [targetType, idsParam, retry]);
 
   const fieldLabels: Record<string, string> = { city: "Город", category: "Категория", verified: "Проверка профиля", capacity: "Вместимость", honorarium_hint: "Стоимость" };
   const profileHref = (id: string) => `/${targetType === "venue" ? "venues" : "artists"}/${id}`;
@@ -77,8 +88,8 @@ function CompareInner() {
     <main className="compare-reference catalog-reference page-enter">
       <Link className="profile-back" href="/cabinet/customer/favorites">← К избранному</Link>
       <header className="compare-heading"><div><h1>Сравнение кандидатов</h1><p>Сравните профили и выберите тех, кто лучше всего подходит вашему событию.</p></div><p className="compare-heading-note">Разные таланты.<br />Одно большое событие.</p></header>
-      {!ready ? <div className="saved-collection-grid" aria-label="Загрузка сравнения"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div> : null}
-      {ready && error ? <article className="card saved-empty-state"><span className="saved-empty-icon" aria-hidden="true">⇄</span><h2>Кого сравним?</h2><p role="alert">{error}</p><div className="saved-empty-actions"><Link className="btn" href="/cabinet/customer/favorites">Выбрать из избранного</Link><Link className="btn secondary" href="/search">Открыть каталог</Link></div></article> : null}
+      {!ready ? <div className="saved-collection-grid" role="status" aria-label="Загрузка сравнения"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div> : null}
+      {ready && error ? <article className="card saved-empty-state"><span className="saved-empty-icon" aria-hidden="true">⇄</span><h2>{readError ? "Не удалось загрузить сравнение" : "Кого сравним?"}</h2><p role="alert">{error}</p><div className="saved-empty-actions">{readError ? <button type="button" className="btn" onClick={() => setRetry((value) => value + 1)}>Повторить загрузку сравнения</button> : <><Link className="btn" href="/cabinet/customer/favorites">Выбрать из избранного</Link><Link className="btn secondary" href="/search">Открыть каталог</Link></>}</div></article> : null}
       {ready && !error && columns.length > 0 ? <div className="compare-layout">
         <aside className="compare-categories"><p>Подобрать ещё</p><nav aria-label="Найти кандидатов по категории">{Object.entries(CATEGORY).map(([code, label]) => <Link key={code} href={`/search?${new URLSearchParams({ category: code, kind: code === "venue" ? "venue" : "artist" }).toString()}`} className={columns.some((column) => column.category === code) ? "is-active" : undefined}><span aria-hidden="true">{code === "venue" ? "⌂" : code === "dj" ? "♫" : code === "photo" ? "◎" : "◇"}</span>{label}</Link>)}</nav></aside>
         <div className="compare-results"><div className="compare-table-scroll" tabIndex={0} role="region" aria-label="Таблица сравнения кандидатов"><table className="compare-table" style={{ minWidth: `${135 + columns.length * 210}px` }}><caption className="catalog-sr-only">Публичные сведения о выбранных кандидатах</caption><thead><tr><th scope="col" className="compare-row-label">{columns.length} кандидата</th>{columns.map((column) => <th scope="col" key={column.id}><div className="compare-profile-heading"><div className="compare-profile-media"><Link href={profileHref(column.id)} aria-label={`Открыть профиль: ${column.name}`}><ProfileMedia src={column.media_url} name={column.name} compact /></Link><FavoriteToggle compact className="catalog-card-favorite" targetType={targetType === "venue" ? "venue" : "artist"} targetId={column.id} /></div><Link className="compare-profile-name" href={profileHref(column.id)}>{column.name}</Link><span className="compare-profile-category">{categoryLabel(column.category)}</span></div></th>)}</tr></thead><tbody>{displayedFields.map((field) => <tr key={field}><th scope="row">{fieldLabels[field] || "Дополнительно"}</th>{columns.map((column) => {

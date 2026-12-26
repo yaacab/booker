@@ -1721,7 +1721,7 @@ def get_venue(
         public_open_ids = {s.id for s in open_slots_unmasked(hall_slots)}
         for s in hall_slots:
             if can_view_private or s.id in public_open_ids:
-                slots.append(_slot_item(s, hall=hall.name))
+                slots.append({**_slot_item(s, hall=hall.name), "hall_id": hall.id})
     payload = {
         "id": venue.id,
         "organization_id": venue.organization_id,

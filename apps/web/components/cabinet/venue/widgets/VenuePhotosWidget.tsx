@@ -7,7 +7,7 @@ import { useVenueProfile } from "../useVenueProfile";
 type Props = { venueId: string; role: string; onChanged?: () => void };
 
 export function VenuePhotosWidget({ venueId, role, onChanged }: Props) {
-  const { profile, loading, busy, error, canManage, savePhoto } = useVenueProfile(venueId, role);
+  const { profile, loading, busy, error, canManage, reload, savePhoto } = useVenueProfile(venueId, role);
   const photos = profile?.photos || [];
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -29,10 +29,16 @@ export function VenuePhotosWidget({ venueId, role, onChanged }: Props) {
       title="Фото площадки"
       hint="Публичные фото с подтверждением прав"
       accent="venue"
-      isEmpty={!loading && !profile}
+      isEmpty={!venueId}
       empty="Сначала создайте площадку."
     >
       {loading ? <p className="timeline">Загружаем фото…</p> : null}
+      {!loading && !profile && error ? (
+        <div>
+          <p role="alert">Не удалось загрузить площадку. {error}</p>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void reload()}>Повторить загрузку площадки</button>
+        </div>
+      ) : null}
       {profile ? (
         <>
           <ul className="timeline" data-testid="venue-photos-list">

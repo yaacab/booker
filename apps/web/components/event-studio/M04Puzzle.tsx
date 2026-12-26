@@ -11,7 +11,7 @@ import { PILOT_CITIES } from "@/lib/copy";
 import { apiBase } from "@/lib/api";
 import "./m04-puzzle.css";
 
-type V = VisualDraft & { hall?: string | null };
+type V = VisualDraft;
 export type M04Submitted = { eventId: string; reused: boolean } | null;
 type Props = EventStudioMapProps & { submitted: M04Submitted; onGoEvent: () => void; onGoHome: () => void };
 
@@ -66,7 +66,7 @@ export default function M04Puzzle(p: Props) {
   const [sec, setSec] = useState<PieceId>(() => RING.find((id) => !isFilled(toVisual(p.draft) as V, id)) ?? "format");
   const [idx, setIdx] = useState<Record<PieceId, number>>({ format: 0, date: 0, guests: 2, artist: 0, venue: 0, rider: 0, budget: 2 });
   const [detail, setDetail] = useState<{ kind: "artist" | "venue"; id: string } | null>(null);
-  const [hallIdx, setHallIdx] = useState(0);
+  const [detailHallId, setDetailHallId] = useState<string | null>(null);
   const [editing, setEditing] = useState<PieceId | null>(null);
   const [time, setTime] = useState(v.time || "19:00"), [city, setCity] = useState(v.city || "Москва");
   const [ownGuests, setOwnGuests] = useState(""), [ownBudget, setOwnBudget] = useState("");
@@ -91,6 +91,9 @@ export default function M04Puzzle(p: Props) {
     const k = known.venues[id];
     return k ? ({ id, name: k.name, city: "", honorariumFrom: null, halls: k.halls } as VenueItem) : undefined;
   }, [p.venues, known.venues]);
+  const selectedHall = venueById(v.venue)?.halls?.find((h) => h.id === v.hallId)
+    ?? (v.venue ? known.venues[v.venue]?.halls.find((h) => h.id === v.hallId) : undefined);
+  const hallNeedsChoice = !!(v.venue && (v.hall || v.hallId) && !selectedHall);
   const faceFor = useCallback((id: PieceId, x: V): Face => {
     switch (id) {
       case "format": { const fm = FORMATS.find((q) => q.id === x.format) ?? FORMATS[5]; return { kind: "photo", img: fm.img, value: fm.title }; }
@@ -133,11 +136,10 @@ export default function M04Puzzle(p: Props) {
   // honest warnings: hall too small, date changed after suppliers were chosen
   useEffect(() => {
     const e = eng.current; if (!e) return;
-    const vn = venueById(v.venue), hall = vn?.halls?.find((h) => h.name === v.hall);
-    const small = hall?.capacity && v.guests && v.guests > hall.capacity ? `зал на ${hall.capacity} — гостей ${v.guests}` : null;
+    const small = hallNeedsChoice ? "выберите зал заново" : selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity ? `зал на ${selectedHall.capacity} — гостей ${v.guests}` : null;
     e.setWarn("venue", small ?? (dateStale && v.venue ? "проверить на новую дату" : null));
     e.setWarn("artist", dateStale && v.artists.length ? "проверить на новую дату" : null);
-  }, [v, venueById, dateStale]);
+  }, [v, selectedHall, hallNeedsChoice, dateStale]);
   useEffect(() => { if (eng.current) eng.current.onPiece = (id) => void editPiece(id); });
 
   // artists kept in an old draft or a stale ?artist= link may no longer be public (removed or hidden profiles): drop them quietly
@@ -170,7 +172,7 @@ export default function M04Puzzle(p: Props) {
     checkedVenues.current.add(id);
     void fetch(`${apiBase()}/venues/${encodeURIComponent(id)}`, { cache: "no-store" }).then(async (r) => {
       if (r.status === 404) {
-        if (vRef.current.venue === id) { update({ venue: null, hall: null } as Partial<V>); announce("Площадка из черновика больше недоступна — выберите другую"); }
+        if (vRef.current.venue === id) { update({ venue: null, hall: null, hallId: null } as Partial<V>); announce("Площадка из черновика больше недоступна — выберите другую"); }
         return;
       }
       if (!r.ok) return;
@@ -179,9 +181,12 @@ export default function M04Puzzle(p: Props) {
         .filter((h) => h.id && h.name).map((h) => ({ id: h.id!, name: h.name!, capacity: h.capacity ?? null }));
       setKnown((k) => ({ ...k, venues: { ...k.venues, [id]: { name: data?.name ?? "Площадка", halls } } }));
       if (vRef.current.venue !== id) return;
-      const wanted = pendingHall.current ? halls.find((h) => h.id === pendingHall.current) : halls.length === 1 ? halls[0] : undefined;
+      const current = vRef.current;
+      const wanted = pendingHall.current ? halls.find((h) => h.id === pendingHall.current)
+        : current.hallId ? halls.find((h) => h.id === current.hallId)
+        : !current.hall && halls.length === 1 ? halls[0] : undefined;
       pendingHall.current = null;
-      if (wanted && vRef.current.hall !== wanted.name) update({ hall: wanted.name } as Partial<V>);
+      if (wanted && (current.hallId !== wanted.id || current.hall !== wanted.name)) update({ hall: wanted.name, hallId: wanted.id });
     }).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.venue]);
@@ -213,7 +218,7 @@ export default function M04Puzzle(p: Props) {
     const presetVenue = url.searchParams.get("venue"), presetHall = url.searchParams.get("hall");
     if (preset && !x.artists.includes(preset)) Object.assign(patch, { artists: [preset, ...x.artists].slice(0, 3), artistsDeferred: false });
     if (presetVenue && !["need", "own", "unknown"].includes(presetVenue)) {
-      if (presetVenue !== x.venue) Object.assign(patch, { venue: presetVenue, venueDeferred: false, hall: null });
+      if (presetVenue !== x.venue || presetHall) Object.assign(patch, { venue: presetVenue, venueDeferred: false, hall: null, hallId: null });
       pendingHall.current = presetHall;
     }
     if (preset || presetVenue || presetHall || url.searchParams.has("roof")) {
@@ -339,8 +344,8 @@ export default function M04Puzzle(p: Props) {
         if (o.kind === "defer") return commit("artist", { artists: [], artistsDeferred: true }, from);
         setDetail({ kind: "artist", id: o.key }); window.history.pushState({ m4detail: 1 }, "", window.location.hash); return;
       case "venue":
-        if (o.kind === "defer") return commit("venue", { venue: null, venueDeferred: true, hall: null }, from);
-        setHallIdx(0); setDetail({ kind: "venue", id: o.key }); window.history.pushState({ m4detail: 1 }, "", window.location.hash); return;
+        if (o.kind === "defer") return commit("venue", { venue: null, venueDeferred: true, hall: null, hallId: null }, from);
+        setDetailHallId(vRef.current.venue === o.key ? vRef.current.hallId ?? null : o.venue?.halls?.[0]?.id ?? null); setDetail({ kind: "venue", id: o.key }); window.history.pushState({ m4detail: 1 }, "", window.location.hash); return;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sec, commit, time, city, p.onReloadCatalog, toggleRider]);
@@ -351,9 +356,9 @@ export default function M04Puzzle(p: Props) {
     const from = detailPhoto.current?.getBoundingClientRect() ?? null, x = vRef.current;
     setDetail(null); window.history.back();
     if (detail.kind === "venue") {
-      const vn = venueById(detail.id), hall = vn?.halls?.[hallIdx]?.name ?? null;
+      const hall = venueById(detail.id)?.halls?.find((h) => h.id === detailHallId);
       setDateStale(false);
-      return commit("venue", { venue: detail.id, venueDeferred: false, hall }, from);
+      return commit("venue", { venue: detail.id, venueDeferred: false, hall: hall?.name ?? null, hallId: hall?.id ?? null }, from);
     }
     const inList = x.artists.includes(detail.id);
     if (inList) { // remove from the line-up
@@ -370,7 +375,7 @@ export default function M04Puzzle(p: Props) {
     }
     setDateStale(false);
     return commit("artist", { artists: [detail.id], artistsDeferred: false }, from);
-  }, [detail, hallIdx, venueById, commit, update, faceFor]);
+  }, [detail, detailHallId, venueById, commit, update, faceFor]);
 
   const editPiece = useCallback(async (id: PieceId) => {
     if (editing && editing !== id) await eng.current?.lift(editing, false);
@@ -381,7 +386,7 @@ export default function M04Puzzle(p: Props) {
     if (!editing) return;
     const id = editing, center = opts[cur] ? rectOf(opts[cur].key) : null;
     const patch: Partial<V> = id === "format" ? { format: null } : id === "date" ? { dateISO: null, date: null } : id === "guests" ? { guests: null }
-      : id === "artist" ? { artists: [], artistsDeferred: false } : id === "venue" ? { venue: null, venueDeferred: false, hall: null } : id === "rider" ? { rider: null } : { budget: null };
+      : id === "artist" ? { artists: [], artistsDeferred: false } : id === "venue" ? { venue: null, venueDeferred: false, hall: null, hallId: null } : id === "rider" ? { rider: null } : { budget: null };
     busy.current.add(id); setEditing(null); update(patch);
     await eng.current?.flyOut(id, center); busy.current.delete(id);
     announce(`${PIECE_LABEL[id]}: убрано`);
@@ -451,10 +456,11 @@ export default function M04Puzzle(p: Props) {
   const coreTitle = FORMATS.find((f) => f.id === v.format)?.title ?? "Новое событие";
   const summary = [v.artists.length ? v.artists.map((a) => talentById(a)?.name ?? known.artists[a] ?? "артист").join(" + ") : v.artistsDeferred ? "артиста подберём" : null,
     v.venue ? `${venueById(v.venue)?.name ?? "площадка"}${v.hall ? ` · ${v.hall}` : ""}` : v.venueDeferred ? "площадку подберём" : null].filter(Boolean).join(" · ");
-  const warnText = (() => { const vn = venueById(v.venue), hall = vn?.halls?.find((h) => h.name === v.hall); if (hall?.capacity && v.guests && v.guests > hall.capacity) return `зал на ${hall.capacity} — гостей ${v.guests}`; return dateStale && (v.artists.length || v.venue) ? "дата изменилась — проверим артиста и зал" : null; })();
+  const warnText = (() => { if (hallNeedsChoice) return "выберите зал заново"; if (selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity) return `зал на ${selectedHall.capacity} — гостей ${v.guests}`; return dateStale && (v.artists.length || v.venue) ? "дата изменилась — проверим артиста и зал" : null; })();
   const coreMode = p.submitting ? "sending" : allFilled && !editing ? "ready" : "build";
   const carouselHidden = (allFilled && !editing) || fin !== "none";
   const dTalent = detail?.kind === "artist" ? talentById(detail.id) : undefined, dVenue = detail?.kind === "venue" ? venueById(detail.id) : undefined;
+  const detailHall = dVenue?.halls?.find((h) => h.id === detailHallId);
   const ringC = 2 * Math.PI * 41;
 
   return (
@@ -550,12 +556,12 @@ export default function M04Puzzle(p: Props) {
                 {dVenue?.address && <li><b>Адрес</b>{dVenue.address}</li>}
                 {dVenue?.availabilityLabel && <li><b>Календарь</b>{dVenue.availabilityLabel}</li>}
               </ul>
-              {dVenue && (dVenue.halls?.length ? <div className="m4-halls"><span className="m4-k">Выберите зал</span><div>{dVenue.halls.map((h, i) => <button key={h.id} type="button" className={`m4-chip${i === hallIdx ? " is-on" : ""}`} aria-pressed={i === hallIdx} onClick={() => setHallIdx(i)}>{h.name}{h.capacity ? ` · ${h.capacity}` : ""}</button>)}</div>
-                {(() => { const h = dVenue.halls![hallIdx]; return h?.capacity && v.guests && v.guests > h.capacity ? <p className="m4-warn-t">Мало мест: {h.capacity} &lt; {v.guests} гостей</p> : null; })()}</div> : <p className="m4-fine">Залы площадка уточнит в ответе на запрос</p>)}
+              {dVenue && (dVenue.halls?.length ? <div className="m4-halls"><span className="m4-k">Выберите зал</span><div>{dVenue.halls.map((h) => <button key={h.id} type="button" className={`m4-chip${h.id === detailHallId ? " is-on" : ""}`} aria-pressed={h.id === detailHallId} onClick={() => setDetailHallId(h.id)}>{h.name}{h.capacity ? ` · ${h.capacity}` : ""}</button>)}</div>
+                {(() => { const h = detailHall; return h?.capacity && v.guests && v.guests > h.capacity ? <p className="m4-warn-t">Мало мест: {h.capacity} &lt; {v.guests} гостей</p> : null; })()}</div> : <p className="m4-fine">Залы площадка уточнит в ответе на запрос</p>)}
               <p className="m4-fine">Выбор — ещё не бронь. Цену и доступность подтвердит сервер.</p>
               <div className="m4-detail-act">
                 <button type="button" className="m4-btn" onClick={() => void chooseDetail()}>
-                  {dVenue ? (dVenue.halls?.[hallIdx] ? `Выбрать зал «${dVenue.halls[hallIdx].name}»` : "Выбрать площадку")
+                  {dVenue ? (detailHall ? `Выбрать зал «${detailHall.name}»` : "Выбрать площадку")
                     : v.artists.includes(dTalent!.id) ? "Убрать из состава" : v.artists.length && !v.artistsDeferred ? (v.artists.length >= 3 ? "Состав полный · 3 из 3" : `Добавить в состав · ${v.artists.length + 1} из 3`) : "Выбрать артиста"}
                 </button>
                 <a className="m4-link" href={dTalent ? `/artists/${dTalent.id}` : `/venues/${dVenue!.id}`}>Страница {dTalent ? "артиста" : "площадки"}</a>

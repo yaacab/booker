@@ -446,3 +446,7 @@
   .public-profile-reference .profile-media-empty { transform: none; }
   .saved-profile-card { transition: none; }
 }
+
+html[data-edition="light"] .artist-profile-reference .profile-section-heading > span:not([aria-hidden="true"]) {
+  color: #6d6358;
+}

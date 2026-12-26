@@ -7,6 +7,23 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BOOKER_RUNTIME_ENV: test
+      BOOKER_API_URL: http://127.0.0.1:18030
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:18030
+      BOOKER_INTERNAL_API_URL: http://127.0.0.1:18030
+      BOOKER_E2E_WEB_URL: http://127.0.0.1:13030
+      BOOKER_CORS_ORIGINS: http://127.0.0.1:13030
+      BOOKER_DATABASE_URL: sqlite:////tmp/booker-nightly.db
+      BOOKER_UPLOAD_DIR: /tmp/booker-nightly-uploads
+      BOOKER_E2E_TOKEN_CACHE: ${{ format('/tmp/booker-ci-smoke-{0}.json', github.run_id) }}
+      BOOKER_E2E_NEXT_DIST_DIR: .next
+      BOOKER_E2E_WEB_MODE: production
+      BOOKER_ALLOW_DEMO_SEED: "1"
+      BOOKER_PAYMENT_PROVIDER: stub
+      BOOKER_EMAIL_PROVIDER: disabled
+      E2E_REQUIRE_API: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Scan project source and deploy payload
@@ -17,19 +34,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: API deps + seed DB
+      - name: Install isolated API
         working-directory: apps/api
         run: |
-          pip install -r requirements.lock
-          pip install -e ".[dev]" --no-deps
-          pip check
-          BOOKER_ALLOW_DEMO_SEED=1 BOOKER_DATABASE_URL=sqlite:////tmp/booker-e2e.db python -m booker_api.seed
-      - name: Start API
-        working-directory: apps/api
-        run: |
-          BOOKER_DATABASE_URL=sqlite:////tmp/booker-e2e.db BOOKER_PAYMENT_PROVIDER=stub \
-            uvicorn booker_api.main:app --host 127.0.0.1 --port 8030 &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8030/health && break; sleep 1; done
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.lock
+          .venv/bin/pip install -e ".[dev]" --no-deps
+          .venv/bin/pip check
       - name: Web install + Playwright
         working-directory: apps/web
         run: |
@@ -37,18 +48,48 @@ jobs:
           npx playwright install --with-deps chromium
       - name: E2E flow smoke
         working-directory: apps/web
-        env:
-          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
-          NEXT_PUBLIC_API_URL: http://127.0.0.1:8030
-          BOOKER_INTERNAL_API_URL: http://127.0.0.1:8030
         run: |
           npm run build
           python3 ../../scripts/check_secret_exposure.py --build
-          npx next start -H 127.0.0.1 -p 3000 &
-          for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
-          npx playwright test \
-            e2e/flow.spec.ts \
-            e2e/cabinets-cross-role.spec.ts \
-            e2e/cabinet-a11y.spec.ts \
-            e2e/search-filters.spec.ts \
-            --reporter=line
+          npx playwright test --config=playwright.smoke.config.ts --reporter=line
+      - name: Isolated artist catalog pagination
+        working-directory: apps/web
+        run: |
+          dir=$(mktemp -d /tmp/booker-artist-pagination-XXXXXX)
+          export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+          export BOOKER_UPLOAD_DIR="$dir/uploads"
+          export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+          export BOOKER_E2E_ARTIST_PAGINATION_ISOLATED=1
+          mkdir "$BOOKER_UPLOAD_DIR"
+          npx playwright test --config=playwright.artist-pagination.config.ts --reporter=line
+      - name: Isolated UX read and mutation recovery
+        working-directory: apps/web
+        run: |
+          dir=$(mktemp -d /tmp/booker-ux-recovery-XXXXXX)
+          export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+          export BOOKER_UPLOAD_DIR="$dir/uploads"
+          export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+          mkdir "$BOOKER_UPLOAD_DIR"
+          npx playwright test --config=playwright.ux-recovery.config.ts --reporter=line
+      - name: Isolated partial deal and inbox recovery
+        working-directory: apps/web
+        run: |
+          for spec in artist-deal-partial customer-deal-partial message-inbox-error venue-deal-partial; do
+            dir=$(mktemp -d /tmp/booker-deal-recovery-XXXXXX)
+            export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+            export BOOKER_UPLOAD_DIR="$dir/uploads"
+            export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+            mkdir "$BOOKER_UPLOAD_DIR"
+            npx playwright test --config=playwright.deal-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
+          done
+      - name: Isolated calendar, profile and draft recovery
+        working-directory: apps/web
+        run: |
+          for spec in artist-calendar-read-error favorites-list-read-error venue-profile-read-error venue-calendar-read-error venue-calendar-hall-identity venue-calendar-hall-id venue-calendar-hall-id-real compare-read-error studio-stale-draft studio-partial-submit studio-hall-preference studio-retry-alert studio-autosave-complete-proof studio-create-idempotency studio-create-recovery-real event-read-recovery studio-create-success-real event-focus-bottom-nav support-session-restore-error support-ticket-list-read-error cabinet-focus-bottom-nav; do
+            dir=$(mktemp -d /tmp/booker-calendar-recovery-XXXXXX)
+            export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+            export BOOKER_UPLOAD_DIR="$dir/uploads"
+            export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+            mkdir "$BOOKER_UPLOAD_DIR"
+            npx playwright test --config=playwright.calendar-profile-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
+          done

@@ -28,6 +28,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
     error,
     canManage,
     publicHref,
+    reload,
     saveCalendarEvidence,
     setPublicationEnabled,
   } = useVenueProfile(venueId, role);
@@ -48,10 +49,16 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
       title="Публикация в каталоге"
       hint="Календарь, gate и включение публичной карточки"
       accent="venue"
-      isEmpty={!loading && !profile}
+      isEmpty={!venueId}
       empty="Сначала создайте площадку."
     >
       {loading ? <p className="timeline">Проверяем готовность…</p> : null}
+      {!loading && !profile && error ? (
+        <div>
+          <p role="alert">Не удалось загрузить площадку. {error}</p>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void reload()}>Повторить загрузку площадки</button>
+        </div>
+      ) : null}
       {profile ? (
         <>
           <ul className="timeline" data-testid="venue-publication-status">
