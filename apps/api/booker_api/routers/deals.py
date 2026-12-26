@@ -38,6 +38,7 @@ from booker_api.event_day import (
     check_in_event,
     check_out_booking,
     check_out_event,
+    resource_name,
 )
 from booker_api.event_readiness import build_event_readiness
 from booker_api.external_evidence import effective_review_state
@@ -565,24 +566,31 @@ def get_event(event_id: str, user: User = Depends(current_user), db: Session = D
     for req in db.query(Request).filter(Request.event_id == event.id).all():
         offer = db.query(Offer).filter(Offer.request_id == req.id).one_or_none()
         booking = None
-        quote_id = None
+        version = None
         if offer:
             booking = db.query(Booking).filter(Booking.offer_id == offer.id).one_or_none()
             if offer.active_version_id:
                 version = db.get(OfferVersion, offer.active_version_id)
-                if version:
-                    quote_id = version.id
+                if version and version.offer_id != offer.id:
+                    version = None
         item = {
             "id": req.id,
             "status": req.status,
             "resource_type": req.resource_type,
             "resource_id": req.resource_id,
+            "resource_name": resource_name(db, req),
             "requirement_id": getattr(req, "requirement_id", None),
             "booking_id": booking.id if booking else None,
             "booking_status": booking.status if booking else None,
         }
-        if quote_id:
-            item["quote_id"] = quote_id
+        if version:
+            item["quote_id"] = version.id
+        inactive = {"Cancelled", "Declined", "Expired"}
+        if not offer or req.status in inactive or (booking and booking.status in inactive):
+            item["offer_total_rub"] = None
+        elif version and version.total_rub > 0:
+            item["offer_total_rub"] = version.total_rub
+        # An unresolved active version is unknown, not a zero-price/no-offer response.
         requests.append(item)
     db.commit()
     return {
@@ -592,6 +600,7 @@ def get_event(event_id: str, user: User = Depends(current_user), db: Session = D
         "city": event.city,
         "event_date": event.event_date.isoformat(),
         "guest_count": event.guest_count,
+        "budget_rub": event.budget_rub,
         "notes": event.notes,
         "organization_id": event.organization_id,
         "requirements": requirements,

@@ -35,7 +35,7 @@ type DraftItem = {
 type EventRequest = EventRequestLite & {
   resource_type?: string;
   resource_id?: string;
-  resource_name?: string;
+  resource_name?: string | null;
   booking_status?: string | null;
   offer_total_rub?: number | null;
 };
@@ -48,7 +48,7 @@ type EventDetail = {
   event_date: string;
   guest_count?: number;
   budget_rub?: number | null; // the customer's limit, not a price
-  brief?: { rider: string[]; wishes: string; hall: string | null };
+  notes?: string;
   organization_id?: string;
   requirements?: Requirement[];
   requests?: EventRequest[];
@@ -364,13 +364,20 @@ function toDraft(items: Requirement[]): DraftItem[] {
   }));
 }
 
+const INACTIVE_OFFERS = new Set(["Cancelled", "Declined", "Expired"]);
+function isActiveOfferRequest(item: EventRequest): boolean {
+  return !INACTIVE_OFFERS.has(item.status) && !INACTIVE_OFFERS.has(item.booking_status ?? "");
+}
+function isOfferAmount(amount: unknown): amount is number {
+  return typeof amount === "number" && Number.isFinite(amount) && amount > 0;
+}
 function RequestDeal({ item }: { item: EventRequest }) {
   const status = item.booking_status || item.status;
   return (
     <p className="timeline">
       {item.resource_name ? <strong>{item.resource_name} </strong> : null}
       <span className={`chip ${chipCls(status)}`}>{STATUS_LABEL[status] || status}</span>
-      {item.offer_total_rub ? <span> · предложение {money(item.offer_total_rub)}</span> : null}
+      {isActiveOfferRequest(item) && isOfferAmount(item.offer_total_rub) ? <span> · предложение {money(item.offer_total_rub)}</span> : null}
       {item.booking_id ? (
         <>
           {" "}
@@ -519,7 +526,13 @@ export default function EventPage() {
   const nextSteps = buildNextSteps(requirements, requests, roleLabel);
   const { closed: inWorkPositions } = fillRate(requirements, requests);
   const { closed: filledPositions, total: totalPositions } = securedRate(requirements, requests);
-  const offersTotal = requests.filter((r) => !["Cancelled", "Declined", "Expired"].includes(r.booking_status || r.status)).reduce((sum, r) => sum + (r.offer_total_rub || 0), 0);
+  const activeRequests = requests.filter(isActiveOfferRequest);
+  const offersKnown = Array.isArray(event.requests) && activeRequests.every(r => r.offer_total_rub === null || isOfferAmount(r.offer_total_rub));
+  const offersTotal = activeRequests.reduce((sum, r) => sum + (isOfferAmount(r.offer_total_rub) ? r.offer_total_rub : 0), 0);
+  const budget = event.budget_rub;
+  const budgetKnown = typeof budget === "number" && Number.isFinite(budget) && budget >= 0;
+  // The Studio appends a machine-generated submit key; leave all human notes intact.
+  const notes = event.notes?.replace(/; idempotency:(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|esm-\d+-[a-z0-9]*)$/i, "");
   const date = moscowDate(event.event_date);
 
   return (
@@ -530,13 +543,11 @@ export default function EventPage() {
       </header>
       <section className="event-brief card tint" aria-label="Параметры события">
         <dl className="request-detail-facts">
-          <div><dt>Бюджет (лимит)</dt><dd>{event.budget_rub ? `до ${money(event.budget_rub)}` : "не указан"}</dd></div>
-          <div><dt>Предложения исполнителей</dt><dd>{offersTotal ? money(offersTotal) : "пока нет"}</dd></div>
-          {event.brief?.hall ? <div><dt>Зал</dt><dd>{event.brief.hall}</dd></div> : null}
-          <div><dt>Райдер</dt><dd>{event.brief?.rider?.length ? event.brief.rider.join(", ") : "без особых требований"}</dd></div>
-          {event.brief?.wishes ? <div><dt>Пожелания</dt><dd>{event.brief.wishes}</dd></div> : null}
+          <div><dt>Бюджет (лимит)</dt><dd>{budgetKnown ? `до ${money(budget)}` : budget === null ? "не указан" : "не загружен"}</dd></div>
+          <div><dt>Предложения исполнителей</dt><dd>{offersKnown ? (offersTotal ? money(offersTotal) : "пока нет") : offersTotal ? `${money(offersTotal)} · не все загружены` : "не загружены"}</dd></div>
+          <div><dt>Заметки к событию</dt><dd style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{notes === undefined ? "не загружены" : notes.trim() ? notes : "не указаны"}</dd></div>
         </dl>
-        {event.budget_rub && offersTotal > event.budget_rub ? <p className="timeline" role="status">Сумма предложений больше вашего лимита на {money(offersTotal - event.budget_rub)} — обсудите условия в сделках или измените лимит.</p> : null}
+        {budgetKnown && offersKnown && offersTotal > budget ? <p className="timeline" role="status">Сумма предложений больше вашего лимита на {money(offersTotal - budget)} — обсудите условия в сделках или измените лимит.</p> : null}
       </section>
       <div className="event-control-actions">
         {canWrite ? <button type="button" className="secondary" onClick={() => { setEditingRoles(true); requestAnimationFrame(() => document.getElementById("event-role-editor")?.scrollIntoView({ block: "center" })); }}>Редактировать состав</button> : null}
