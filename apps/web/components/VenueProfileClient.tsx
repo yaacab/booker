@@ -294,7 +294,7 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
               {data.listing_origin === "open_data" ? <span className="chip wait">{CHIP.openDataVenue}</span> : synthetic ? <span className="chip wait">{CHIP.syntheticCalendar}</span> : !data.verified ? <span className="chip wait">{CHIP.pending}</span> : null}
             </div>
             <div className="public-profile-actions">
-              <a className="btn profile-primary-action" href="#profile-booking">Добавить в событие <span aria-hidden="true">→</span></a>
+              <a className="btn profile-primary-action" href="#profile-booking">Перейти к заявке <span aria-hidden="true">→</span></a>
               <div className="profile-secondary-actions"><AddToAssembly id={data.id} kind="venue" /><FavoriteToggle targetType="venue" targetId={data.id} /><Link className="btn secondary" href={`/venues/${data.id}/share`}>Поделиться <span aria-hidden="true">↗</span></Link></div>
             </div>
           </header>

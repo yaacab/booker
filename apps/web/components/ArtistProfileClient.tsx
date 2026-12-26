@@ -244,7 +244,7 @@ export function ArtistProfileClient() {
               {!data.verified ? <span className="chip wait">{CHIP.pending}</span> : null}
             </div>
             <div className="public-profile-actions">
-              <a className="btn profile-primary-action" href="#profile-booking">Добавить в событие <span aria-hidden="true">→</span></a>
+              <a className="btn profile-primary-action" href="#profile-booking">Перейти к заявке <span aria-hidden="true">→</span></a>
               <div className="profile-secondary-actions"><AddToAssembly id={data.id} kind="artist" /><FavoriteToggle targetType="artist" targetId={data.id} /><Link className="btn secondary" href={`/artists/${data.id}/share`}>Поделиться <span aria-hidden="true">↗</span></Link></div>
             </div>
           </header>
