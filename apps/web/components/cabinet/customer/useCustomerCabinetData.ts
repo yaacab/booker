@@ -10,6 +10,14 @@ import type { PlanningEvent } from "../PlanningPriorities";
 const DEAL_ROOM_STATUSES = new Set(["Negotiation", "DateHeld", "AwaitingContract", "AwaitingPayment"]);
 const HOLD_SOON_MS = 48 * 3600_000;
 
+async function readDealRooms(ids: string[]) {
+  const results = await Promise.allSettled(ids.map((id) => api<CustomerDealRoom>(`/deal-room/${id}`)));
+  return {
+    rooms: results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []),
+    failedIds: ids.filter((_, index) => results[index].status === "rejected"),
+  };
+}
+
 export function useCustomerCabinetData() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
@@ -19,6 +27,9 @@ export function useCustomerCabinetData() {
   const [orgName, setOrgName] = useState("");
   const [events, setEvents] = useState<CustomerEvent[]>([]);
   const [dealRooms, setDealRooms] = useState<CustomerDealRoom[]>([]);
+  const [failedDealRoomIds, setFailedDealRoomIds] = useState<string[]>([]);
+  const [retryingDealRooms, setRetryingDealRooms] = useState(false);
+  const dealRoomsPartial = failedDealRoomIds.length > 0;
   const [planningEvents,setPlanningEvents]=useState<PlanningEvent[]>([]);
   const [planningError,setPlanningError]=useState("");
 
@@ -61,12 +72,9 @@ export function useCustomerCabinetData() {
       setPlanningEvents(planning.flatMap(r=>r.status==="fulfilled"?[r.value]:[]));
       setPlanningError(planning.some(r=>r.status==="rejected")?"Не удалось загрузить состав некоторых событий. Откройте событие, чтобы проверить заявки.":"");
       const activeBookings = bk.items.filter((b) => DEAL_ROOM_STATUSES.has(b.status));
-      const rooms = await Promise.all(
-        activeBookings.map((b) =>
-          api<CustomerDealRoom>(`/deal-room/${b.id}`).catch(() => null),
-        ),
-      );
-      setDealRooms(rooms.filter((r): r is CustomerDealRoom => r != null));
+      const { rooms, failedIds } = await readDealRooms(activeBookings.map((b) => b.id));
+      setDealRooms(rooms);
+      setFailedDealRoomIds(failedIds);
       trackClientEvent("cabinet.viewed", { kind: "customer" });
       setError("");
     } catch (err) {
@@ -79,6 +87,18 @@ export function useCustomerCabinetData() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function retryDealRooms() {
+    if (retryingDealRooms || !dealRoomsPartial) return;
+    setRetryingDealRooms(true);
+    try {
+      const { rooms, failedIds } = await readDealRooms(failedDealRoomIds);
+      setDealRooms((previous) => [...previous, ...rooms]);
+      setFailedDealRoomIds(failedIds);
+    } finally {
+      setRetryingDealRooms(false);
+    }
+  }
 
   const now = Date.now();
 
@@ -167,6 +187,9 @@ export function useCustomerCabinetData() {
     orgName,
     planningEvents,
     planningError,
+    dealRoomsPartial,
+    retryingDealRooms,
+    retryDealRooms,
     upcomingEvents,
     drafts,
     newOffers,
