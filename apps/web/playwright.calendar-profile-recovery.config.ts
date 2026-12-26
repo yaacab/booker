@@ -15,5 +15,7 @@ export default defineConfig(isolated, {
     "studio-stale-draft.spec.ts",
     "studio-partial-submit.spec.ts",
     "studio-hall-preference.spec.ts",
+    "studio-retry-alert.spec.ts",
+    "studio-autosave-complete-proof.spec.ts",
   ],
 });
