@@ -21,6 +21,7 @@ export default defineConfig(isolated, {
     "studio-create-recovery-real.spec.ts",
     "event-read-recovery.spec.ts",
     "studio-create-success-real.spec.ts",
+    "studio-m04-finale-reduced.spec.ts",
     "event-focus-bottom-nav.spec.ts",
     "support-session-restore-error.spec.ts",
     "support-ticket-list-read-error.spec.ts",
