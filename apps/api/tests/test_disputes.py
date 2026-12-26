@@ -1,3 +1,5 @@
+import pytest
+
 from booker_api.models import (
     Booking,
     Dispute,
@@ -317,7 +319,10 @@ def test_dispute_case_queue_evidence_and_resolution_are_fail_closed(
     for participant in (ctx["customer"], ctx["owner"], viewer):
         inbox = client.get("/notifications", headers=auth_header(participant["token"]))
         assert inbox.status_code == 200
-        items = [item for item in inbox.json()["items"] if item["entity_id"] == dispute["id"]]
+        items = [
+            item for item in inbox.json()["items"]
+            if item["entity_id"] == dispute["id"] and item["template"] == "dispute.resolved"
+        ]
         assert len(items) == 1
         assert items[0]["template"] == "dispute.resolved"
         assert items[0]["channel"] == "in_app"
@@ -407,3 +412,56 @@ def test_dispute_resolution_requires_reason_after_trimming(client):
     assert payload["resolved_by_user_id"] == admin["user_id"]
     assert payload["automatic_money_movement"] is False
     assert payload["requires_separate_refund_request"] is False
+
+
+@pytest.mark.parametrize("admin_open", [False, True])
+def test_dispute_open_notifies_both_parties_privately(client, admin_open):
+    ctx = _confirm(client)
+    customer_headers = auth_header(ctx["customer"]["token"])
+    outsider = register(client, "dispute-open-outsider@booker.test", "Outsider")
+    outsider_headers = auth_header(outsider["token"])
+    participant_path = f"/bookings/{ctx['booking_id']}/disputes"
+    admin_path = f"/admin/disputes?booking_id={ctx['booking_id']}"
+    data = {"category": "quality", "notes": "Частное описание обстоятельств спора"}
+    for path in (participant_path, admin_path):
+        denied = client.post(path, json=data, headers=outsider_headers)
+        assert denied.status_code == 403
+    with client.app.state.SessionLocal() as db:
+        assert db.query(UserNotification).filter_by(template="dispute.opened").count() == 0
+
+    if admin_open:
+        operator = _promote_admin(client, "dispute-open-operator@booker.test", totp=TEST_TOTP_SECRET)
+        path, headers = admin_path, auth_header(operator["token"])
+    else:
+        path, headers = participant_path, customer_headers
+    opened = client.post(path, json=data, headers=headers)
+    assert opened.status_code == 200, opened.text
+    dispute = opened.json()
+    assert dispute["ai_decides"] is False
+    assert dispute["status"] == "open"
+    duplicate = client.post(path, json=data, headers=headers)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["dispute_id"] == dispute["id"]
+
+    with client.app.state.SessionLocal() as db:
+        notices = db.query(UserNotification).filter_by(
+            template="dispute.opened", entity_type="dispute", entity_id=dispute["id"]
+        ).all()
+        assert {row.recipient_user_id for row in notices} == {
+            ctx["customer"]["user_id"], ctx["owner"]["user_id"],
+        }
+        assert len(notices) == 2
+        assert db.query(Dispute).filter_by(booking_id=ctx["booking_id"]).count() == 1
+    for participant in (ctx["customer"], ctx["owner"]):
+        inbox = client.get("/notifications", headers=auth_header(participant["token"]))
+        assert inbox.status_code == 200
+        items = [item for item in inbox.json()["items"] if item["entity_id"] == dispute["id"]]
+        assert len(items) == 1
+        assert items[0]["template"] == "dispute.opened"
+        assert items[0]["channel"] == "in_app"
+        assert "оператор" in items[0]["body"]
+        assert data["notes"] not in inbox.text
+    inbox = client.get("/notifications", headers=outsider_headers)
+    assert inbox.status_code == 200
+    assert dispute["id"] not in inbox.text
+    assert data["notes"] not in inbox.text

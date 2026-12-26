@@ -20,7 +20,12 @@ from booker_api.calendar import overlapping_slots, slot_is_bookable
 from booker_api.composition import ensure_requirements, replace_requirements, requirement_payload
 from booker_api.config import settings
 from booker_api.db import get_db
-from booker_api.disputes import ACTIVE_DISPUTE_STATUSES, create_dispute, dispute_payload
+from booker_api.disputes import (
+    ACTIVE_DISPUTE_STATUSES,
+    create_dispute,
+    dispute_payload,
+    queue_dispute_party_notices,
+)
 from booker_api.event_day import (
     build_day_status,
     check_in_booking,
@@ -2430,6 +2435,12 @@ def open_booking_dispute(
             "response_due_at": dispute.response_due_at.isoformat(),
             "ai_decides": False,
         },
+    )
+    queue_dispute_party_notices(
+        db,
+        dispute=dispute,
+        participant_org_ids=(customer_org_id, supplier_org_id),
+        template="dispute.opened",
     )
     db.commit()
     db.refresh(dispute)

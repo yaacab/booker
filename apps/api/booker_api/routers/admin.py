@@ -14,7 +14,7 @@ from booker_api.disputes import (
     ACTIVE_DISPUTE_STATUSES,
     create_dispute,
     dispute_payload,
-    queue_dispute_resolution_notices,
+    queue_dispute_party_notices,
 )
 from booker_api.external_evidence import (
     append_event,
@@ -457,6 +457,12 @@ def open_dispute(
             "note": "AI не выносит решений по спорам",
         },
     )
+    queue_dispute_party_notices(
+        db,
+        dispute=dispute,
+        participant_org_ids=_booking_participant_orgs(db, booking),
+        template="dispute.opened",
+    )
     db.commit()
     db.refresh(dispute)
     return {**dispute_payload(db, dispute, include_internal=True), "ai_decides": False}
@@ -602,8 +608,11 @@ def resolve_dispute(
             "automatic_money_movement": False,
         },
     )
-    queue_dispute_resolution_notices(
-        db, dispute=dispute, participant_org_ids=_booking_participant_orgs(db, booking)
+    queue_dispute_party_notices(
+        db,
+        dispute=dispute,
+        participant_org_ids=_booking_participant_orgs(db, booking),
+        template="dispute.resolved",
     )
     db.commit()
     db.expire_all()
