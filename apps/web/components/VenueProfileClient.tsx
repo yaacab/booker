@@ -4,7 +4,8 @@ import { AddToAssembly } from "./AddToAssembly";
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, api, getActiveOrg, getToken, isWriteRole } from "@/lib/api";
+import { api, getActiveOrg, getToken, isWriteRole } from "@/lib/api";
+import { readPublicProfile, publicProfileReadFailure } from "@/lib/publicProfileRead";
 import { CHIP } from "@/lib/copy";
 import { formatWhen, guestsLabel, money } from "@/lib/format";
 import { loginHref } from "@/lib/next";
@@ -61,6 +62,8 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
   const [venueId, setVenueId] = useState("");
   const [data, setData] = useState<Venue | null>(null);
   const [error, setError] = useState("");
+  const [retryable, setRetryable] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [formError, setFormError] = useState("");
   const [day, setDay] = useState<string | null>(null);
   const [authed, setAuthed] = useState(false);
@@ -78,6 +81,12 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
   const [catalogHref, setCatalogHref] = useState("/search?kind=venue");
 
   useEffect(() => {
+    const controller = new AbortController();
+    setData(null);
+    setError("");
+    setRetryable(false);
+    setHalls([]);
+    setBookingHall("");
     const q = new URLSearchParams(window.location.search);
     const backQuery = new URLSearchParams(q);
     backQuery.delete("slot");
@@ -88,16 +97,23 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
     if (fromEvent) setEventId(fromEvent);
     setAuthed(Boolean(getToken()));
     void params.then((p) => {
+      if (controller.signal.aborted) return;
       setVenueId(p.id);
-      fetch(`${apiBase()}/venues/${p.id}`)
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Не найдена"))))
-        .then((venue: Venue) => {
+      readPublicProfile<Venue>(`/venues/${p.id}`, controller.signal)
+        .then((venue) => {
+          if (controller.signal.aborted) return;
           setData(venue);
           setHalls((venue.halls || []) as HallItem[]);
         })
-        .catch((e: Error) => setError(e.message));
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          const failure = publicProfileReadFailure(err, "Не найдена");
+          setError(failure.message);
+          setRetryable(failure.retryable);
+        });
     });
-  }, [params]);
+    return () => controller.abort();
+  }, [params, loadAttempt]);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -230,7 +246,11 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
       <main className="public-profile-reference">
         <h1>Площадка</h1>
         {!error ? <div className="public-profile-layout" aria-hidden="true"><div className="profile-media bk-cover-skeleton" /><div className="bk-cover-skeleton is-text" /></div> : null}
-        <p>{error || ""}</p>
+        {error ? <p role="alert">{error}</p> : <p role="status" aria-label="Загрузка профиля">Загрузка…</p>}
+        {error && retryable ? <button type="button" className="btn secondary" onClick={() => {
+          setError("");
+          setLoadAttempt(value => value + 1);
+        }}>Повторить загрузку профиля</button> : null}
         {!error ? (
           <div className="grid">
             <div className="skeleton" />
