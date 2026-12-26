@@ -11,7 +11,7 @@
 .bk-live-home .bk-reg .bk-reg-actions { margin-top: env(safe-area-inset-top, 0px); padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 8px; text-align: center; }
 .bk-live-home .bk-reg .bk-pick-hint { font-size: 14px; line-height: 1.45; }
 .bk-live-home .bk-reg .bk-replay { min-height: 44px; padding: 10px 12px; max-width: 100%; line-height: 1.4; letter-spacing: .12em; }
-.bk-live-home:has(.bk-stacked.bk-reg) .bk-live-nav { top: calc(48px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; justify-content: center; }
+.bk-live-home .bk-stacked.bk-reg .bk-live-nav { position: absolute; top: calc(48px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; justify-content: center; }
 .bk-live-home .bk-stacked.bk-reg .bk-role-body { min-width: 0; padding: 14px; gap: 5px; }
 .bk-live-home .bk-stacked.bk-reg .bk-role-title { font-size: 25px; line-height: 1.1; }
 .bk-live-home .bk-stacked.bk-reg .bk-role-text { font-size: 13px; line-height: 1.45; max-width: calc(100% - 24px); display: block; -webkit-line-clamp: unset; overflow: visible; }
