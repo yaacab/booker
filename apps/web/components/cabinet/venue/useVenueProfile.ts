@@ -1,41 +1,76 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { api, isWriteRole, trackClientEvent } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, getActiveOrg, getToken, isWriteRole, trackClientEvent } from "@/lib/api";
 import type { VenueProfile } from "./types";
 
+type Scope = { venueId: string; token: string | null; org: string | null };
+
+function contextMatches(scope: Scope) {
+  return getToken() === scope.token && getActiveOrg() === scope.org;
+}
+
 export function useVenueProfile(venueId: string, role: string) {
-  const [profile, setProfile] = useState<VenueProfile | null>(null);
-  const [loading, setLoading] = useState(Boolean(venueId));
+  const scope = useMemo(() => ({ venueId, token: getToken(), org: getActiveOrg() }), [venueId]);
+  const currentScope = useRef<Scope | null>(null);
+  const generation = useRef(0);
+  const [read, setRead] = useState<{ scope: Scope; profile: VenueProfile | null; loading: boolean; error: string } | null>(null);
+  const [invalidScope, setInvalidScope] = useState<Scope | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const changedContext = invalidScope === scope || !contextMatches(scope);
+  const currentRead = read?.scope === scope && !changedContext ? read : null;
+  const loading = Boolean(venueId) && !changedContext && (!currentRead || currentRead.loading);
+  const profile = currentRead?.profile ?? null;
 
   const reload = useCallback(async () => {
-    if (!venueId) {
-      setProfile(null);
-      setError("");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!scope.venueId || currentScope.current !== scope || !contextMatches(scope)) return;
+    const version = ++generation.current;
+    const isCurrent = () => currentScope.current === scope && generation.current === version && contextMatches(scope);
+    setRead({ scope, profile: null, loading: true, error: "" });
     try {
-      const page = await api<VenueProfile>(`/venues/${encodeURIComponent(venueId)}`);
-      setProfile(page);
+      const page = await api<VenueProfile>(`/venues/${encodeURIComponent(scope.venueId)}`);
+      if (!isCurrent()) return;
+      setRead({ scope, profile: page, loading: false, error: "" });
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Попробуйте ещё раз.");
-      setProfile(null);
+      if (!isCurrent()) return;
+      setRead({ scope, profile: null, loading: false, error: err instanceof Error ? err.message : "Попробуйте ещё раз." });
     } finally {
-      setLoading(false);
+      if (currentScope.current === scope && !contextMatches(scope)) setInvalidScope(scope);
     }
-  }, [venueId]);
+  }, [scope]);
 
   useEffect(() => {
+    currentScope.current = scope;
+    const onStorage = () => {
+      if (contextMatches(scope)) return;
+      generation.current++;
+      setInvalidScope(scope);
+    };
+    window.addEventListener("storage", onStorage);
     void reload();
-  }, [reload]);
+    return () => {
+      currentScope.current = null;
+      generation.current++;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [scope, reload]);
+
+  function retry() {
+    if (changedContext || !contextMatches(scope)) {
+      window.location.reload();
+      return;
+    }
+    return reload();
+  }
+
+  const scopeIsCurrent = () => currentScope.current === scope && contextMatches(scope);
+  const canWrite = () => Boolean(profile) && !loading && !busy && !changedContext
+    && scopeIsCurrent() && isWriteRole(role);
 
   async function saveCalendarEvidence(calendarDays: number) {
-    if (!venueId || !isWriteRole(role)) return false;
+    if (!canWrite()) return false;
     setBusy(true);
     setError("");
     try {
@@ -47,7 +82,7 @@ export function useVenueProfile(venueId: string, role: string) {
       await reload();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось сохранить календарь");
+      if (scopeIsCurrent()) setError(err instanceof Error ? err.message : "Не удалось сохранить календарь");
       return false;
     } finally {
       setBusy(false);
@@ -59,7 +94,7 @@ export function useVenueProfile(venueId: string, role: string) {
     photo_source_url: string;
     photo_rights_status: "owned" | "licensed" | "official_permission";
   }) {
-    if (!venueId || !isWriteRole(role)) return false;
+    if (!canWrite()) return false;
     setBusy(true);
     setError("");
     try {
@@ -73,11 +108,11 @@ export function useVenueProfile(venueId: string, role: string) {
           sort_order: 0,
         }),
       });
-      trackClientEvent("cabinet.venue_photo_saved", { venue_id: venueId });
+      if (scopeIsCurrent()) trackClientEvent("cabinet.venue_photo_saved", { venue_id: venueId });
       await reload();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось сохранить фото");
+      if (scopeIsCurrent()) setError(err instanceof Error ? err.message : "Не удалось сохранить фото");
       return false;
     } finally {
       setBusy(false);
@@ -85,7 +120,7 @@ export function useVenueProfile(venueId: string, role: string) {
   }
 
   async function setPublicationEnabled(enabled: boolean) {
-    if (!venueId || !isWriteRole(role) || !profile) return false;
+    if (!canWrite() || !profile) return false;
     setBusy(true);
     setError("");
     try {
@@ -96,13 +131,13 @@ export function useVenueProfile(venueId: string, role: string) {
           state_version: profile.publication_state_version ?? 0,
         }),
       });
-      trackClientEvent(enabled ? "cabinet.venue_publication_enabled" : "cabinet.venue_publication_disabled", {
+      if (scopeIsCurrent()) trackClientEvent(enabled ? "cabinet.venue_publication_enabled" : "cabinet.venue_publication_disabled", {
         venue_id: venueId,
       });
       await reload();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось изменить публикацию");
+      if (scopeIsCurrent()) setError(err instanceof Error ? err.message : "Не удалось изменить публикацию");
       return false;
     } finally {
       setBusy(false);
@@ -113,10 +148,10 @@ export function useVenueProfile(venueId: string, role: string) {
     profile,
     loading,
     busy,
-    error,
+    error: changedContext ? "Рабочее пространство изменилось. Обновите страницу." : currentRead?.error || error,
     canManage: isWriteRole(role),
     publicHref: venueId ? `/venues/${venueId}` : null,
-    reload,
+    reload: retry,
     saveCalendarEvidence,
     savePhoto,
     setPublicationEnabled,
