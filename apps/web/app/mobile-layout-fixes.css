@@ -88,3 +88,9 @@
 @media (max-width: 360px) {
   .site-content .catalog-reference .catalog-search-field > svg { flex-basis: 15px; width: 15px; height: 15px; }
 }
+
+/* Public supplier detail: the transparent header must not cover profile content. */
+body:has(.public-profile-reference) header.top { position: relative; top: auto; }
+@media (max-width: 767px) {
+  .site-content .public-profile-reference .sticky-cta { bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
+}
