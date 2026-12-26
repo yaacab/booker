@@ -539,7 +539,7 @@ export default function DealPage() {
                   ))}
                 </ul>
               ) : null}
-              <pre style={{ whiteSpace: "pre-wrap" }}>{room.contract?.body || "Договора ещё нет"}</pre>
+              <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{room.contract?.body || "Договора ещё нет"}</pre>
             </section>
           )}
           {tab === "payments" && (
