@@ -1,8 +1,8 @@
 # V04 / ART-07 — индекс pixel review · DRAFT · 26.12.2026
 
-**Не принят.** Это кандидат на D-F22, рабочий подреестр D-F01–21 (не официальные ID исходного реестра). Источники: [handoff V04](V04_FIGMA_HANDOFF_2026-11-05.md), [матрица состояний](V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md), [детальный Figma progress](FIGMA_DETAIL_PROGRESS_2026-09-30.md), [ART-07 storyboard](ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md), [route audit](ART07_ROUTE_AUDIT_DRAFT_2026-11-05.md), [Master Plan](../MASTER_PLAN.md). ACK от 05.11 относится к DRAFT IA, не к pixel pack и не к motion. Статусы V04/D03/V05/ART-07, баллы и релизные ворота не меняются.
+**Не принят.** Это кандидат на D-F22, рабочий подреестр D-F01–21 (не официальные ID исходного реестра). Исторический контекст: [handoff V04](V04_FIGMA_HANDOFF_2026-11-05.md), [матрица состояний](V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md), [детальный Figma progress](FIGMA_DETAIL_PROGRESS_2026-09-30.md), [ART-07 storyboard](ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md), [route audit](ART07_ROUTE_AUDIT_DRAFT_2026-11-05.md), [Master Plan](../MASTER_PLAN.md). ACK от 05.11 относится к DRAFT IA, не к pixel pack и не к motion. Статусы V04/D03/V05/ART-07, баллы и релизные ворота не меняются.
 
-Файл [Booker](https://www.figma.com/design/6QGCbvU9NIW9Ba27LpDWLn), историческая страница Detail/Motion [6:2](https://www.figma.com/design/6QGCbvU9NIW9Ba27LpDWLn?node-id=6-2). Node IDs ниже — только из зафиксированных документов; актуальный повторный визуальный просмотр не выполнен (Starter limit). **—** означает отсутствие подтверждённого dedicated node ID, не отсутствие дизайна вообще. Legacy wireframes из [FIGMA.md](FIGMA.md) не заменяют pixel frames. Все HTML — статические материалы, [индекс локальных preview](previews/index.html), не результат проверки API или устройства.
+Файл [Booker](https://www.figma.com/design/6QGCbvU9NIW9Ba27LpDWLn), историческая страница Detail/Motion [6:2](https://www.figma.com/design/6QGCbvU9NIW9Ba27LpDWLn?node-id=6-2). Node IDs ниже — только из зафиксированных документов; актуальный повторный визуальный просмотр не выполнен (Starter limit). **—** означает отсутствие подтверждённого dedicated node ID, не отсутствие дизайна вообще. Legacy wireframes из [FIGMA.md](FIGMA.md) не заменяют pixel frames. Все HTML — статические материалы, [индекс локальных preview](previews/index.html), не результат проверки API или устройства. **Решение владельца 26.12:** старый Figma/HTML draft не является нормативным дизайном рабочей реализации, особенно Studio с уже добавленными анимациями. Источник текущего визуального review — фактический работающий кандидат PR #82, SHA `f48ff61f93fe0763b22a7829a095ff63c1fc248b`; исторические кадры сохраняются только как справка, не как основание откатывать дизайн.
 
 D = Default; L = Loading; E = Empty; R = Error; F = Forbidden/Signed-out; M = Reduced motion. По умолчанию каждый применимый кадр @1440/390; дополнительные ширины отдельно.
 
@@ -12,11 +12,11 @@ D = Default; L = Loading; E = Empty; R = Error; F = Forbidden/Signed-out; M = Re
 | D-F02 | Поиск — [preview](previews/search-states.html) | Choice D: 11:10/13:11; L/E/R/Conflict desktop 14:12/14:69/14:126/14:183; mobile 15:15/15:57/15:99/15:141; 768 35:50; 320/200% 35:93 | Сопоставить именно V04 Search с историческим Choice; полный D/L/E/R/Conflict @1440/768/390/320, сохранение фильтров, конечный список, keyboard/contrast |
 | D-F03 | Профиль артиста — [profile](previews/profile-states.html), [ART-07 #6](previews/artist-vnext-storyboards.html) | — | D/L/E/R/F, галерея, слоты, sticky CTA без перекрытий; нет обещаний доступности |
 | D-F04 | Профиль площадки — [profile](previews/profile-states.html) | — | D/L/E/R/F, конкретный зал, календарь, галерея, CTA без перекрытий |
-| D-F05 | Studio 1 · формат/гости — [карта шагов](V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md) | D: 25:19/25:95; motion storyboard 27:50 | Проверить L/E/R, фокус, preview, честный черновик; связать переходы прототипа |
-| D-F06 | Studio 2 · место — [preview](previews/event-studio-states.html) | — | D/L/E/R/Conflict, дата/район/зал, выбранное место не бронь |
-| D-F07 | Studio 3 · команда — [preview](previews/event-studio-states.html), [wireframe](V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md) | — | D/L/E/R, состав, выбор, сохранение прогресса |
-| D-F08 | Studio 4 · бюджет/райдер — [preview](previews/event-studio-states.html), [wireframe](V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md) | — | D/L/E/R, серверная цена и неизвестные позиции, без live payment |
-| D-F09 | Studio 5 · обзор — [preview](previews/event-studio-states.html), [wireframe](V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md) | — | D/L/E/R/Conflict, итог, редактирование, retry без двойной отправки |
+| D-F05 | Studio · формат / дата / гости — фактический `/events/new` (M04 default), V5 `/events/new?m04=0` | История: D 25:19/25:95; 27:50 (не канон) | Review текущих шагов выбора формата, даты и гостей, переходов и фокуса; D @1440/390, M @390; L/E/R и дополнительные состояния отдельно |
+| D-F06 | Studio · площадка — те же рабочие маршруты | [Исторический preview](previews/event-studio-states.html) | Review выбора/отложенной площадки: проверен deferred venue, не бронь; D/M @1440/390, L/E/R/Conflict и конкретный зал отдельно |
+| D-F07 | Studio · команда / DJ Nova — те же рабочие маршруты | [Исторический preview](previews/event-studio-states.html) | Review карточки → detail → select (M04 mobile sheet / desktop grow), состав и сохранение прогресса; D/M @1440/390; L/E/R отдельно |
+| D-F08 | Studio · райдер / бюджет — те же рабочие маршруты | [Исторический wireframe](V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md) | Review райдера и бюджета в реальной сборке; D/M @1440/390; неизвестные позиции, L/E/R и серверная цена отдельно, без live payment |
+| D-F09 | Studio · ready / обзор — те же рабочие маршруты | [Исторический preview](previews/event-studio-states.html) | Review видимой и достижимой CTA в ready, V5 format → overview; D/M @1440/390; финал/отправка, L/E/R/Conflict и retry требуют отдельной проверки; предыдущие функциональные тесты не заменяют visual ACK |
 | D-F10 | Control Room — [preview](previews/control-room-states.html) | — | Empty/Waiting/Error, позиция, безопасный переход к сделке, не выдавать pending за success |
 | D-F11 | Deal Room — [hold/forbidden preview](previews/deal-hold-forbidden.html), [wireframe условий](V04_WIREFRAME_HOME_DEAL_STATES_DRAFT_2026-11-03.md) | Legacy only, ID — | Overview, hold active/expired, F, актуальная версия/ACK сторон, без данных чужой сделки |
 | D-F12 | Кабинет заказчика — [preview](previews/cabinet-empty-error.html) | Legacy only, ID — | E/R, применимые L/F; события, пустые списки, retry, сохранение chrome |
@@ -30,12 +30,22 @@ D = Default; L = Loading; E = Empty; R = Error; F = Forbidden/Signed-out; M = Re
 | D-F20 | Черновик/опубликованная карточка — [ART-07 #7](ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md), [appendix](previews/artist-vnext-storyboards.html) | — | Eligibility pass/fail, причины, draft/published, граница публичного доступа |
 | D-F21 | Сообщения артиста — [ART-07 #8](ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md), [appendix](previews/artist-vnext-storyboards.html) | — | До/после оффера тот же контекст, retry вложений, доступы и ошибки |
 
+## Свидетельства фактического Studio · 26.12, 22:32–22:34 МСК
+
+На exact SHA выше локальный Chromium с synthetic API; режимы 1440 normal / 390 normal / 390 reduced. Путь сборки M04 default прошёл 7/7 этапов: формат, дата, гости, DJ Nova detail/select, отложенная площадка, райдер, бюджет → ready; CTA доступна и hit target подтверждён, горизонтального переполнения документа нет. В reduced @390 внутренний список имел scrollLeft=33, но все семь меток и CTA видимы, без обрезания; фиксируем наблюдение, не подтверждённый блокер. V5 при `?m04=0` проверен отдельно на переходе format → overview.
+
+- M04 normal: CSS transform карточки 440 мс / opacity 300 мс, bob 8 с / ring 600 мс, mobile sheet и desktop grow 580 мс; реальные WAAPI 220 + 780 мс. Reduced: 0 running animations, CSS .01 мс, без движения.
+- V5 normal: jrRise 620 мс / jrOut 380 мс / jrIn 420 мс, движение наблюдалось; reduced fade 240/200 мс без движения. Сохранить эти рабочие переходы для review, а не заменять статическим Figma.
+- Локальные артефакты на Mosru (не опубликованы): `/tmp/booker-studio-motion-dec26.jDuk8N/m04-contact.png`, `v5-stable-contact.png`, логи `run.ooBFgQ/run.log`, `run.7RvhTA/run.log`, `run.7UPuJQ/run.log` в том же каталоге. Review владельца: открыть текущую реализацию/контактные листы, пройти последовательность обоих вариантов на указанных ширинах и зафиксировать конкретный state/width/SHA и решение; статический кадр не является доказательством движения.
+
+В этом аудите не проверялись фактический finale/отправка, внешние assets, физические устройства и все L/E/R/Conflict-состояния. Предыдущие функциональные тесты зафиксированы отдельно в Master Plan. Формального design/motion ACK нет.
+
 ## Общие условия перед D-F22
 
-- Привязать каждое семейство к точным frame IDs (и состояниям/ширинам), проверить редактируемость, визуально сверить с DRAFT и записать расхождения. Канон V04 — cream/paper/ink/gold/mint/terra из [tokens](previews/_tokens.css); исторические тёмные detail/motion не считать проверкой новой палитры. Не перезаписывать исторические страницы.
+- Для D-F05–09 и D-F22 предъявлять фактические маршрут/режим/state/width и exact SHA, контактные листы и живое движение; замечания владельца фиксировать относительно текущего работающего кандидата. Для прочих семейств исторические frame IDs, редактируемость и [tokens](previews/_tokens.css) служат справкой, не доказательством принятой палитры или каноном для замены текущего web. Не перезаписывать исторические страницы.
 - Проверить 1440/390, поиск также 768/320, длинные RU labels и 200% текста, контраст, Tab/focus, видимость CTA, клавиатуру, reduced transparency/no-JS fallback. Screenshot/emulation не доказывают физическое устройство; formal V07/D06/V08 отдельно.
 - Локальная проверка текущих профилей (Chromium, 26.12): CTA артиста и площадки на 320×568 и 390×844 видимы, Tab/focus и hit target работают, горизонтального переполнения нет (4/4 сочетания). При прокрутке на 320/390/1440 прозрачная sticky-шапка накладывается на текст; для D-Q01 зафиксировать решение о читабельности без нарушения [NO-PLATE](../ops/UI_CHROME_NO_PLATE.md). Вариант поведения навигации требует дизайн-решения; код не менялся, физические устройства и 200% zoom не проверены.
-- Motion отдельным решением [OWN-MOTION-ACK packet](../ops/OWN_MOTION_ACK_PACKET_2026-11-05.md): [конкретный v2 preview](previews/motion-slot-frame-v2.html), Tab/focus, reduced motion, no autoplay, проверки 390/1440. Сториборд 27:50 и направление 30.09 не означают ACK v2. [Права на assets](MOTION_ASSET_RIGHTS_INVENTORY_2026-12-26.md) отдельно; preview не разрешает интеграцию.
+- Motion фактической Studio показывать по свидетельствам выше. Формальный [OWN-MOTION-ACK packet](../ops/OWN_MOTION_ACK_PACKET_2026-11-05.md): [конкретный v2 preview](previews/motion-slot-frame-v2.html), Tab/focus, reduced motion, no autoplay, проверки 390/1440. Сториборд 27:50 и направление 30.09 не означают ACK v2. [Права на assets](MOTION_ASSET_RIGHTS_INVENTORY_2026-12-26.md) отдельно; preview не разрешает интеграцию.
 - Данные, цена, доступность, hold, актуальная версия, ошибки и роли берутся из API; никакого live payment, новых внешних публикаций или продуктового переноса. Не считать клики Figma или статический HTML E2E.
 
 ## Шаблон решения владельца (пока не заполнен)
@@ -43,11 +53,11 @@ D = Default; L = Loading; E = Empty; R = Error; F = Forbidden/Signed-out; M = Re
 ```text
 V04 PIXEL REVIEW: YES | NO | PARTIAL
 Дата:
-Файл / ревизия:
-Принятые D-Fxx, frame ID / state / width:
+Рабочий candidate / SHA:
+Принятые D-Fxx, маршрут / режим / state / width / SHA (frame ID только если уместен):
 Непринятые D-Fxx и необходимые изменения:
-Проверка канона / читабельности / mobile:
+Читабельность / mobile / фактические анимации (normal/reduced):
 OWN-MOTION-ACK: отдельно по packet (YES | NO, дата, комментарий)
 ```
 
-До фактического ответа владельца D-F22 остаётся **OPEN**. Этот индекс фиксирует пробелы и порядок следующего review, не заполняет ACK и не закрывает V04. Возобновлять Figma-проверки только когда доступ к записи/просмотру восстановлен; не покупать план и не изменять существующие кадры ради индекса.
+До фактического ответа владельца D-F22 остаётся **OPEN**. Этот индекс фиксирует пробелы и порядок следующего review, не заполняет ACK и не закрывает V04. Следующий review — рабочий кандидат, не повтор Figma-проверок; не покупать план и не изменять существующие кадры ради индекса.
