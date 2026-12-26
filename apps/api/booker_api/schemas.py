@@ -464,6 +464,13 @@ class DisputeResolutionIn(BaseModel):
     state_version: int = Field(ge=0)
     totp: str | None = None
 
+    @field_validator("decision_note")
+    @classmethod
+    def decision_note_requires_reason(cls, value: str) -> str:
+        if len(value.strip()) < 3:
+            raise ValueError("Обоснование решения должно содержать не менее 3 символов")
+        return value
+
 
 class RefundRequestIn(BaseModel):
     payment_id: str
