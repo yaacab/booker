@@ -19,7 +19,8 @@ permissions:
 
 jobs:
   postgres-integration:
-    runs-on: ubuntu-latest
+    # The GitHub Ubuntu 24.04 runner image includes PostgreSQL 16 binaries.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -78,7 +79,7 @@ jobs:
           PY
       - name: Require runner PostgreSQL 16 binaries for private socket restore
         run: |
-          for tool in initdb postgres pg_ctl pg_dump pg_restore; do
+          for tool in initdb postgres pg_ctl pg_dump pg_restore pg_isready; do
             "/usr/lib/postgresql/16/bin/$tool" --version | grep -F ' 16.'
           done
       - name: Run all marked PostgreSQL integration tests
