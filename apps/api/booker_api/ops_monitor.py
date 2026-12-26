@@ -13,6 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
@@ -186,6 +187,73 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _hex_digest(value: object, lengths: tuple[int, ...] = (64,)) -> bool:
+    return (
+        isinstance(value, str) and len(value) in lengths
+        and all(char in "0123456789abcdef" for char in value)
+    )
+
+
+def _pg_restore_evidence_matches(backup: dict, restore: dict) -> bool:
+    """Check the L03 operational envelope, never a generic SQLite v2 OK marker."""
+    if (
+        backup.get("version") != 2 or restore.get("version") != 2
+        or backup.get("db_engine") != "postgresql" or restore.get("db_engine") != "postgresql"
+        or backup.get("source_environment") not in ("test", "staging")
+        or restore.get("source_environment", backup.get("source_environment"))
+        != backup.get("source_environment")
+        or backup.get("encryption") != "sealed-aes-256-gcm-v1"
+        or not _hex_digest(backup.get("encryption_key_id"), (16,))
+        or not str(backup.get("archive", "")).endswith(".bke")
+    ):
+        return False
+    archive_id = backup.get("archive_id")
+    try:
+        if not isinstance(archive_id, str):
+            return False
+        UUID(archive_id)
+    except ValueError:
+        return False
+    for field in ("manifest_sha256", "postgresql_verification_sha256"):
+        if not _hex_digest(backup.get(field)) or restore.get(field) != backup.get(field):
+            return False
+    revision = backup.get("schema_revision")
+    if (
+        not isinstance(revision, str) or not revision
+        or restore.get("schema_revision") != revision
+        or any(not part or part != part.strip() or part.lower() == "unknown"
+               for part in revision.split(","))
+    ):
+        return False
+    attachments = backup.get("attachments")
+    if (
+        not isinstance(attachments, dict)
+        or set(attachments) != {"count", "bytes", "identity_sha256"}
+        or any(type(attachments[field]) is not int or attachments[field] < 0
+               for field in ("count", "bytes"))
+        or not _hex_digest(attachments.get("identity_sha256"))
+        or not isinstance(restore.get("attachments"), dict)
+        or any(type(restore["attachments"].get(field)) is not int for field in ("count", "bytes"))
+        or restore.get("attachments") != attachments
+    ):
+        return False
+    verification = restore.get("verification")
+    if not isinstance(verification, dict) or verification.get("kind") != "postgresql_operational_v1":
+        return False
+    if not all(verification.get(field) is True for field in (
+        "binding", "aead", "extract", "restore", "schema", "marker",
+        "constraints", "uploads", "isolation", "cleanup",
+    )):
+        return False
+    if not all(isinstance(verification.get(field), str) and verification[field].strip()
+               for field in ("run_id", "client_version", "server_version")):
+        return False
+    return (
+        _hex_digest(verification.get("candidate_sha"), (40, 64))
+        and _hex_digest(verification.get("target_identity_sha256"))
+    )
+
+
 def evidence_snapshot(backup_dir: Path, now: datetime) -> dict[str, int | str | None]:
     backup_status, backup_at, backup = _read_evidence(backup_dir / ".ops-backup.json", "backup")
     restore_status, restore_at, restore = _read_evidence(backup_dir / ".ops-restore.json", "restore")
@@ -239,6 +307,14 @@ def evidence_snapshot(backup_dir: Path, now: datetime) -> dict[str, int | str | 
             or restore.get("verifier_version") != "booker-restore-v2"
         )
     )
+    if restore_status == "ok" and (
+        configured_engine == "postgresql"
+        or backup.get("db_engine") == "postgresql" or restore.get("db_engine") == "postgresql"
+    ):
+        restore_mismatch = (
+            restore_mismatch or backup_status != "ok" or backup_binding != "ok"
+            or not _pg_restore_evidence_matches(backup, restore)
+        )
     return {
         "backup_status": backup_status,
         "backup_last_attempt_age_seconds": _age_seconds(backup_at, now),

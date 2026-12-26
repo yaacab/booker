@@ -1,5 +1,6 @@
 """Aggregate local diagnostics, privacy, and alert state transitions."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
@@ -147,6 +149,115 @@ def test_support_overdue_monitor_aggregates_without_ticket_data(SessionLocal, mo
         bad_snapshot = database_snapshot(db, now)
     assert bad_snapshot["support_sla_calendar_unavailable"] == 1
     assert Signal("support_sla_calendar_unavailable", "warning", 1) in snapshot_signals(bad_snapshot)
+
+
+def _pg_restore_evidence(tmp_path, monkeypatch):
+    # Synthetic metadata only: no claim that these bytes are a real PG archive.
+    monkeypatch.setattr(settings, "database_url", "postgresql://unused/test")
+    stamp = datetime.now(timezone.utc).isoformat()
+    archive = tmp_path / "booker-pg-synthetic.bke"
+    archive.write_bytes(b"synthetic archive identity")
+    backup = {
+        "version": 2, "kind": "backup", "status": "ok", "at": stamp,
+        "archive_id": "d7323720-98ca-4b07-a667-d50e98910a58",
+        "archive": archive.name, "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        "archive_bytes": archive.stat().st_size, "db_engine": "postgresql",
+        "schema_revision": "a1b2c3d4e5f6", "source_environment": "test",
+        "encryption": "sealed-aes-256-gcm-v1", "encryption_key_id": "ab" * 8,
+        "manifest_sha256": "a" * 64, "postgresql_verification_sha256": "b" * 64,
+        "attachments": {"count": 1, "bytes": 7, "identity_sha256": "c" * 64},
+    }
+    restore = {
+        **{key: backup[key] for key in ("version", "status", "at", "archive_id",
+             "archive_sha256", "db_engine", "schema_revision", "attachments",
+             "manifest_sha256", "postgresql_verification_sha256")},
+        "kind": "restore", "started_at": stamp, "finished_at": stamp,
+        "verifier_version": "booker-restore-v2",
+        "rto_seconds": 1, "rpo_status": "unknown", "rpo_seconds": None,
+        "source_watermark_at": None,
+        # L03 canonical verification names: these are booleans, not truthy strings.
+        "verification": {
+            "kind": "postgresql_operational_v1", "run_id": "synthetic-run",
+            "candidate_sha": "d" * 40, "target_identity_sha256": "e" * 64,
+            "client_version": "16.16", "server_version": "16.16",
+            **dict.fromkeys(("binding", "aead", "extract", "restore", "schema",
+                             "marker", "constraints", "uploads", "isolation", "cleanup"), True),
+        },
+    }
+    return archive, backup, restore
+
+
+def _write_pg_restore_evidence(tmp_path, archive, backup, restore):
+    (tmp_path / ".ops-backup.json").write_text(json.dumps(backup), encoding="utf-8")
+    archive.with_name(archive.name + ".evidence.json").write_text(
+        json.dumps(backup), encoding="utf-8",
+    )
+    (tmp_path / ".ops-restore.json").write_text(json.dumps(restore), encoding="utf-8")
+
+
+@pytest.mark.parametrize("defect", [
+    "legacy", "unknown", "wrong_kind", "missing_bool", "truthy_bool", "cleanup_failed",
+    "missing_run", "wrong_manifest", "missing_snapshot", "unknown_revision",
+    "bad_attachment", "wrong_attachment", "unsealed", "missing_sidecar",
+    "missing_archive_id", "bad_source_env", "bool_attachment",
+])
+def test_pg_restore_monitor_rejects_incomplete_envelope(tmp_path, monkeypatch, defect):
+    archive, backup, restore = _pg_restore_evidence(tmp_path, monkeypatch)
+    if defect == "legacy":
+        restore.pop("verification")
+    elif defect == "unknown":
+        restore["status"] = "unknown"
+    elif defect == "wrong_kind":
+        restore["verification"]["kind"] = "sqlite"
+    elif defect == "missing_bool":
+        restore["verification"].pop("isolation")
+    elif defect == "truthy_bool":
+        restore["verification"]["binding"] = "true"
+    elif defect == "cleanup_failed":
+        restore["verification"]["cleanup"] = False
+    elif defect == "missing_run":
+        restore["verification"].pop("run_id")
+    elif defect == "wrong_manifest":
+        restore["manifest_sha256"] = "f" * 64
+    elif defect == "missing_snapshot":
+        backup.pop("postgresql_verification_sha256")
+        restore.pop("postgresql_verification_sha256")
+    elif defect == "unknown_revision":
+        backup["schema_revision"] = restore["schema_revision"] = "unknown"
+    elif defect == "bad_attachment":
+        backup["attachments"]["bytes"] = -1
+    elif defect == "wrong_attachment":
+        restore["attachments"] = {**backup["attachments"], "count": 2}
+    elif defect == "unsealed":
+        backup["encryption"] = "none"
+    elif defect == "missing_archive_id":
+        backup.pop("archive_id")
+        restore.pop("archive_id")
+    elif defect == "bad_source_env":
+        backup["source_environment"] = ["test"]
+    elif defect == "bool_attachment":
+        restore["attachments"] = {**backup["attachments"], "count": True}
+    _write_pg_restore_evidence(tmp_path, archive, backup, restore)
+    if defect == "missing_sidecar":
+        archive.with_name(archive.name + ".evidence.json").unlink()
+
+    snapshot = evidence_snapshot(tmp_path, datetime.now(timezone.utc))
+    assert snapshot["backup_not_restored"] == 1
+    keys = {signal.key for signal in snapshot_signals(snapshot)}
+    assert "backup_not_restored" in keys
+    if defect != "unknown":
+        assert snapshot["restore_mismatch"] == 1
+        assert "restore_mismatch" in keys
+
+
+def test_pg_restore_monitor_accepts_complete_bound_envelope(tmp_path, monkeypatch):
+    archive, backup, restore = _pg_restore_evidence(tmp_path, monkeypatch)
+    _write_pg_restore_evidence(tmp_path, archive, backup, restore)
+    snapshot = evidence_snapshot(tmp_path, datetime.now(timezone.utc))
+    assert snapshot["backup_binding"] == "ok"
+    assert snapshot["restore_status"] == "ok"
+    assert snapshot["restore_mismatch"] == 0
+    assert snapshot["backup_not_restored"] == 0
 
 
 def test_evidence_age_and_state_cooldown_recovery(tmp_path):
