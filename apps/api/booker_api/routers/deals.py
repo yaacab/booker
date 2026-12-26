@@ -2197,6 +2197,13 @@ def deal_room(
         if booking.status in {"AwaitingPayment", "Confirmed", "InProgress"}
         else None
     )
+    next_step_label = _next_step(booking.status)
+    if payment_action:
+        next_step_label = (
+            "Погасить просроченный платёж"
+            if payment_action["effective_state"] == "overdue"
+            else "Оплатить по графику"
+        )
     offer_versions = (
         db.query(OfferVersion)
         .filter(OfferVersion.offer_id == offer.id)
@@ -2313,23 +2320,15 @@ def deal_room(
             supplier_org_id=supplier_org_id,
             role=role,
         ),
-        "next_step": (
-            "Погасить обязательный просроченный платёж"
-            if blocking_obligation
-            else _next_step(booking.status)
-        ),
+        "next_step": next_step_label,
         "next_action": (
             {
                 "kind": "pay_obligation",
                 "obligation_id": payment_action["id"],
-                "label": (
-                    "Погасить просроченный платёж"
-                    if payment_action["effective_state"] == "overdue"
-                    else "Оплатить по графику"
-                ),
+                "label": next_step_label,
             }
             if payment_action
-            else {"kind": "booking_stage", "label": _next_step(booking.status)}
+            else {"kind": "booking_stage", "label": next_step_label}
         ),
         "participants": [
             {

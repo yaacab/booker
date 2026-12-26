@@ -2,13 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from booker_api.models import EmailOutbox, PaymentObligation
+from booker_api.models import Booking, EmailOutbox, Payment, PaymentObligation, PaymentPlan
 from booker_api.payment_scheduler import (
     build_payment_terms_snapshot,
     enqueue_payment_reminders,
     obligation_effective_state,
     obligation_payload,
 )
+from tests.conftest import auth_header
 from tests.test_offers import ack_both, setup_negotiation
 
 
@@ -123,3 +124,73 @@ def test_payment_reminder_is_idempotent_per_obligation_and_stage(client):
     assert second == {"created": 0, "existing": 1}
     assert len(rows) == 1
     assert rows[0].template == "payment_overdue"
+
+@pytest.mark.parametrize(
+    ("booking_status", "stage_label"),
+    [
+        ("Negotiation", "Подтвердить условия обеими сторонами"),
+        ("DateHeld", "Технически подтвердить черновик условий"),
+        ("AwaitingContract", "Технически подтвердить черновик условий"),
+        ("AwaitingPayment", None),
+        ("Confirmed", None),
+        ("InProgress", None),
+    ],
+)
+@pytest.mark.parametrize("effective_state", ["pending", "due", "overdue"])
+def test_deal_room_next_step_matches_eligible_action(
+    client, monkeypatch, booking_status, stage_label, effective_state
+):
+    current = datetime.now(timezone.utc)
+    offer_overrides = {}
+    if effective_state != "pending":
+        offer_overrides["payment_terms"] = {
+            "advance": {
+                "due_at": (current - timedelta(hours=2)).isoformat(),
+                "grace_until": (
+                    current + timedelta(hours=1 if effective_state == "due" else -1)
+                ).isoformat(),
+                "required_before_check_in": True,
+            }
+        }
+    ctx = setup_negotiation(client, offer_overrides)
+    monkeypatch.setattr("booker_api.payment_scheduler.now", lambda: current)
+    with client.app.state.SessionLocal() as db:
+        # Project each booking stage with real immutable offer terms, without
+        # executing a transition, payment, or provider call.
+        booking = db.get(Booking, ctx["booking_id"])
+        booking.status = booking_status
+        plan = db.query(PaymentPlan).filter_by(
+            offer_version_id=ctx["offer"]["version"]["id"]
+        ).one()
+        advance = db.query(PaymentObligation).filter_by(plan_id=plan.id, kind="advance").one()
+        assert advance.required_before_check_in is True
+        advance_id = advance.id
+        db.commit()
+        assert db.query(Payment).filter_by(booking_id=booking.id).count() == 0
+
+    response = client.get(
+        f"/deal-room/{ctx['booking_id']}", headers=auth_header(ctx["customer"]["token"])
+    )
+    assert response.status_code == 200, response.text
+    room = response.json()
+    obligation = next(row for row in room["payment_obligations"] if row["id"] == advance_id)
+    assert obligation["effective_state"] == effective_state
+    assert obligation["blocks_check_in"] is True
+    assert room["payment"] is None
+    with client.app.state.SessionLocal() as db:
+        assert db.query(Payment).filter_by(booking_id=ctx["booking_id"]).count() == 0
+
+    if stage_label is not None:
+        expected_action = {"kind": "booking_stage", "label": stage_label}
+    else:
+        expected_action = {
+            "kind": "pay_obligation",
+            "obligation_id": advance_id,
+            "label": (
+                "Погасить просроченный платёж"
+                if effective_state == "overdue"
+                else "Оплатить по графику"
+            ),
+        }
+    assert room["next_action"] == expected_action
+    assert room["next_step"] == expected_action["label"]
