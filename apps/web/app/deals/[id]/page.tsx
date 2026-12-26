@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { DealRoomSummary } from "@/components/deal-room/DealRoomSummary";
 import { DealReviewPanel, type DealReviewsState } from "@/components/deal-room/DealReviewPanel";
 import { HoldCountdown } from "@/components/HoldCountdown";
-import { api, trackClientEvent } from "@/lib/api";
+import { api, getActiveOrg, getToken, trackClientEvent } from "@/lib/api";
 import { orgKindToDealRoomAccentKind } from "@/lib/dealRoomAccents";
 import { money, formatWhen } from "@/lib/format";
 import { nextAction, STAGE_ORDER, STATUS_LABEL } from "@/lib/status";
@@ -88,6 +88,8 @@ export default function DealPage() {
   const [otpInput, setOtpInput] = useState("");
   const quoteRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const messageAttempt = useRef<{ bookingId: string; token: string | null; orgId: string | null; body: string; key: string } | null>(null);
+  const messageSending = useRef(false);
 
   async function load() {
     try {
@@ -435,18 +437,39 @@ export default function DealPage() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const body = message.trim();
-                  if (!body || busy) return;
-                  void act(() =>
-                    api(`/deal-room/${room.booking_id}/messages`, {
+                  if (!body || busy || messageSending.current || room.booking_id !== params.id) return;
+                  const token = getToken();
+                  const orgId = getActiveOrg();
+                  let attempt = messageAttempt.current;
+                  // Keep the same key when retrying an unacknowledged message, but
+                  // never replay a pending attempt under another deal/session/workspace.
+                  if (attempt && (attempt.bookingId !== room.booking_id || attempt.token !== token || attempt.orgId !== orgId)) {
+                    setError("Контекст сделки изменился. Обновите страницу перед отправкой сообщения.");
+                    return;
+                  }
+                  if (!attempt || attempt.body !== body) {
+                    attempt = { bookingId: room.booking_id, token, orgId, body, key: crypto.randomUUID() };
+                    messageAttempt.current = attempt;
+                  }
+                  const { key } = attempt;
+                  messageSending.current = true;
+                  void act(async () => {
+                    const result = await api<{ id?: string }>(`/deal-room/${room.booking_id}/messages`, {
                       method: "POST",
-                      body: JSON.stringify({ body }),
-                    }).then(() => setMessage(""))
-                  );
+                      body: JSON.stringify({ body, idempotency_key: key }),
+                    });
+                    if (!result?.id) throw new Error("Отправка сообщения не подтверждена. Повторите отправку.");
+                    messageAttempt.current = null;
+                    setMessage("");
+                  }).finally(() => { messageSending.current = false; });
                 }}
               >
                 <input
                   value={message}
-                  onChange={(e) => setMessage(e.target.value)}
+                  onChange={(e) => {
+                    setMessage(e.target.value);
+                    if (messageAttempt.current?.body !== e.target.value.trim()) messageAttempt.current = null;
+                  }}
                   placeholder="Напишите сообщение участникам сделки"
                   aria-label="Сообщение участникам сделки"
                   disabled={busy}
