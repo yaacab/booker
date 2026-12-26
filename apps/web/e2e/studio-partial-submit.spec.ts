@@ -84,3 +84,23 @@ test("legacy cached result without completion proof is unconfirmed in M04", asyn
   expect(fixture.posts).toEqual([]);
   expect(fixture.eventReads()).toBe(0);
 });
+
+test("proven complete cached result reuses the existing event in current V5 without a second POST", async ({ page }) => {
+  const fixture = await mockStudio(page);
+  await page.addInitScript(({ draftKey, submitKey, eventId, draft }) => {
+    localStorage.setItem("booker.token", "synthetic-customer");
+    localStorage.setItem("booker.org", "org-fixture");
+    localStorage.setItem(draftKey, JSON.stringify({ draft, savedAt: new Date().toISOString() }));
+    const key = "completed-submit-key";
+    sessionStorage.setItem(submitKey, key);
+    sessionStorage.setItem(`${submitKey}:result`, eventId);
+    sessionStorage.setItem(`${submitKey}:complete`, JSON.stringify([key, eventId]));
+  }, { draftKey: DRAFT_KEY, submitKey: SUBMIT_KEY, eventId, draft });
+  await page.goto("/events/new?event_studio_map_v1=1&m04=0#review");
+  await expect(page.getByLabel("Название события")).toHaveValue(draft.title, { timeout: 15_000 });
+  await expect(page.getByRole("alert").filter({ hasText: warning })).toHaveCount(0);
+  await page.getByRole("button", { name: "Отправить заявку" }).click();
+  await expect(page).toHaveURL(new RegExp(`/events/${eventId}$`), { timeout: 15_000 });
+  expect(fixture.posts).toEqual([]);
+  expect(await page.evaluate((key) => sessionStorage.getItem(`${key}:result`), SUBMIT_KEY)).toBe(eventId);
+});
