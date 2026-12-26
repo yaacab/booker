@@ -34,19 +34,27 @@ const emptyForm = {
 export default function CustomerSavedSearchesPage() {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<SavedSearchItem[]>([]);
   const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
+  const [pendingMutation, setPendingMutation] = useState<"create" | "update" | "delete" | null>(null);
+  const mutationDisabled = loading || !!loadError || pendingMutation !== null;
   const createRef = useRef<HTMLDetailsElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const load = () =>
-    api<{ items: SavedSearchItem[] }>("/saved-searches")
-      .then((res) => {
-        setItems(res.items || []);
-        setError("");
-      })
-      .catch((err: Error) => setError(err.message || "Не удалось загрузить сохранённые поиски"));
+  const load = async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = await api<{ items: SavedSearchItem[] }>("/saved-searches");
+      setItems(res.items || []);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Не удалось загрузить сохранённые поиски");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!getToken()) {
@@ -65,6 +73,7 @@ export default function CustomerSavedSearchesPage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (mutationDisabled) return;
     if (!form.name.trim()) {
       setError("Укажите название поиска");
       return;
@@ -73,7 +82,7 @@ export default function CustomerSavedSearchesPage() {
       setError("Для уведомлений отметьте явное согласие");
       return;
     }
-    setSaving(true);
+    setPendingMutation("create");
     setError("");
     try {
       const query_params: Record<string, string | number> = {};
@@ -96,14 +105,16 @@ export default function CustomerSavedSearchesPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось сохранить поиск");
     } finally {
-      setSaving(false);
+      setPendingMutation(null);
     }
   }
 
   async function toggleConsent(item: SavedSearchItem, enable: boolean) {
+    if (mutationDisabled) return;
     if (enable && !window.confirm("Включить уведомления о новых подходящих результатах?")) {
       return;
     }
+    setPendingMutation("update");
     setError("");
     try {
       await api<SavedSearchItem>(`/saved-searches/${item.id}/notify-consent`, {
@@ -116,17 +127,22 @@ export default function CustomerSavedSearchesPage() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось обновить согласие");
+    } finally {
+      setPendingMutation(null);
     }
   }
 
   async function remove(id: string) {
-    if (!window.confirm("Удалить сохранённый поиск?")) return;
+    if (mutationDisabled || !window.confirm("Удалить сохранённый поиск?")) return;
+    setPendingMutation("delete");
     setError("");
     try {
       await api(`/saved-searches/${id}`, { method: "DELETE" });
       setItems((prev) => prev.filter((row) => row.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось удалить");
+    } finally {
+      setPendingMutation(null);
     }
   }
 
@@ -183,7 +199,17 @@ export default function CustomerSavedSearchesPage() {
 
       {error ? <p className="saved-searches-error" role="alert">{error}</p> : null}
 
-      {items.length > 0 ? (
+      {loading ? (
+        <p role="status">Загружаем ваши подборки…</p>
+      ) : loadError ? (
+        <section className="saved-searches-empty">
+          <h2>Не удалось загрузить сохранённые поиски</h2>
+          <p className="saved-searches-error" role="alert">{loadError}</p>
+          <button className="secondary" type="button" disabled={pendingMutation !== null} onClick={() => void load()}>
+            Повторить загрузку
+          </button>
+        </section>
+      ) : items.length > 0 ? (
         <section aria-label="Ваши сохранённые поиски">
           <div className="saved-searches-list-heading">
             <p>Сохранено: <strong>{items.length}</strong></p>
@@ -221,6 +247,7 @@ export default function CustomerSavedSearchesPage() {
                       className="secondary saved-search-notify"
                       type="button"
                       role="switch"
+                      disabled={mutationDisabled}
                       aria-checked={item.notify_consent}
                       aria-label={`Уведомления для поиска «${item.name}»`}
                       onClick={() => toggleConsent(item, !item.notify_consent)}
@@ -231,6 +258,7 @@ export default function CustomerSavedSearchesPage() {
                     <button
                       className="secondary saved-search-remove"
                       type="button"
+                      disabled={mutationDisabled}
                       aria-label={`Удалить поиск «${item.name}»`}
                       onClick={() => remove(item.id)}
                     >
@@ -242,7 +270,7 @@ export default function CustomerSavedSearchesPage() {
             })}
           </ul>
         </section>
-      ) : !error ? (
+      ) : (
         <section className="saved-searches-empty">
           <span className="saved-searches-empty-icon" aria-hidden="true">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="10" cy="10" r="6" /><path d="m15 15 6 6M7 10h6m-3-3v6" /></svg>
@@ -251,7 +279,7 @@ export default function CustomerSavedSearchesPage() {
           <p>Сохраните город, формат и другие параметры подбора. Они появятся здесь, и вы сможете вернуться к ним в один клик.</p>
           <Link href="/search">Посмотреть каталог <span aria-hidden="true">→</span></Link>
         </section>
-      ) : null}
+      )}
 
       <details className="saved-search-create" id="saved-search-create" ref={createRef}>
         <summary><span><strong>Новый сохранённый поиск</strong><span>Название и параметры вашей подборки</span></span><span className="saved-search-create-plus" aria-hidden="true">＋</span></summary>
@@ -339,8 +367,8 @@ export default function CustomerSavedSearchesPage() {
             <p>Уведомления включаются только с вашего явного согласия. Его можно отозвать в любой момент.</p>
           </fieldset>
           <div className="saved-search-form-actions">
-            <button className="btn" type="submit" disabled={saving}>
-              {saving ? "Сохраняем…" : "Сохранить поиск"}
+            <button className="btn" type="submit" disabled={mutationDisabled}>
+              {pendingMutation === "create" ? "Сохраняем…" : "Сохранить поиск"}
             </button>
           </div>
         </form>
