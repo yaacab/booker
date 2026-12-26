@@ -62,3 +62,12 @@ jobs:
           export BOOKER_E2E_ARTIST_PAGINATION_ISOLATED=1
           mkdir "$BOOKER_UPLOAD_DIR"
           npx playwright test --config=playwright.artist-pagination.config.ts --reporter=line
+      - name: Isolated UX read and mutation recovery
+        working-directory: apps/web
+        run: |
+          dir=$(mktemp -d /tmp/booker-ux-recovery-XXXXXX)
+          export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+          export BOOKER_UPLOAD_DIR="$dir/uploads"
+          export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+          mkdir "$BOOKER_UPLOAD_DIR"
+          npx playwright test --config=playwright.ux-recovery.config.ts --reporter=line
