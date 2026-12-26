@@ -372,3 +372,63 @@ test("уведомления: ошибка не выглядит как пуст
   await expect(panel.getByRole("alert")).toHaveCount(0);
   expect(attempts).toBe(3);
 });
+
+test("уведомления доступны и не выходят за границы экрана на 320/390/1440", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const session = await login(request, DEMO_ACCOUNTS.customer);
+  const me = await fetchMe(request, session.token);
+  const org = me.organizations.find((item) => item.kind === "customer");
+  expect(org).toBeDefined();
+  await injectSession(page, session.token, org!.id);
+  const headers = { "Access-Control-Allow-Origin": new URL(page.url()).origin };
+  const item = { id: "notice-mobile-e2e", subject: "Тестовое уведомление", body: "Тестовое сообщение" };
+  let failNext = false;
+  await page.route("**/notifications", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({ status: 503, headers, json: { detail: "private upstream detail" } });
+    }
+    return route.fulfill({ headers, json: { items: [item] } });
+  });
+  const loaded = page.waitForResponse((response) => response.url().endsWith("/notifications") && response.ok());
+  await page.goto("/faq");
+  await loaded;
+  await expect(page.getByRole("button", { name: /Уведомления/ })).toBeVisible();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const trigger = page.getByRole("button", { name: /Уведомления/ });
+    const visible = await trigger.isVisible();
+    console.log(`notification ${width}px: triggerVisible=${visible}`);
+    expect.soft(visible, `notification trigger @${width}px`).toBe(true);
+    if (!visible) continue;
+    await trigger.click();
+    const panel = page.getByRole("region", { name: "Уведомления" });
+    await expect(panel.getByText(item.subject)).toBeVisible();
+    const rect = await panel.boundingBox();
+    expect(rect).not.toBeNull();
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    console.log(`notification ${width}px: panel=${JSON.stringify(rect)} scrollWidth=${scrollWidth}`);
+    expect(rect!.x).toBeGreaterThanOrEqual(0);
+    expect(rect!.x + rect!.width).toBeLessThanOrEqual(width + 1);
+    expect(scrollWidth).toBeLessThanOrEqual(width + 1);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  if (!(await page.getByRole("button", { name: /Уведомления/ }).isVisible())) return;
+  failNext = true;
+  const failed = page.waitForResponse((response) => response.url().endsWith("/notifications") && response.status() === 503);
+  await page.goto("/legal/privacy");
+  await failed;
+  const trigger = page.getByRole("button", { name: /Уведомления/ });
+  const panel = page.getByRole("region", { name: "Уведомления" });
+  await trigger.click();
+  await expect(panel.getByRole("alert")).toHaveText("Не удалось загрузить уведомления.");
+  await panel.getByRole("button", { name: "Попробовать ещё раз" }).click();
+  await expect(panel.getByText(item.subject)).toBeVisible();
+  await expect(trigger).toBeFocused();
+});
