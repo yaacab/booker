@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   budgetHintFromSelection,
+  clearSubmitIdempotency,
   getOrCreateSubmitIdempotencyKey,
   isDraftVersionConflict,
   mapCatalogTalent,
@@ -187,14 +188,92 @@ test("unresolved artist selections cannot create an incomplete event; refreshed 
 
     const restored = mapCatalogTalent({ id: "missing", name: "DJ Two", city: "Москва", category: "dj" });
     const result = await submitEventStudioDraft(draft, [talent, restored], key);
-    assert.deepEqual(result, { eventId: "event-fixture", reused: false });
+    assert.deepEqual(result, { eventId: "event-fixture", reused: false, completion: "complete" });
     const posts = calls.filter((call) => call.method === "POST");
     assert.equal(posts.filter((call) => call.path.endsWith("/events")).length, 1);
     assert.deepEqual(posts.find((call) => call.path.endsWith("/events"))?.body?.requirements, [{ category_code: "dj", qty: 2 }]);
     assert.deepEqual(posts.filter((call) => call.path.endsWith("/requests")).map((call) => call.body?.resource_id), ["a1", "missing"]);
     assert.equal(loadStoredDraft(), null);
-    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "event-fixture", reused: true });
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "event-fixture", reused: true, completion: "complete" });
     assert.equal(calls.filter((call) => call.method === "POST").length, posts.length);
+    clearSubmitIdempotency();
+    assert.equal(store.get("booker.eventStudioSubmitKey:complete"), undefined);
+  } finally {
+    globalThis.fetch = prev.fetch;
+    for (const name of ["window", "sessionStorage", "localStorage"] as const) {
+      if (prev[name] === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else Object.assign(globalThis, { [name]: prev[name] });
+    }
+  }
+});
+
+test("known partial submission preserves draft and never replays unconfirmed requests", async () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, String(v)); }, removeItem: (k: string) => { store.delete(k); } } as Storage;
+  const prev = { window: globalThis.window, sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  Object.assign(globalThis, { window: globalThis, sessionStorage: storage, localStorage: storage });
+  const calls: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const path = String(url);
+    if (init?.method === "POST") calls.push(path.endsWith("/requests") ? JSON.parse(String(init.body)).resource_id : "create");
+    if (path.endsWith("/me")) return Response.json({ organizations: [{ id: "org-fixture", kind: "customer" }] });
+    if (path.endsWith("/events")) return Response.json({ id: "partial-fixture", requirements: [{ id: "req-dj", category_code: "dj" }] });
+    return calls.at(-1) === "a2" ? Response.json({ detail: "unconfirmed" }, { status: 503 }) : Response.json({ id: "confirmed-request" });
+  };
+  try {
+    const draft = { ...baseDraft, talentIds: ["a1", "a2"], venueId: "v1" };
+    const talents = draft.talentIds.map((id) => mapCatalogTalent({ id, name: id, city: "Москва", category: "dj" }));
+    saveStoredDraft(draft);
+    const key = getOrCreateSubmitIdempotencyKey();
+    assert.deepEqual(await submitEventStudioDraft(draft, talents, key), { eventId: "partial-fixture", reused: false, completion: "unconfirmed" });
+    assert.equal(peekSubmitIdempotencyResult(key), "partial-fixture");
+    assert.deepEqual(loadStoredDraft()?.draft, draft);
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "partial-fixture", reused: true, completion: "unconfirmed" });
+    assert.deepEqual(calls, ["create", "a1", "a2"]);
+    assert.deepEqual(loadStoredDraft()?.draft, draft);
+    store.set("booker.eventStudioSubmitKey:complete", JSON.stringify(["other-key", "partial-fixture"]));
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "partial-fixture", reused: true, completion: "unconfirmed" });
+    store.set("booker.eventStudioSubmitKey:complete", JSON.stringify([key, "other-event"]));
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "partial-fixture", reused: true, completion: "unconfirmed" });
+    store.delete("booker.eventStudioSubmitKey:complete");
+    assert.deepEqual(await submitEventStudioDraft(draft, [], key), { eventId: "partial-fixture", reused: true, completion: "unconfirmed" });
+    assert.deepEqual(calls, ["create", "a1", "a2"]);
+  } finally {
+    globalThis.fetch = prev.fetch;
+    for (const name of ["window", "sessionStorage", "localStorage"] as const) {
+      if (prev[name] === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else Object.assign(globalThis, { [name]: prev[name] });
+    }
+  }
+});
+
+test("after known event creation, unavailable completion storage cannot report sent or replay requests", async () => {
+  const store = new Map<string, string>();
+  let failKey = "booker.eventStudioSubmitKey:complete";
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { if (k === failKey) throw new Error("quota"); store.set(k, String(v)); }, removeItem: (k: string) => { store.delete(k); } } as Storage;
+  const prev = { window: globalThis.window, sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  Object.assign(globalThis, { window: globalThis, sessionStorage: storage, localStorage: storage });
+  const posts: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const path = String(url);
+    if (init?.method === "POST") posts.push(path.endsWith("/requests") ? "request" : "create");
+    return Response.json(path.endsWith("/me") ? { organizations: [{ id: "org", kind: "customer" }] } : { id: "known-event" });
+  };
+  try {
+    const talent = mapCatalogTalent({ id: "a1", name: "DJ", city: "Москва", category: "dj" });
+    saveStoredDraft(baseDraft);
+    const key = getOrCreateSubmitIdempotencyKey();
+    assert.deepEqual(await submitEventStudioDraft(baseDraft, [talent], key), { eventId: "known-event", reused: false, completion: "unconfirmed" });
+    assert.deepEqual(posts, ["create", "request"]);
+    assert.deepEqual(await submitEventStudioDraft(baseDraft, [talent], key), { eventId: "known-event", reused: true, completion: "unconfirmed" });
+    assert.deepEqual(posts, ["create", "request"]);
+    assert.deepEqual(loadStoredDraft()?.draft, baseDraft);
+    clearSubmitIdempotency();
+    failKey = "booker.eventStudioSubmitKey:result";
+    const newKey = getOrCreateSubmitIdempotencyKey();
+    assert.deepEqual(await submitEventStudioDraft(baseDraft, [talent], newKey), { eventId: "known-event", reused: false, completion: "unconfirmed" });
+    assert.deepEqual(posts, ["create", "request", "create"]);
+    assert.deepEqual(loadStoredDraft()?.draft, baseDraft);
   } finally {
     globalThis.fetch = prev.fetch;
     for (const name of ["window", "sessionStorage", "localStorage"] as const) {

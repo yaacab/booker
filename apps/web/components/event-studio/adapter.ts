@@ -211,6 +211,7 @@ export function clearSubmitIdempotency(): void {
   if (typeof window === "undefined") return;
   sessionStorage.removeItem(IDEMPOTENCY_KEY);
   sessionStorage.removeItem(`${IDEMPOTENCY_KEY}:result`);
+  sessionStorage.removeItem(`${IDEMPOTENCY_KEY}:complete`);
 }
 
 export function peekSubmitIdempotencyResult(idempotencyKey: string): string | null {
@@ -221,15 +222,26 @@ export function peekSubmitIdempotencyResult(idempotencyKey: string): string | nu
   return null;
 }
 
+type SubmitOutcome = { eventId: string; reused: boolean; completion: "complete" | "unconfirmed" };
+
+function completionMarker(key: string, eventId: string): string {
+  return JSON.stringify([key, eventId]);
+}
+
+export function peekSubmitOutcome(idempotencyKey: string): SubmitOutcome | null {
+  const eventId = peekSubmitIdempotencyResult(idempotencyKey);
+  if (!eventId) return null;
+  const complete = sessionStorage.getItem(`${IDEMPOTENCY_KEY}:complete`) === completionMarker(idempotencyKey, eventId);
+  return { eventId, reused: true, completion: complete ? "complete" : "unconfirmed" };
+}
+
 export async function submitEventStudioDraft(
   draft: EventStudioDraft,
   talents: TalentItem[],
   idempotencyKey: string,
-): Promise<{ eventId: string; reused: boolean }> {
-  const cached = peekSubmitIdempotencyResult(idempotencyKey);
-  if (cached) {
-    return { eventId: cached, reused: true };
-  }
+): Promise<SubmitOutcome> {
+  const cached = peekSubmitOutcome(idempotencyKey);
+  if (cached) return cached;
 
   // Pin key before POST so a remount mid-flight keeps the same key.
   if (typeof window !== "undefined") {
@@ -244,10 +256,8 @@ export async function submitEventStudioDraft(
   if (!org) throw new Error("Сначала войдите как заказчик");
 
   // Re-check after await — concurrent retry may have finished the create.
-  const raced = peekSubmitIdempotencyResult(idempotencyKey);
-  if (raced) {
-    return { eventId: raced, reused: true };
-  }
+  const raced = peekSubmitOutcome(idempotencyKey);
+  if (raced) return raced;
 
   if (draft.talentIds.some((id) => !talents.some((talent) => talent.id === id))) {
     throw new Error("Не удалось подтвердить выбранных артистов. Обновите каталог и повторите попытку или выберите артистов заново.");
@@ -282,35 +292,42 @@ export async function submitEventStudioDraft(
     }),
   });
 
-  // Persist result immediately after create so a retry cannot POST another event,
-  // even if the /requests loop fails mid-way.
-  sessionStorage.setItem(IDEMPOTENCY_KEY, idempotencyKey);
-  sessionStorage.setItem(`${IDEMPOTENCY_KEY}:result`, created.id);
+  // A known event must not be re-created when request delivery is uncertain.
+  const unconfirmed: SubmitOutcome = { eventId: created.id, reused: false, completion: "unconfirmed" };
+  try {
+    sessionStorage.setItem(IDEMPOTENCY_KEY, idempotencyKey);
+    sessionStorage.removeItem(`${IDEMPOTENCY_KEY}:complete`);
+    sessionStorage.setItem(`${IDEMPOTENCY_KEY}:result`, created.id);
 
-  const reqByCategory = new Map((created.requirements || []).map((r) => [r.category_code, r.id]));
-  for (const talentId of draft.talentIds) {
-    const talent = talents.find((t) => t.id === talentId);
-    if (!talent) continue;
-    await api(`/events/${created.id}/requests`, {
-      method: "POST",
-      body: JSON.stringify({
-        resource_type: "artist",
-        resource_id: talentId,
-        requirement_id: reqByCategory.get(talent.categoryCode) || undefined,
-      }),
-    });
-  }
-  if (draft.venueId) {
-    await api(`/events/${created.id}/requests`, {
-      method: "POST",
-      body: JSON.stringify({
-        resource_type: "venue",
-        resource_id: draft.venueId,
-        requirement_id: reqByCategory.get("venue") || undefined,
-      }),
-    });
+    const reqByCategory = new Map((created.requirements || []).map((r) => [r.category_code, r.id]));
+    for (const talentId of draft.talentIds) {
+      const talent = talents.find((t) => t.id === talentId);
+      if (!talent) continue;
+      await api(`/events/${created.id}/requests`, {
+        method: "POST",
+        body: JSON.stringify({
+          resource_type: "artist",
+          resource_id: talentId,
+          requirement_id: reqByCategory.get(talent.categoryCode) || undefined,
+        }),
+      });
+    }
+    if (draft.venueId) {
+      await api(`/events/${created.id}/requests`, {
+        method: "POST",
+        body: JSON.stringify({
+          resource_type: "venue",
+          resource_id: draft.venueId,
+          requirement_id: reqByCategory.get("venue") || undefined,
+        }),
+      });
+    }
+    sessionStorage.setItem(`${IDEMPOTENCY_KEY}:complete`, completionMarker(idempotencyKey, created.id));
+  } catch {
+    // A request error may mean that the server committed it; never replay the loop blindly.
+    return unconfirmed;
   }
 
-  clearStoredDraft();
-  return { eventId: created.id, reused: false };
+  try { clearStoredDraft(); } catch { /* Acknowledged delivery stays complete even if local cleanup failed. */ }
+  return { eventId: created.id, reused: false, completion: "complete" };
 }

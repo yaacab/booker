@@ -17,6 +17,7 @@ import {
   loadStoredDraft,
   mapCatalogTalent,
   mapCatalogVenue,
+  peekSubmitOutcome,
   saveStoredDraft,
   submitEventStudioDraft,
 } from "./adapter";
@@ -40,6 +41,7 @@ export default function EventStudioShell() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
+  const [partialEventId, setPartialEventId] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<M04Submitted>(null);
   const [useV5, setUseV5] = useState(false);
   const idempotencyRef = useRef("");
@@ -48,13 +50,15 @@ export default function EventStudioShell() {
 
   useEffect(() => {
     const stored = loadStoredDraft();
+    const cached = peekSubmitOutcome(getOrCreateSubmitIdempotencyKey());
     if (stored) {
       setDraft(stored.draft);
-    } else {
-      // Fresh studio session — allow a new event create (do not reuse prior result).
+    } else if (cached?.completion !== "unconfirmed") {
+      // Fresh studio session — don't reuse a completed event; retain any uncertain one.
       clearSubmitIdempotency();
     }
     idempotencyRef.current = getOrCreateSubmitIdempotencyKey();
+    if (cached?.completion === "unconfirmed") setPartialEventId(cached.eventId);
     setUseV5(new URLSearchParams(window.location.search).get("m04") === "0");
     setHydrated(true);
     trackClientEvent("event.studio.started");
@@ -72,7 +76,7 @@ export default function EventStudioShell() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || partialEventId) return;
     setSaveStatus(online ? "saving" : "offline");
     const timer = window.setTimeout(() => {
       try {
@@ -83,10 +87,10 @@ export default function EventStudioShell() {
       }
     }, AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [draft, hydrated, online]);
+  }, [draft, hydrated, online, partialEventId]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || partialEventId) return;
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== EVENT_STUDIO_DRAFT_STORAGE_KEY) return;
       const incoming = loadStoredDraft();
@@ -111,7 +115,7 @@ export default function EventStudioShell() {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [hydrated, draft, online]);
+  }, [hydrated, draft, online, partialEventId]);
 
   const reloadCatalog = useCallback(async () => {
     catalogAbortRef.current?.abort();
@@ -136,15 +140,15 @@ export default function EventStudioShell() {
 
   // Город набирается вручную — не дёргаем /catalog/search на каждый символ.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || partialEventId) return;
     const timer = window.setTimeout(() => void reloadCatalog(), CATALOG_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [hydrated, reloadCatalog]);
+  }, [hydrated, reloadCatalog, partialEventId]);
 
   const budgetHint = useMemo(() => budgetHintFromSelection(talents, venues, draft), [talents, venues, draft]);
 
   async function handleContinue() {
-    if (submitLockRef.current) return;
+    if (submitLockRef.current || partialEventId) return;
     try { saveStoredDraft(draft); } catch { setSubmitError("Не удалось сохранить черновик. Проверьте доступ к хранилищу браузера."); return; }
     if (!getToken()) {
       router.push(loginHref("/events/new?event_studio_map_v1=1"));
@@ -165,7 +169,11 @@ export default function EventStudioShell() {
       if (!idempotencyRef.current) {
         idempotencyRef.current = getOrCreateSubmitIdempotencyKey();
       }
-      const { eventId, reused } = await submitEventStudioDraft(draft, talents, idempotencyRef.current);
+      const { eventId, reused, completion } = await submitEventStudioDraft(draft, talents, idempotencyRef.current);
+      if (completion === "unconfirmed") {
+        setPartialEventId(eventId);
+        return;
+      }
       if (!useV5) {
         // M04: the finale plays only after the server confirmed; the user then opens the event or goes home.
         setSubmitted({ eventId, reused });
@@ -190,6 +198,21 @@ export default function EventStudioShell() {
           <p className="studio-eyebrow">Конструктор события</p>
           <h1 className="event-studio-loading-title">Загружаем ваши планы</h1>
           <div className="skeleton" style={{ minHeight: 240 }} />
+        </div>
+      </main>
+    );
+  }
+
+  if (partialEventId) {
+    return (
+      <main className="event-studio-shell">
+        <div className="studio-loading-panel">
+          <p className="studio-eyebrow">Конструктор события</p>
+          <h1 className="event-studio-loading-title">{draft.title || "Событие создано"}</h1>
+          {draft.date ? <p>{draft.date} · {draft.city}</p> : null}
+          <p role="alert">Событие создано. Не удалось подтвердить отправку всех запросов. Откройте событие и проверьте заявки.</p>
+          <Link className="btn" prefetch={false} href={`/events/${encodeURIComponent(partialEventId)}`}>Открыть событие</Link>{" "}
+          <Link className="btn secondary" href="/">На главную</Link>
         </div>
       </main>
     );
