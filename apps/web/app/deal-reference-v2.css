@@ -184,6 +184,10 @@
   .deal-reference-page .sticky-cta-row button { min-height: 44px; font-size: 11px; }
   .event-control-body { gap: 20px; }
 }
+@media (max-width: 767px) {
+  /* Keep keyboard-focused role links above the fixed mobile navigation. */
+  .event-reference-page .event-role-search { scroll-margin-block-end: calc(72px + env(safe-area-inset-bottom, 0px)); }
+}
 @media (max-width: 700px) {
   .site-content .deal-reference-page, .site-content .event-reference-page { padding-block: 0 34px; }
   .deal-back { margin-bottom: 10px; }
