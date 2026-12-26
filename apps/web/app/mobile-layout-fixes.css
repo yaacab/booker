@@ -38,9 +38,11 @@
   html[data-booker-theme="cream"] :is(input,textarea)::placeholder { color: #6d6358 !important; opacity: 1 !important; }
   html[data-booker-theme="cream"] .catalog-query-summary { color: #6d6358 !important; }
   @media (max-width: 480px) {
-    html[data-booker-theme="cream"] .catalog-reference .catalog-searchbar { grid-template-columns: minmax(0, 1fr) !important; }
-    html[data-booker-theme="cream"] .catalog-reference .catalog-kind-switch { grid-column: 1 !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-searchbar { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-kind-switch { grid-column: 1 / -1 !important; }
     html[data-booker-theme="cream"] .catalog-reference .catalog-search-field { min-width: 0 !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-search-field:first-of-type { grid-column: 1 / -1 !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-find { grid-column: 1 / -1 !important; }
     html[data-booker-theme="cream"] .catalog-reference .catalog-search-field input { min-width: 0 !important; width: 100% !important; }
     html[data-booker-theme="cream"] .catalog-reference .catalog-find { width: 100% !important; }
   }
@@ -58,4 +60,31 @@
 @layer booker-scene {
   html[data-booker-theme="cream"] .catalog-reference .catalog-find { color: #fbf8f3 !important; -webkit-text-fill-color: #fbf8f3 !important; }
   html[data-booker-theme="cream"] .catalog-reference .catalog-find > svg { stroke: currentColor !important; }
+}
+
+/* Public mobile catalog: transparent header scrolls away instead of overlaying cards. */
+@media (max-width: 767px) {
+  body:has(.catalog-page, .venue-discovery--soon) header.top { position: relative; top: auto; }
+  .bottom-nav { padding: 0; }
+  .bottom-nav a { min-height: calc(52px + env(safe-area-inset-bottom, 0px)); padding: 8px 2px env(safe-area-inset-bottom, 0px); border-radius: 0; }
+  .bottom-nav a:first-child { padding-inline-start: max(2px, env(safe-area-inset-left, 0px)); }
+  .bottom-nav a:last-child { padding-inline-end: max(2px, env(safe-area-inset-right, 0px)); }
+  .bottom-nav a.on::after { bottom: calc(5px + env(safe-area-inset-bottom, 0px)); }
+  .bottom-nav a:focus-visible { outline-offset: -4px; }
+}
+@media (max-width: 680px) {
+  .catalog-reference .catalog-heading { margin-bottom: 14px; }
+  .catalog-reference .catalog-searchbar { padding: 7px; gap: 6px; margin-bottom: 12px; }
+  .site-content .catalog-reference .catalog-search-field { min-height: 46px; gap: 5px; padding: 3px 6px; font-size: 11px; }
+  .site-content .catalog-reference .catalog-find { min-height: 46px; }
+  .catalog-reference .catalog-layout { gap: 12px; }
+  .site-content .catalog-reference .catalog-query-summary { margin-bottom: 11px; }
+  .site-content .catalog-reference .catalog-result :is(.catalog-card-location, .catalog-card-address, .catalog-card-date) { font-size: 12px; }
+  .catalog-reference .catalog-result .catalog-card-facts > span { font-size: 12px; }
+  .site-content .catalog-reference .catalog-result .catalog-availability { font-size: 12px; }
+  .catalog-reference .catalog-result .catalog-price > span { font-size: 11px; }
+  .catalog-reference .catalog-result .catalog-price .catalog-price-request { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .site-content .catalog-reference .catalog-search-field > svg { flex-basis: 15px; width: 15px; height: 15px; }
 }
