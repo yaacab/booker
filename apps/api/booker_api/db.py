@@ -45,6 +45,14 @@ def ensure_missing_columns(bind) -> None:
     dialect = bind.dialect.name
     if dialect not in {"sqlite", "postgresql"}:
         return
+    if dialect == "sqlite" and "events" in inspect(bind).get_table_names():
+        for column in ("create_key_hash", "create_fingerprint"):
+            _add_column_if_missing(bind, "events", column, f"{column} VARCHAR(64)")
+        with bind.begin() as conn:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_events_org_create_key "
+                "ON events (organization_id, create_key_hash)"
+            ))
     has_services = "services" in inspect(bind).get_table_names()
     _add_column_if_missing(bind, "services", "resource_type", "resource_type VARCHAR(16)")
     _add_column_if_missing(bind, "services", "resource_id", "resource_id VARCHAR(36)")

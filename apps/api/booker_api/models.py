@@ -428,6 +428,12 @@ class AvailabilitySlot(Base):
 
 class Event(Base):
     __tablename__ = "events"
+    __table_args__ = (
+        Index("uq_events_org_create_key", "organization_id", "create_key_hash", unique=True),
+    )
+
+    create_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    create_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)

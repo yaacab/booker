@@ -4,7 +4,7 @@
   "expected_before_states": [
     "c8d9e0f1a2b3"
   ],
-  "target_head": "c13a45b67c89",
+  "target_head": "d24b56c78d90",
   "revisions": [
     {
       "revision": "ad7ec0cd0ee2",
@@ -655,6 +655,18 @@
       "sha256": "db6b4f54e553b913ae207b7362b23e387a7e16b688507f1dfe7b70e9272a9ccd",
       "classification": "manual_block",
       "reasons": [
+        "inspect"
+      ],
+      "reversible": false
+    },
+    {
+      "revision": "d24b56c78d90",
+      "down_revision": "c13a45b67c89",
+      "file": "d24b56c78d90_event_create_idempotency.py",
+      "sha256": "d8ad4cb04955e1355c65df8630ff4e661feab37966c1171e23ede7f166209af6",
+      "classification": "manual_block",
+      "reasons": [
+        "get_indexes",
         "inspect"
       ],
       "reversible": false

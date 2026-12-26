@@ -3,6 +3,7 @@ import hmac
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -17,7 +18,12 @@ from starlette.responses import Response
 
 from booker_api.booking_holds import expire_holds
 from booker_api.calendar import overlapping_slots, slot_is_bookable
-from booker_api.composition import ensure_requirements, replace_requirements, requirement_payload
+from booker_api.composition import (
+    ensure_requirements,
+    initial_requirement_fields,
+    replace_requirements,
+    requirement_payload,
+)
 from booker_api.config import settings
 from booker_api.db import get_db
 from booker_api.disputes import (
@@ -413,37 +419,104 @@ def _transition(booking: Booking, to: str) -> None:
     booking.status = to
 
 
+def _create_digest(values: dict) -> str:
+    canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _event_create_collision(exc: IntegrityError) -> bool:
+    diag = getattr(exc.orig, "diag", None)
+    return (
+        getattr(exc.orig, "sqlstate", None) == "23505"
+        and getattr(diag, "constraint_name", None) == "uq_events_org_create_key"
+        and getattr(diag, "table_name", None) == "events"
+    ) or str(exc.orig) == "UNIQUE constraint failed: events.organization_id, events.create_key_hash"
+
+
+def _event_replay(db: Session, org_id: str, key_hash: str, fingerprint: str) -> dict | None:
+    existing = db.query(Event).filter_by(organization_id=org_id, create_key_hash=key_hash).one_or_none()
+    if existing is None:
+        return None
+    if existing.create_fingerprint != fingerprint:
+        raise HTTPException(409, "Этот Idempotency-Key уже использован для другого события")
+    rows = (
+        db.query(EventTeamRequirement)
+        .filter_by(event_id=existing.id)
+        .order_by(EventTeamRequirement.sort_order, EventTeamRequirement.id)
+        .all()
+    )
+    return {"id": existing.id, "status": existing.status, "replayed": True,
+            "requirements": [requirement_payload(row) for row in rows]}
+
+
 @router.post("/events")
-def create_event(body: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_event(
+    body: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128)
+    ] = None,
+):
     organization_id = body.get("organization_id")
     title = body.get("title")
     event_date = body.get("event_date")
     if not organization_id or not title or not event_date:
         raise HTTPException(400, "organization_id, title и event_date обязательны")
     require_org_writer(db, user, organization_id)
-    event = Event(
-        organization_id=organization_id,
-        title=title,
-        city=body.get("city", "Москва"),
-        event_date=datetime.fromisoformat(event_date)
-        if isinstance(event_date, str)
-        else event_date,
-        guest_count=body.get("guest_count", 50),
-        budget_rub=body.get("budget_rub"),
-        notes=body.get("notes", ""),
-        status="Draft",
-    )
+    fields = {
+        "organization_id": organization_id,
+        "title": title,
+        "city": body.get("city", "Москва"),
+        "event_date": datetime.fromisoformat(event_date) if isinstance(event_date, str) else event_date,
+        "guest_count": body.get("guest_count", 50),
+        "budget_rub": body.get("budget_rub"),
+        "notes": body.get("notes", ""),
+    }
+    explicit = body.get("requirements")
+    explicit = explicit if isinstance(explicit, list) else None
+    key_hash = fingerprint = None
+    if idempotency_key is not None:
+        if not idempotency_key.strip():
+            raise HTTPException(422, "Пустой Idempotency-Key")
+        key_hash = _create_digest({
+            "domain": "event.create", "actor": user.id, "org": organization_id, "key": idempotency_key,
+        })
+        date = fields["event_date"]
+        if isinstance(date, datetime):
+            if date.tzinfo is not None:
+                date = date.astimezone(timezone.utc)
+            date = date.isoformat()
+        effective = initial_requirement_fields(explicit, fields["notes"]) if settings.composition_v2 else []
+        fingerprint = _create_digest({**fields, "event_date": date, "requirements": effective})
+        replay = _event_replay(db, organization_id, key_hash, fingerprint)
+        if replay is not None:
+            return replay
+
+    event = Event(**fields, status="Draft", create_key_hash=key_hash, create_fingerprint=fingerprint)
     db.add(event)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        if key_hash is None or not _event_create_collision(exc):
+            raise
+        db.rollback()
+        require_org_writer(db, user, organization_id)
+        replay = _event_replay(db, organization_id, key_hash, fingerprint)
+        if replay is None:
+            raise
+        return replay
     requirements = []
     if settings.composition_v2:
-        explicit = body.get("requirements")
         requirements = ensure_requirements(
-            db, event, explicit if isinstance(explicit, list) else None, actor_user_id=user.id
+            db, event, explicit, actor_user_id=user.id
         )
     db.commit()
     db.refresh(event)
-    return {"id": event.id, "status": event.status, "requirements": requirements}
+    response = {"id": event.id, "status": event.status, "requirements": requirements}
+    if key_hash is not None:
+        response["replayed"] = False
+    return response
 
 
 def _org_ids(db: Session, user: User) -> list[str]:
