@@ -58,7 +58,8 @@ test("venue calendar retries failed reads without stale availability or losing c
   const filter = panel.getByLabel("Фильтр по залам");
   const holds = panel.getByLabel("Показывать удержания");
   const view = panel.getByRole("group", { name: "Вид календаря залов" });
-  await filter.selectOption(openSlot!.hall);
+  await filter.selectOption({ label: openSlot!.hall });
+  const selectedHallValue = await filter.inputValue();
   await holds.uncheck();
   await view.getByRole("button", { name: "Месяц" }).click();
   await expect(month).toBeVisible();
@@ -84,7 +85,7 @@ test("venue calendar retries failed reads without stale availability or losing c
   await retry.click();
   await expect(month).toBeVisible();
   await expect(openDay).toHaveAttribute("aria-pressed", "true");
-  await expect(filter).toHaveValue(openSlot!.hall);
+  await expect(filter).toHaveValue(selectedHallValue);
   await expect(holds).not.toBeChecked();
   await expect(view.getByRole("button", { name: "Месяц" })).toHaveAttribute("aria-pressed", "true");
   await expect(failure).toBeHidden();

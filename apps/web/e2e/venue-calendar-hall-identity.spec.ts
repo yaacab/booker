@@ -48,6 +48,15 @@ test("venue calendar uses real hall names and explicitly groups same-name halls"
     if (url.origin === API_BASE && (url.pathname.startsWith(path) || url.pathname === "/slots") &&
         !["GET", "OPTIONS"].includes(req.method())) mutations++;
   });
+  // Explicitly emulate an older server for the legacy aggregate compatibility regression.
+  await page.route(`${API_BASE}${path}`, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: {
+      ...body,
+      slots: body.slots.map(({ hall_id: _legacyHallId, ...slot }: { hall_id?: string; [key: string]: unknown }) => slot),
+    } });
+  });
   await injectSession(page, owner.token, org.id);
   await page.goto("/cabinet/venue/calendar");
   const panel = page.getByRole("region", { name: "Календарь залов", exact: true });
@@ -73,7 +82,7 @@ test("venue calendar uses real hall names and explicitly groups same-name halls"
   if (!(await openDay.count())) await month.getByRole("button", { name: "Следующий месяц" }).click();
   await openDay.click();
 
-  // A real duplicate hall name is permitted by the API, but the slot payload contains only the name.
+  // A real duplicate hall name is permitted by the API; the browser route simulates the legacy name-only payload.
   const duplicate = await postJson<{ id: string }>(request, `${path}/halls`, owner.token, {
     name: primaryName, capacity: 60,
   }, org.id);
@@ -85,7 +94,7 @@ test("venue calendar uses real hall names and explicitly groups same-name halls"
   expect(duplicated.halls.filter((hall) => hall.name === primaryName).map((hall) => hall.id))
     .toEqual(expect.arrayContaining([venue.hall_id, duplicate.id]));
   expect(duplicated.slots).toHaveLength(2);
-  expect(duplicated.slots.every((slot) => slot.hall === primaryName && !("hall_id" in slot) && !("resource_id" in slot))).toBeTruthy();
+  expect(duplicated.slots.every((slot) => slot.hall === primaryName)).toBeTruthy();
 
   await panel.getByRole("button", { name: "Обновить календарь" }).click();
   await expect(panel.getByText("Доступность конкретного зала неизвестна.", { exact: false })).toBeVisible();
