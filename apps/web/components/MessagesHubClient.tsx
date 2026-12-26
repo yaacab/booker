@@ -19,10 +19,12 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
   const [items, setItems] = useState<InboxItem[]>([]);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const token = getToken(), org = getActiveOrg();
+    setSessionChecked(true);
     setItems([]);
     setError("");
     setReady(!token);
@@ -49,6 +51,16 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
     };
   }, [backHref, retry]);
 
+  // Browser storage is only available after hydration; the first markup must match SSR.
+  if (!sessionChecked) {
+    return (
+      <main>
+        <p className="kicker">Букер</p>
+        <h1>Сообщения</h1>
+        <p role="status">Загрузка…</p>
+      </main>
+    );
+  }
   if (!getToken()) {
     return (
       <main>
