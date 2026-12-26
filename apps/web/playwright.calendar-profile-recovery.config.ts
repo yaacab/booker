@@ -18,5 +18,6 @@ export default defineConfig(isolated, {
     "studio-retry-alert.spec.ts",
     "studio-autosave-complete-proof.spec.ts",
     "studio-create-idempotency.spec.ts",
+    "studio-create-recovery-real.spec.ts",
   ],
 });
