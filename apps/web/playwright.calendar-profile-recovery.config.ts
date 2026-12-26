@@ -24,5 +24,6 @@ export default defineConfig(isolated, {
     "event-focus-bottom-nav.spec.ts",
     "support-session-restore-error.spec.ts",
     "support-ticket-list-read-error.spec.ts",
+    "cabinet-focus-bottom-nav.spec.ts",
   ],
 });
