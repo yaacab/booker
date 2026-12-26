@@ -50,6 +50,8 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<
     { id: string; subject?: string | null; body?: string | null }[]
   >([]);
+  const [notificationsStatus, setNotificationsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [notificationsRetry, setNotificationsRetry] = useState(0);
   const path = usePathname();
   // Флаг студии зависит от window.location.search — считаем только после маунта,
   // иначе SSR и первая клиентская отрисовка расходятся (hydration mismatch).
@@ -97,13 +99,24 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authed || !getToken()) {
       setNotifications([]);
+      setNotificationsStatus("loading");
       setNotificationsOpen(false);
       return;
     }
-    void api<{ items: { id: string; subject?: string | null; body?: string | null }[] }>("/notifications")
-      .then((res) => setNotifications(res.items || []))
-      .catch(() => setNotifications([]));
-  }, [path, authed]);
+    const controller = new AbortController();
+    setNotifications([]);
+    setNotificationsStatus("loading");
+    void api<{ items: { id: string; subject?: string | null; body?: string | null }[] }>("/notifications", { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setNotifications(res.items || []);
+        setNotificationsStatus("ready");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNotificationsStatus("error");
+      });
+    return () => controller.abort();
+  }, [path, authed, notificationsRetry]);
 
   useEffect(() => {
     setFullScreenStudio(path === "/events/new" && isEventStudioMapV1());
@@ -247,6 +260,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
                     id="notification-list"
                     role="region"
                     aria-label="Уведомления"
+                    aria-busy={notificationsStatus === "loading"}
                     style={{
                       position: "absolute",
                       right: 0,
@@ -260,8 +274,22 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
                       padding: 12,
                     }}
                   >
-                    {notifications.length === 0 ? (
-                      <p className="timeline">Пока пусто</p>
+                    {notificationsStatus === "loading" ? (
+                      <p className="timeline" role="status">Загружаем уведомления…</p>
+                    ) : notificationsStatus === "error" ? (
+                      <div>
+                        <p className="timeline" role="alert">Не удалось загрузить уведомления.</p>
+                        <button
+                          type="button"
+                          className="linkish"
+                          onClick={() => {
+                            notificationsRef.current?.querySelector("button")?.focus();
+                            setNotificationsRetry((value) => value + 1);
+                          }}
+                        >Попробовать ещё раз</button>
+                      </div>
+                    ) : notifications.length === 0 ? (
+                      <p className="timeline" role="status">Пока пусто</p>
                     ) : (
                       notifications.map((item) => (
                         <div key={item.id}>

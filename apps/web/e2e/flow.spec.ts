@@ -318,3 +318,57 @@ test("каталог артиста → заявка из профиля → к�
     await artistContext.close();
   }
 });
+
+test("уведомления: ошибка не выглядит как пустой список, повтор восстанавливает выдачу", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const session = await login(request, DEMO_ACCOUNTS.customer);
+  const me = await fetchMe(request, session.token);
+  const org = me.organizations.find((item) => item.kind === "customer");
+  expect(org).toBeDefined();
+  await injectSession(page, session.token, org!.id);
+  const headers = { "Access-Control-Allow-Origin": new URL(page.url()).origin };
+  let attempts = 0;
+  let releaseRetry!: () => void;
+  const retryResponse = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  await page.route("**/notifications", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    attempts += 1;
+    if (attempts === 1) return route.fulfill({ status: 503, headers, json: { detail: "private upstream detail" } });
+    if (attempts === 2) {
+      await retryResponse;
+      return route.fulfill({ headers, json: { items: [{ id: "notice-e2e", subject: "Тестовое уведомление", body: "Тестовое сообщение" }] } });
+    }
+    return route.fulfill({ headers, json: { items: [] } });
+  });
+  const failed = page.waitForResponse((response) => response.url().endsWith("/notifications") && response.status() === 503);
+  await page.goto("/faq");
+  await failed;
+  const trigger = page.getByRole("button", { name: /Уведомления/ });
+  await trigger.click();
+  const panel = page.getByRole("region", { name: "Уведомления" });
+  await expect(panel.getByRole("alert")).toHaveText("Не удалось загрузить уведомления.");
+  await expect(panel.getByText("Пока пусто")).toHaveCount(0);
+  await expect(panel.getByText("private upstream detail")).toHaveCount(0);
+  try {
+    const retry = page.waitForRequest((req) => req.url().endsWith("/notifications") && req.method() === "GET");
+    await panel.getByRole("button", { name: "Попробовать ещё раз" }).click();
+    await retry;
+    await expect(panel.getByRole("status")).toHaveText("Загружаем уведомления…");
+    await expect(panel).toHaveAttribute("aria-busy", "true");
+    await expect(panel.getByText("Пока пусто")).toHaveCount(0);
+  } finally {
+    releaseRetry();
+  }
+  await expect(panel.getByText("Тестовое уведомление")).toBeVisible();
+  await expect(panel.getByText("Тестовое сообщение")).toBeVisible();
+  await expect(trigger).toContainText("1");
+  const empty = page.waitForResponse((response) => response.url().endsWith("/notifications") && response.ok());
+  await page.goto("/legal/privacy");
+  await empty;
+  await trigger.click();
+  await expect(panel.getByText("Пока пусто")).toBeVisible();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  expect(attempts).toBe(3);
+});
