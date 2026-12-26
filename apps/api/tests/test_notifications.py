@@ -541,3 +541,96 @@ def test_service_helpers_return_delivery_results(client, SessionLocal):
         {"channel": "in_app", "status": "logged", "sent": False, "provider": "dev"},
         {"channel": "email", "status": "disabled", "sent": False, "provider": "disabled"},
     ]
+
+
+@pytest.mark.parametrize("event_kind", ["request", "offer"])
+def test_service_event_replay_retries_only_failed_recipient_and_keeps_inbox_private(
+    client, SessionLocal, monkeypatch, event_kind,
+):
+    from collections import Counter
+
+    from booker_api.models import AuditLog, EmailOutbox, TeamMember, UserNotification
+    from booker_api.notifications.inbox import NOTICE_COPY
+
+    owner = register(client, "service-matrix-owner@booker.test")
+    teammate = register(client, "service-matrix-teammate@booker.test")
+    outsider = register(client, "service-matrix-outsider@booker.test")
+    org = client.post(
+        "/orgs", json={"name": "Matrix", "kind": "artist" if event_kind == "request" else "customer"},
+        headers=auth_header(owner["token"]),
+    )
+    assert org.status_code == 200
+    org_id = org.json()["id"]
+    with SessionLocal() as db:
+        db.add(TeamMember(user_id=teammate["user_id"], organization_id=org_id, role="manager"))
+        db.commit()
+
+    monkeypatch.setattr(settings, "in_app_provider", "audit")
+    monkeypatch.setattr(settings, "email_provider", "smtp")
+    monkeypatch.setattr(settings, "email_smtp_host", "unused.invalid")
+    title = "PRIVATE_SYNTHETIC_EVENT_TITLE"
+    template = f"{event_kind}.created"
+    entity_id = f"service-matrix-{event_kind}"
+    delivery_calls = Counter()
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Unexpected SMTP connection in synthetic transport test")
+
+    def fake_deliver(row):
+        delivery_calls[row.recipient_email] += 1
+        if row.recipient_email == "service-matrix-teammate@booker.test" and delivery_calls[row.recipient_email] == 1:
+            return False, "synthetic failure"
+        return True, "sent"
+
+    monkeypatch.setattr("smtplib.SMTP", no_network)
+    monkeypatch.setattr("booker_api.notifications.transports.smtp._deliver", fake_deliver)
+    expected_emails = {"service-matrix-owner@booker.test", "service-matrix-teammate@booker.test"}
+    expected_statuses = [
+        {"sent": 1, "error:synthetic failure": 1},
+        {"sent": 1, "already_sent": 1},
+        {"already_sent": 2},
+    ]
+    for expected in expected_statuses:
+        with SessionLocal() as db:
+            if event_kind == "request":
+                results = on_request_created(
+                    db, actor_user_id=outsider["user_id"], request_id=entity_id,
+                    supplier_org_id=org_id, event_title=title,
+                )
+            else:
+                results = on_offer_created(
+                    db, actor_user_id=outsider["user_id"], offer_id=entity_id,
+                    customer_org_id=org_id, event_title=title,
+                )
+            assert Counter(row["channel"] for row in results) == {"in_app": 2, "email": 2}
+            assert Counter(row["status"] for row in results if row["channel"] == "email") == expected
+            db.commit()
+
+    assert delivery_calls == {
+        "service-matrix-owner@booker.test": 1,
+        "service-matrix-teammate@booker.test": 2,
+    }
+    with SessionLocal() as db:
+        queued = db.query(EmailOutbox).filter_by(template=template, entity_id=entity_id).all()
+        assert len(queued) == 2
+        assert {row.recipient_email for row in queued} == expected_emails
+        assert len({row.idempotency_key for row in queued}) == 2
+        assert all(row.status == "sent" and row.attempts == delivery_calls[row.recipient_email] for row in queued)
+        notices = db.query(UserNotification).filter_by(template=template, entity_id=entity_id).all()
+        assert len(notices) == 2
+        assert {row.recipient_user_id for row in notices} == {owner["user_id"], teammate["user_id"]}
+        audit_rows = db.query(AuditLog).filter_by(entity_id=entity_id).all()
+        assert audit_rows
+        assert all(title not in row.payload for row in audit_rows)
+        assert all(email not in row.payload for row in audit_rows for email in expected_emails)
+
+    for account in (owner, teammate, outsider):
+        inbox = client.get("/notifications", headers=auth_header(account["token"]))
+        assert inbox.status_code == 200
+        matching = [item for item in inbox.json()["items"] if item.get("entity_id") == entity_id]
+        if account is outsider:
+            assert matching == []
+        else:
+            assert len(matching) == 1
+            assert (matching[0]["subject"], matching[0]["body"]) == NOTICE_COPY[template]
+        assert title not in inbox.text
