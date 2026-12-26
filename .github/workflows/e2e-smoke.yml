@@ -85,7 +85,7 @@ jobs:
       - name: Isolated calendar, profile and draft recovery
         working-directory: apps/web
         run: |
-          for spec in artist-calendar-read-error favorites-list-read-error venue-profile-read-error venue-calendar-read-error venue-calendar-hall-identity venue-calendar-hall-id venue-calendar-hall-id-real compare-read-error studio-stale-draft studio-partial-submit studio-hall-preference studio-retry-alert studio-autosave-complete-proof studio-create-idempotency studio-create-recovery-real event-read-recovery; do
+          for spec in artist-calendar-read-error favorites-list-read-error venue-profile-read-error venue-calendar-read-error venue-calendar-hall-identity venue-calendar-hall-id venue-calendar-hall-id-real compare-read-error studio-stale-draft studio-partial-submit studio-hall-preference studio-retry-alert studio-autosave-complete-proof studio-create-idempotency studio-create-recovery-real event-read-recovery studio-create-success-real; do
             dir=$(mktemp -d /tmp/booker-calendar-recovery-XXXXXX)
             export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
             export BOOKER_UPLOAD_DIR="$dir/uploads"

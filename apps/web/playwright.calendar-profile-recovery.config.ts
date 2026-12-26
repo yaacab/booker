@@ -20,5 +20,6 @@ export default defineConfig(isolated, {
     "studio-create-idempotency.spec.ts",
     "studio-create-recovery-real.spec.ts",
     "event-read-recovery.spec.ts",
+    "studio-create-success-real.spec.ts",
   ],
 });
