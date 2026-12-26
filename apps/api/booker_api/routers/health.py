@@ -35,8 +35,14 @@ def _database_ready() -> bool:
 
 
 @router.get("/health")
-def health():
-    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+def health(request: Request):
+    # The matching backend lifespan may set this flag after durable schema
+    # validation. An absent or non-boolean flag never advertises retry safety.
+    # Keep public liveness independent of database probes and configuration.
+    body = {"ok": True}
+    if getattr(request.app.state, "event_create_idempotency_v1", False) is True:
+        body["event_create_idempotency_v1"] = True
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/internal/readiness", include_in_schema=False)

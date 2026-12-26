@@ -1,13 +1,41 @@
+import pytest
+
 from booker_api.config import settings
+from booker_api.main import app
 
 
-def test_health(client):
+@pytest.mark.parametrize("capability", [False, None, "true", 1])
+def test_health(client, monkeypatch, capability):
+    monkeypatch.setattr(app.state, "event_create_idempotency_v1", capability, raising=False)
     res = client.get("/health")
     assert res.status_code == 200
     body = res.json()
     assert body["ok"] is True
     assert body == {"ok": True}
     assert res.headers["cache-control"] == "no-store"
+
+
+def test_health_without_capability_state(client, monkeypatch):
+    monkeypatch.delattr(app.state, "event_create_idempotency_v1", raising=False)
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_health_advertises_only_validated_event_create_capability(client, monkeypatch):
+    from booker_api.routers import health as health_module
+
+    def unexpected_database_probe():
+        pytest.fail("Public liveness must not access database readiness")
+
+    monkeypatch.setattr(health_module, "_database_ready", unexpected_database_probe)
+    monkeypatch.setattr(health_module.engine, "connect", unexpected_database_probe)
+    monkeypatch.setattr(app.state, "event_create_idempotency_v1", True, raising=False)
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "event_create_idempotency_v1": True}
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_readiness_ok_in_dev(client):
