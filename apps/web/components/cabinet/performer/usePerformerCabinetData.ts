@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, getActiveOrg, getToken, setActiveOrg, trackClientEvent } from "@/lib/api";
 import { cabinetPathForKind } from "@/lib/cabinetRoutes";
 import type {
@@ -29,6 +29,9 @@ export function usePerformerCabinetData() {
   const [requests, setRequests] = useState<PerformerRequest[]>([]);
   const [bookings, setBookings] = useState<PerformerBooking[]>([]);
   const [dealRooms, setDealRooms] = useState<PerformerDealRoom[]>([]);
+  const [missingDealRoomIds, setMissingDealRoomIds] = useState<string[]>([]);
+  const [dealDetailsLoading, setDealDetailsLoading] = useState(false);
+  const dealDetailsGeneration = useRef(0);
   const [completeness, setCompleteness] = useState<ProfileCompleteness | null>(null);
   const [offerError, setOfferError] = useState<{ requestId: string; message: string } | null>(null);
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
@@ -40,6 +43,8 @@ export function usePerformerCabinetData() {
       setReady(true);
       return;
     }
+    const generation = ++dealDetailsGeneration.current;
+    setDealDetailsLoading(true);
     try {
       const me = await api<{
         email: string;
@@ -82,12 +87,16 @@ export function usePerformerCabinetData() {
           api<PerformerDealRoom>(`/deal-room/${b.id}`).catch(() => null),
         ),
       );
-      setDealRooms(rooms.filter((r): r is PerformerDealRoom => r != null));
+      if (generation === dealDetailsGeneration.current) {
+        setDealRooms(rooms.filter((r): r is PerformerDealRoom => r != null));
+        setMissingDealRoomIds(activeBookings.filter((_, index) => rooms[index] === null).map((b) => b.id));
+      }
       trackClientEvent("cabinet.viewed", { kind: "performer" });
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ошибка");
     } finally {
+      if (generation === dealDetailsGeneration.current) setDealDetailsLoading(false);
       setReady(true);
     }
   }, [router]);
@@ -95,6 +104,23 @@ export function usePerformerCabinetData() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function retryMissingDealRooms() {
+    if (!missingDealRoomIds.length || dealDetailsLoading || getActiveOrg() !== orgId) return;
+    const generation = dealDetailsGeneration.current;
+    setDealDetailsLoading(true);
+    try {
+      const rooms = await Promise.all(missingDealRoomIds.map((id) =>
+        api<PerformerDealRoom>(`/deal-room/${id}`).catch(() => null),
+      ));
+      if (generation !== dealDetailsGeneration.current || getActiveOrg() !== orgId) return;
+      const recovered = rooms.filter((room): room is PerformerDealRoom => room != null);
+      setDealRooms((current) => [...current.filter((room) => !recovered.some((next) => next.booking_id === room.booking_id)), ...recovered]);
+      setMissingDealRoomIds(missingDealRoomIds.filter((_, index) => rooms[index] === null));
+    } finally {
+      if (generation === dealDetailsGeneration.current) setDealDetailsLoading(false);
+    }
+  }
 
   const now = Date.now();
 
@@ -183,6 +209,7 @@ export function usePerformerCabinetData() {
   const empty =
     ready &&
     !error &&
+    missingDealRoomIds.length === 0 &&
     newRequests.length === 0 &&
     awaitingResponse.length === 0 &&
     expiringOffers.length === 0 &&
@@ -232,6 +259,9 @@ export function usePerformerCabinetData() {
     negotiations: dealRooms.filter(d=>d.status==="Negotiation"),
     expiringOffers,
     activeHolds,
+    dealDetailsPartial: missingDealRoomIds.length > 0,
+    dealDetailsLoading,
+    retryMissingDealRooms,
     upcomingPerformances,
     calendarConflicts,
     profileIncomplete,

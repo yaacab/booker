@@ -36,6 +36,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
     ready, error, email, orgName, orgId, role, artistId, requests, bookings,
     newRequests, awaitingResponse, negotiations, expiringOffers, activeHolds, upcomingPerformances,
     calendarConflicts, profileIncomplete, profileCompleteness, offerBusy, offerError, sendOffer, reload,
+    dealDetailsPartial, dealDetailsLoading, retryMissingDealRooms,
   } = usePerformerCabinetData();
   const [calendarRevision, setCalendarRevision] = useState(0);
   const completenessScore = profileCompleteness?.score;
@@ -52,6 +53,13 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         ? isWriteRole(role) ? [{ href: "#performer-service-form", label: "Добавить услугу", primary: true }] : []
         : [{ href: "/briefs", label: "Подобрать выступления", primary: true }, { href: artistId ? `/artists/${artistId}` : "/cabinet/performer/services", label: "Смотреть профиль" }];
 
+  const partialDealsAlert = dealDetailsPartial ? <div className="cabinet-alert">
+    <p role="alert">Не удалось загрузить данные некоторых сделок. Проверьте сделки или повторите загрузку.</p>
+    <button type="button" className="secondary" disabled={dealDetailsLoading} onClick={() => void retryMissingDealRooms()}>
+      {dealDetailsLoading ? "Загружаем сделки…" : "Повторить загрузку сделок"}
+    </button>
+  </div> : null;
+
   return <CabinetPageShell
     mode="performer" kindKey="artist" section={section} title={title} subtitle={subtitle}
     ready={ready} error={error} email={email} orgName={orgName} empty={false} emptyState={null}
@@ -59,7 +67,9 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
     metrics={section === "home" ? [
       { label: "Новые заявки", value: newRequests.length, hint: "требуют ответа", tone: newRequests.length ? "wait" : "default" },
       { label: "Предстоящие выступления", value: upcomingPerformances.length, hint: "подтверждённые и активные", tone: "ok" },
-      { label: "Ждут заказчика", value: awaitingResponse.length, hint: "предложения отправлены" },
+      { label: "Ждут заказчика",
+        value: dealDetailsPartial ? (awaitingResponse.length ? `≥${awaitingResponse.length}` : "—") : awaitingResponse.length,
+        hint: dealDetailsPartial ? "часть сделок не загружена" : "предложения отправлены" },
       { label: "Профиль", value: completenessScore != null ? `${completenessScore}%` : "—", hint: "готовность к бронированию" },
     ] : undefined}
     lead={section === "calendar" && orgId ? <>
@@ -68,13 +78,19 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         <summary>Открыть свободные даты <span aria-hidden="true">＋</span></summary>
         <OpenSlotsWidget orgId={orgId} role={role} orgName={orgName} supplyKind="artist" onChanged={() => { setCalendarRevision(value => value + 1); void reload(); }} />
       </details>
-    </> : section === "requests" ? <RequestsInboxWidget offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+    </> : section === "requests" ? <>
+      {partialDealsAlert}
+      <RequestsInboxWidget offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+    </>
       : section === "services" && orgId ? <ServicesWidget orgId={orgId} role={role} />
-      : section === "home" ? <div className="workspace-overview-grid">
-        {offerError && <p role="alert">{offerError.message}</p>}
-        <NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} />
-        {activeHolds.length ? <HoldsWidget holds={activeHolds} /> : negotiations.length ? <AwaitingResponseWidget deals={negotiations} /> : <UpcomingPerformancesWidget bookings={upcomingPerformances} />}
-      </div> : null}
+      : section === "home" ? <>
+        {partialDealsAlert}
+        <div className="workspace-overview-grid">
+          {offerError && <p role="alert">{offerError.message}</p>}
+          <NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} />
+          {activeHolds.length ? <HoldsWidget holds={activeHolds} /> : negotiations.length ? <AwaitingResponseWidget deals={negotiations} /> : (!dealDetailsPartial || upcomingPerformances.length > 0) ? <UpcomingPerformancesWidget bookings={upcomingPerformances} /> : null}
+        </div>
+      </> : null}
     footer={orgId ? <details className="workspace-disclosure workspace-settings" id="supply-settings">
       <summary>Настройки профиля, календаря и услуг <span aria-hidden="true">＋</span></summary>
       <SupplyCabinetSection orgId={orgId} role={role} />
@@ -104,7 +120,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         {activeHolds.length>0||negotiations.length>0?<UpcomingPerformancesWidget bookings={upcomingPerformances} />:null}
         {orgId ? <CalendarOverviewWidget orgId={orgId} artistId={artistId} bookings={bookings} compact role={role} /> : null}
         {orgId ? <ReputationWidget orgId={orgId} accent="performer" /> : null}
-        {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <PerformerOnboardingWidget profileComplete={!profileIncomplete} hasOpenSlots={upcomingPerformances.length > 0 || activeHolds.length > 0} hasRequests={newRequests.length + awaitingResponse.length > 0} />}
+        {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : !dealDetailsPartial ? <PerformerOnboardingWidget profileComplete={!profileIncomplete} hasOpenSlots={upcomingPerformances.length > 0 || activeHolds.length > 0} hasRequests={newRequests.length + awaitingResponse.length > 0} /> : null}
       </section>
       {orgId ? <details className="workspace-disclosure" id="publication-controls">
         <summary>Витрина, услуги и свободные даты <span aria-hidden="true">＋</span></summary>
