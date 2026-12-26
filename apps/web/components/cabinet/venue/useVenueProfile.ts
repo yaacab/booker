@@ -6,13 +6,15 @@ import type { VenueProfile } from "./types";
 
 export function useVenueProfile(venueId: string, role: string) {
   const [profile, setProfile] = useState<VenueProfile | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(venueId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const reload = useCallback(async () => {
     if (!venueId) {
       setProfile(null);
+      setError("");
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -21,7 +23,7 @@ export function useVenueProfile(venueId: string, role: string) {
       setProfile(page);
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить площадку");
+      setError(err instanceof Error ? err.message : "Попробуйте ещё раз.");
       setProfile(null);
     } finally {
       setLoading(false);
