@@ -29,6 +29,8 @@ export default defineConfig(isolated, {
     "performer-profile-read-recovery.spec.ts",
     "venue-halls-refresh.spec.ts",
     "venue-package-wiring.spec.ts",
+    "performer-package-disclosure.spec.ts",
+    "venue-consent-wiring.spec.ts",
     "studio-stale-draft.spec.ts",
     "studio-partial-submit.spec.ts",
     "studio-hall-preference.spec.ts",
