@@ -43,6 +43,7 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
   const [editingRider, setEditingRider] = useState(false);
 
   const rider = profile?.rider || {};
+  const completedProfileBookings = profile?.facts?.completed_profile_booking_count;
   const hasRider = Boolean(rider.format || rider.lineup || rider.tech);
 
   return (
@@ -87,6 +88,9 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
             <li>
               <strong>{profile.name}</strong> · {categoryLabel(profile.category)} · {profile.city}
             </li>
+            {canManage && typeof completedProfileBookings === "number" && Number.isSafeInteger(completedProfileBookings) && completedProfileBookings >= 0 ? (
+              <li data-testid="performer-completed-profile-bookings">Завершённые сделки этого профиля в Букере: <strong>{completedProfileBookings}</strong></li>
+            ) : null}
             {profile.verified ? (
               <li>● Верификация пройдена</li>
             ) : profile.verification_request_queued ? (

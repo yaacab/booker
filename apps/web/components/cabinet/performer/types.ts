@@ -70,6 +70,7 @@ export type PerformerArtistProfile = {
   verified_status?: string;
   media_url: string | null;
   rider: Record<string, string>;
+  facts?: { completed_profile_booking_count?: unknown };
   tariffs: { id: string; title: string; honorarium_rub: number; public_package?: unknown }[];
   slots: { id: string; status: string; starts_at: string; ends_at: string }[];
   publication_enabled?: boolean;
