@@ -34,6 +34,7 @@ export default defineConfig(isolated, {
     "performer-package-disclosure-real.spec.ts",
     "venue-package-disclosure-real.spec.ts",
     "performer-completed-profile-fact.spec.ts",
+    "venue-private-completed-metric.spec.ts",
     "studio-stale-draft.spec.ts",
     "studio-partial-submit.spec.ts",
     "studio-hall-preference.spec.ts",
