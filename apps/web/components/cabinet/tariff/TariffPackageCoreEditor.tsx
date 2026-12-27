@@ -81,7 +81,7 @@ function CoreEditor({ role, state, confirmedHalls, onSave, onClear }: Props) {
   return <div className="card">
     <p className="cabinet-eyebrow">Основные параметры пакета</p>
     {complete ? <p className="timeline">Указано {complete.completed} из {complete.total} дополнительных полей и разделов пакета.</p> : null}
-    <p className="timeline">Необязательно. Указанные параметры видны заказчикам и не влияют на доступность публикации. Состав услуг и райдер в этом редакторе не меняются.</p>
+    <p className="timeline">Параметры необязательны и не влияют на доступность публикации. Показ заказчикам настраивается отдельно. Состав услуг и райдер в этом редакторе не меняются.</p>
     {!initial ? (
       <p role="alert" className="timeline">
         {state.kind === "unknown" ? "Сведения о пакете не загружены. Сначала обновите данные." :
