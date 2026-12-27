@@ -20,6 +20,7 @@ export default defineConfig(isolated, {
     "dashboard-primary-details.spec.ts",
     "artist-profile-facts.spec.ts",
     "compare-date.spec.ts",
+    "compare-date-real.spec.ts",
     "performer-profile-read-recovery.spec.ts",
     "venue-halls-refresh.spec.ts",
     "studio-stale-draft.spec.ts",
