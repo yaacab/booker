@@ -22,6 +22,7 @@ import {
   type RequirementLite,
 } from "@/lib/eventDayOps";
 import { STATUS_LABEL } from "@/lib/status";
+import styles from "./control-room.module.css";
 
 type Requirement = RequirementLite & { notes?: string };
 
@@ -74,6 +75,7 @@ function searchHref(
 ): string {
   const q = new URLSearchParams({ date });
   if (category) q.set("category", category);
+  if (category === "venue") q.set("kind", "venue");
   if (city) q.set("city", city);
   if (eventId) q.set("event", eventId);
   if (requirementId) q.set("requirement", requirementId);
@@ -376,7 +378,7 @@ function RequestDeal({ item }: { item: EventRequest }) {
   return (
     <p className="timeline">
       {item.resource_name ? <strong>{item.resource_name} </strong> : null}
-      <span className={`chip ${chipCls(status)}`}>{STATUS_LABEL[status] || status}</span>
+      <span className={`chip ${chipCls(status)} ${status === "DateHeld" ? styles.held : isSecured(item) ? styles.secured : ""}`}>{status === "DateHeld" ? "Дата удерживается — не подтверждено" : STATUS_LABEL[status] || status}</span>
       {isActiveOfferRequest(item) && isOfferAmount(item.offer_total_rub) ? <span> · предложение {money(item.offer_total_rub)}</span> : null}
       {item.booking_id ? (
         <>
@@ -483,9 +485,14 @@ export default function EventPage() {
     setDraft((rows) => rows.filter((_, i) => i !== index));
   }
 
+  function openRoleEditor() {
+    setEditingRoles(true);
+    requestAnimationFrame(() => document.getElementById("event-role-editor")?.scrollIntoView({ block: "center" }));
+  }
+
   if (!ready) {
     return (
-      <main>
+      <main className={styles.route}>
         <p className="kicker">Событие</p>
         <h1>Событие</h1>
         <div className="skeleton" style={{ minHeight: 180 }} role="status" aria-label="Загрузка события" />
@@ -495,7 +502,7 @@ export default function EventPage() {
 
   if (error || !event) {
     return (
-      <main>
+      <main className={styles.route}>
         <p className="kicker">Событие</p>
         <h1>Событие</h1>
         <p role="alert">
@@ -534,23 +541,58 @@ export default function EventPage() {
   // The Studio appends a machine-generated submit key; leave all human notes intact.
   const notes = event.notes?.replace(/; idempotency:(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|esm-\d+-[a-z0-9]*)$/i, "");
   const date = moscowDate(event.event_date);
+  const hasTeamData = Array.isArray(event.requirements) && Array.isArray(event.requests);
+  const activeDeal = activeRequests.find(item => item.booking_id && ["Negotiation", "DateHeld", "AwaitingContract", "AwaitingPayment", "Dispute"].includes(item.booking_status || item.status));
+  const missingRole = nextSteps.find(step => step.blocker === "no_request" && !needsReplacement(step));
+  const terminal = event.status === "Cancelled" || event.status === "Completed";
+  let actionText = "Состав пока не указан.";
+  let actionControl = null;
+  if (terminal) {
+    actionText = event.status === "Cancelled" ? "Событие отменено." : "Событие завершено.";
+  } else if (!hasTeamData) {
+    actionText = "Данные состава не загружены — проверьте событие позже.";
+  } else if (activeDeal) {
+    actionText = activeDeal.booking_status === "DateHeld"
+      ? "Дата удерживается, но сделка ещё не подтверждена. Проверьте условия."
+      : "Проверьте условия и текущий этап сделки.";
+    actionControl = <Link className="btn" href={`/deals/${activeDeal.booking_id}`}>Открыть Deal Room</Link>;
+  } else if (missingRole) {
+    const venue = missingRole.requirement.category_code === "venue";
+    actionText = venue ? "Подберите площадку." : `Подберите исполнителя: ${missingRole.label}.`;
+    actionControl = <Link className="btn" href={searchHref(date, missingRole.requirement.category_code, event.city, event.id, missingRole.requirement.id)}>{venue ? "Подобрать площадку" : "Найти исполнителя"}</Link>;
+  } else if (nextSteps.length || looseOpen.length) {
+    actionText = "Проверьте открытые заявки и следующие шаги.";
+    actionControl = <Link className="btn" href="#event-next-steps">Проверить заявки</Link>;
+  } else if (!totalPositions && canWrite) {
+    actionText = "Добавьте роли, чтобы начать собирать команду.";
+    actionControl = <button type="button" className="btn" onClick={openRoleEditor}>Добавить роли</button>;
+  } else if (totalPositions && filledPositions === totalPositions) {
+    actionText = "Все позиции подтверждены. Можно сосредоточиться на дне события.";
+  } else if (totalPositions) {
+    actionText = "Проверьте состояние сделок в составе.";
+    actionControl = <Link className="btn" href="#event-team">Проверить состав</Link>;
+  }
 
   return (
-    <main className="event-reference-page">
+    <main className={`event-reference-page ${styles.route}`}>
       <header className="event-control-hero">
         <div><Link className="deal-back" href="/cabinet">← Мои события</Link><p className="studio-eyebrow">Событие / {event.id.slice(0, 8)}</p><h1>{event.title}</h1><p className="event-control-meta"><span>{formatWhen(event.event_date)}</span>{event.city ? <span>{event.city}</span> : null}{event.guest_count ? <span>{guestsLabel(event.guest_count)}</span> : null}</p><span className={`chip ${chipCls(event.status)}`}>{STATUS_LABEL[event.status] || event.status}</span></div>
         <aside className="event-readiness"><span className="kicker">Команда события</span><strong>{filledPositions}<span> / {totalPositions}</span></strong><p>{totalPositions === 0 ? "Добавьте роли для вашего события" : filledPositions === totalPositions ? "Все позиции подтверждены договором" : inWorkPositions > filledPositions ? `подтверждено договором · ещё ${inWorkPositions - filledPositions} в работе` : "подтверждено договором"}</p>{totalPositions > 0 ? <progress max={totalPositions} value={filledPositions} aria-label="Закрытие состава" /> : null}</aside>
       </header>
-      <section className="event-brief card tint" aria-label="Параметры события">
+      <section className={`event-brief card tint ${styles.brief}`} aria-label="Параметры события">
         <dl className="request-detail-facts">
-          <div><dt>Бюджет (лимит)</dt><dd>{budgetKnown ? `до ${money(budget)}` : budget === null ? "не указан" : "не загружен"}</dd></div>
+          <div className={styles.budget}><dt>Бюджет (лимит)</dt><dd>{budgetKnown ? `до ${money(budget)}` : budget === null ? "не указан" : "не загружен"}</dd></div>
           <div><dt>Предложения исполнителей</dt><dd>{offersKnown ? (offersTotal ? money(offersTotal) : "пока нет") : offersTotal ? `${money(offersTotal)} · не все загружены` : "не загружены"}</dd></div>
           <div><dt>Заметки к событию</dt><dd style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{notes === undefined ? "не загружены" : notes.trim() ? notes : "не указаны"}</dd></div>
         </dl>
         {budgetKnown && offersKnown && offersTotal > budget ? <p className="timeline" role="status">Сумма предложений больше вашего лимита на {money(offersTotal - budget)} — обсудите условия в сделках или измените лимит.</p> : null}
       </section>
+      <section className={`card ${styles.action}`} aria-label="Ближайшее действие">
+        <div><h2>Ближайшее действие</h2><p>{actionText}</p></div>
+        {actionControl}
+      </section>
       <div className="event-control-actions">
-        {canWrite ? <button type="button" className="secondary" onClick={() => { setEditingRoles(true); requestAnimationFrame(() => document.getElementById("event-role-editor")?.scrollIntoView({ block: "center" })); }}>Редактировать состав</button> : null}
+        {canWrite ? <button type="button" className="secondary" onClick={openRoleEditor}>Редактировать состав</button> : null}
         <button
           type="button"
           className="secondary"
@@ -581,7 +623,7 @@ export default function EventPage() {
       ) : null}
       <DayStatusPanel eventId={event.id} canWrite={canWrite} onUpdated={() => void loadEvent(event.id)} />
       <div className="event-control-body">
-      <section className="event-team-section"><div className="event-section-title"><h2>Команда события</h2><span>{requirements.length} ролей</span></div>
+      <section className="event-team-section" id="event-team"><div className="event-section-title"><h2>Команда события</h2><span>{requirements.length} ролей</span></div>
       {canWrite ? (
         <details id="event-role-editor" className="card event-role-editor" open={editingRoles} onToggle={(e) => setEditingRoles(e.currentTarget.open)}>
           <summary>Состав и роли <span aria-hidden="true">+</span></summary>
@@ -658,7 +700,7 @@ export default function EventPage() {
                   <RequestDeal key={item.id} item={item} />
                 ))}
                 <p>
-                  <Link className="event-role-search" href={searchHref(date, code, event.city, event.id, req.id)}>Найти на эту дату <span aria-hidden="true">→</span></Link>
+                  <Link className="event-role-search" href={searchHref(date, code, event.city, event.id, req.id)}>{code === "venue" ? "Подобрать площадку на эту дату" : "Найти на эту дату"} <span aria-hidden="true">→</span></Link>
                 </p>
               </article>
             );
@@ -667,7 +709,7 @@ export default function EventPage() {
       )}
       </section>
       {requirements.length > 0 || looseOpen.length > 0 ? (
-        <section className="event-next-steps">
+        <section className="event-next-steps" id="event-next-steps">
           <div className="event-section-title"><h2>Следующие шаги</h2><span>К событию</span></div>
           <article className="card tint">
             {nextSteps.length === 0 && looseOpen.length === 0 ? (
@@ -683,7 +725,7 @@ export default function EventPage() {
                           <span className="timeline"> — нужно ещё {step.openSlots}</span>
                         ) : null}
                         <p className="timeline">
-                          Следующий шаг: {BLOCKER_LABEL[step.blocker]}
+                          Следующий шаг: {step.requirement.category_code === "venue" && step.blocker !== "no_booking" ? step.blocker === "no_request" ? "Подберите площадку" : "дождитесь предложения площадки" : BLOCKER_LABEL[step.blocker]}
                           {step.filled > 0 ? ` (${step.filled} из ${step.need} закрыто)` : null}
                         </p>
                         {step.openRequests.map((item) => (
@@ -710,7 +752,7 @@ export default function EventPage() {
                                 step.requirement.id,
                               )}
                             >
-                              Найти
+                              {step.requirement.category_code === "venue" ? "Подобрать площадку" : "Найти"}
                             </Link>
                           </p>
                         )}

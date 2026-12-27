@@ -1,0 +1,83 @@
+/* Only Control Room. The header remains unchanged on all other routes. */
+.route :global(.event-control-hero) {
+  margin-bottom: 16px;
+}
+.route .brief :global(.request-detail-facts) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin: 0;
+}
+.route .brief :global(.request-detail-facts) > div {
+  min-width: 0;
+}
+.route .brief :global(.request-detail-facts) > div:last-child {
+  grid-column: 1 / -1;
+}
+.route .brief dt {
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.route .brief dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 650;
+}
+.route .brief .budget dd {
+  font-size: clamp(22px, 3vw, 32px);
+  line-height: 1.2;
+  font-weight: 750;
+}
+.route :global(.event-readiness) > p {
+  font-size: 13px;
+}
+.route .action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-top: 16px;
+  padding: 20px;
+  border-inline-start: 3px solid var(--accent, #b8955a);
+}
+.route .action > div {
+  flex: 1 1 260px;
+}
+.route .action h2 {
+  font-size: 20px;
+  margin: 0 0 6px;
+}
+.route .action p {
+  margin: 0;
+  line-height: 1.5;
+}
+.route .action :is(a,button) {
+  min-height: 44px;
+}
+.route .held {
+  border-style: dashed;
+  border-width: 2px;
+  white-space: normal;
+}
+.route .secured {
+  border-width: 2px;
+  font-weight: 750;
+}
+@media (max-width: 767px) {
+  :global(body):has(.route) :global(header.top) {
+    position: relative;
+    top: auto;
+  }
+  .route .brief :global(.request-detail-facts) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .route .action :is(a,button) {
+    width: 100%;
+  }
+  .route :is(a[href],button,input,select,textarea,summary,[tabindex]) {
+    scroll-margin-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+}
