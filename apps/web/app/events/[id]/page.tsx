@@ -447,7 +447,7 @@ export default function EventPage() {
   }, [event?.title]);
 
   async function saveRequirements() {
-    if (!event) return;
+    if (!event || !canWrite || !Array.isArray(event.requirements) || !Array.isArray(event.requests)) return;
     setSaving(true);
     setEditError("");
     try {
@@ -542,6 +542,7 @@ export default function EventPage() {
   const notes = event.notes?.replace(/; idempotency:(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|esm-\d+-[a-z0-9]*)$/i, "");
   const date = moscowDate(event.event_date);
   const hasTeamData = Array.isArray(event.requirements) && Array.isArray(event.requests);
+  const canEditTeam = canWrite && hasTeamData;
   const activeDeal = activeRequests.find(item => item.booking_id && ["Negotiation", "DateHeld", "AwaitingContract", "AwaitingPayment", "Dispute"].includes(item.booking_status || item.status));
   const missingRole = nextSteps.find(step => step.blocker === "no_request" && !needsReplacement(step));
   const terminal = event.status === "Cancelled" || event.status === "Completed";
@@ -573,11 +574,18 @@ export default function EventPage() {
     actionControl = <Link className="btn" href="#event-team">Проверить состав</Link>;
   }
 
+  if (!hasTeamData) {
+    actionControl = <button type="button" className="secondary" onClick={() => {
+      setReady(false);
+      setLoadAttempt(value => value + 1);
+    }}>Повторить загрузку события</button>;
+  }
+
   return (
     <main className={`event-reference-page ${styles.route}`}>
       <header className="event-control-hero">
         <div><Link className="deal-back" href="/cabinet">← Мои события</Link><p className="studio-eyebrow">Событие / {event.id.slice(0, 8)}</p><h1>{event.title}</h1><p className="event-control-meta"><span>{formatWhen(event.event_date)}</span>{event.city ? <span>{event.city}</span> : null}{event.guest_count ? <span>{guestsLabel(event.guest_count)}</span> : null}</p><span className={`chip ${chipCls(event.status)}`}>{STATUS_LABEL[event.status] || event.status}</span></div>
-        <aside className="event-readiness"><span className="kicker">Команда события</span><strong>{filledPositions}<span> / {totalPositions}</span></strong><p>{totalPositions === 0 ? "Добавьте роли для вашего события" : filledPositions === totalPositions ? "Все позиции подтверждены договором" : inWorkPositions > filledPositions ? `подтверждено договором · ещё ${inWorkPositions - filledPositions} в работе` : "подтверждено договором"}</p>{totalPositions > 0 ? <progress max={totalPositions} value={filledPositions} aria-label="Закрытие состава" /> : null}</aside>
+        <aside className="event-readiness"><span className="kicker">Команда события</span>{hasTeamData ? <><strong>{filledPositions}<span> / {totalPositions}</span></strong><p>{totalPositions === 0 ? "Добавьте роли для вашего события" : filledPositions === totalPositions ? "Все позиции подтверждены договором" : inWorkPositions > filledPositions ? `подтверждено договором · ещё ${inWorkPositions - filledPositions} в работе` : "подтверждено договором"}</p>{totalPositions > 0 ? <progress max={totalPositions} value={filledPositions} aria-label="Закрытие состава" /> : null}</> : <p>Данные состава не загружены</p>}</aside>
       </header>
       <section className={`event-brief card tint ${styles.brief}`} aria-label="Параметры события">
         <dl className="request-detail-facts">
@@ -592,7 +600,7 @@ export default function EventPage() {
         {actionControl}
       </section>
       <div className="event-control-actions">
-        {canWrite ? <button type="button" className="secondary" onClick={openRoleEditor}>Редактировать состав</button> : null}
+        {canEditTeam ? <button type="button" className="secondary" onClick={openRoleEditor}>Редактировать состав</button> : null}
         <button
           type="button"
           className="secondary"
@@ -621,10 +629,10 @@ export default function EventPage() {
           {packError}
         </p>
       ) : null}
-      <DayStatusPanel eventId={event.id} canWrite={canWrite} onUpdated={() => void loadEvent(event.id)} />
+      <DayStatusPanel eventId={event.id} canWrite={canEditTeam} onUpdated={() => void loadEvent(event.id)} />
       <div className="event-control-body">
-      <section className="event-team-section" id="event-team"><div className="event-section-title"><h2>Команда события</h2><span>{requirements.length} ролей</span></div>
-      {canWrite ? (
+      <section className="event-team-section" id="event-team"><div className="event-section-title"><h2>Команда события</h2><span>{hasTeamData ? `${requirements.length} ролей` : "Не загружено"}</span></div>
+      {canEditTeam ? (
         <details id="event-role-editor" className="card event-role-editor" open={editingRoles} onToggle={(e) => setEditingRoles(e.currentTarget.open)}>
           <summary>Состав и роли <span aria-hidden="true">+</span></summary>
           <p className="timeline">Добавьте роли и укажите, сколько участников нужно.</p>
@@ -683,7 +691,9 @@ export default function EventPage() {
           ) : null}
         </details>
       ) : null}
-      {requirements.length === 0 ? (
+      {!hasTeamData ? (
+        <p className="timeline">Данные состава не загружены.</p>
+      ) : requirements.length === 0 ? (
         <p className="timeline">Состав пока не указан. Добавьте роли в заявке — цена на этом экране не считается.</p>
       ) : (
         <div className="event-team-list">
@@ -708,7 +718,7 @@ export default function EventPage() {
         </div>
       )}
       </section>
-      {requirements.length > 0 || looseOpen.length > 0 ? (
+      {hasTeamData && (requirements.length > 0 || looseOpen.length > 0) ? (
         <section className="event-next-steps" id="event-next-steps">
           <div className="event-section-title"><h2>Следующие шаги</h2><span>К событию</span></div>
           <article className="card tint">
@@ -775,7 +785,7 @@ export default function EventPage() {
         </section>
       ) : null}
       </div>
-      {looseRequests.length > 0 ? (
+      {hasTeamData && looseRequests.length > 0 ? (
         <>
           <h2>Приглашённые отдельно</h2>
           <article className="card tint">

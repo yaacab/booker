@@ -87,3 +87,96 @@ test("recovered event detail retries failed reads without resending existing req
   await expect(page.getByRole("link", { name: "Вернуться в кабинет" })).toBeVisible();
   await expect(retry).toBeHidden();
 });
+
+test("incomplete team reads never masquerade as empty editable composition", async ({ browser, request, baseURL }, info) => {
+  test.setTimeout(120_000);
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+  expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
+  expect(new URL(baseURL!).hostname).toBe("127.0.0.1");
+  const customer = await register(request, `e2e-event-partial-${Date.now()}@booker.test`, "E2E Заказчик");
+  const org = await postJson<{ id: string }>(request, "/orgs", customer.token, { name: "E2E Событие", kind: "customer" });
+  const catalog = await getJson<{ items: { id: string; name: string }[] }>(request, "/catalog/search?city=Москва&category=dj", customer.token, org.id);
+  const artist = catalog.items.find(item => item.name === "DJ Nova")!;
+  expect(artist).toBeTruthy();
+  const title = "E2E Событие · неполное чтение";
+  const event = await postJson<{ id: string; requirements: { id: string; category_code: string }[] }>(request, "/events", customer.token, {
+    organization_id: org.id, title, city: "Москва", event_date: new Date(Date.now() + 35 * 86400_000).toISOString(),
+    guest_count: 80, budget_rub: 200000, requirements: [{ category_code: "dj", qty: 1 }, { category_code: "host", qty: 1 }],
+  }, org.id);
+  const dj = event.requirements.find(r => r.category_code === "dj")!;
+  const host = event.requirements.find(r => r.category_code === "host")!;
+  const existing = await postJson<{ id: string }>(request, `/events/${event.id}/requests`, customer.token, { resource_type: "artist", resource_id: artist.id, requirement_id: dj.id }, org.id);
+  const empty = await postJson<{ id: string }>(request, "/events", customer.token, { organization_id: org.id, title: "E2E Событие без состава", event_date: new Date(Date.now() + 35 * 86400_000).toISOString() }, org.id);
+  const path = `/events/${event.id}`;
+  const read = () => getJson<{ requirements: { id: string }[]; requests: { id: string; requirement_id: string }[] }>(request, path, customer.token, org.id);
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    const context = await browser.newContext({ baseURL, viewport, reducedMotion: "reduce", serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
+    let writes = 0;
+    let missing: ("requirements" | "requests")[] = [];
+    try {
+      await context.route(url => url.protocol === "http:" || url.protocol === "https:", async route => {
+        const u = new URL(route.request().url());
+        if (u.origin === new URL(baseURL!).origin) return route.continue();
+        if (u.origin !== new URL(API_BASE).origin) return route.abort();
+        const method = route.request().method();
+        if (u.pathname === "/analytics/events" && method === "POST") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": new URL(baseURL!).origin } });
+        if (!["GET", "OPTIONS"].includes(method)) { writes++; return route.abort(); }
+        if (u.pathname === path && method === "GET" && missing.length) {
+          const response = await route.fetch();
+          const data = await response.json();
+          for (const field of missing) delete data[field];
+          return route.fulfill({ response, json: data });
+        }
+        return route.continue();
+      });
+      const page = await context.newPage();
+      await injectSession(page, customer.token, org.id);
+      const readiness = page.locator(".event-readiness");
+      const team = page.locator(".event-team-section");
+      const action = page.getByRole("region", { name: "Ближайшее действие" });
+      const retry = page.getByRole("button", { name: "Повторить загрузку события" });
+      for (const fields of [["requirements"], ["requests"], ["requirements", "requests"]] as const) {
+        missing = [...fields];
+        await page.goto(path);
+        await expect(page.getByRole("heading", { name: title })).toBeVisible();
+        await expect(page.getByRole("region", { name: "Параметры события" }).getByText("до 200 000 ₽", { exact: true })).toBeVisible();
+        await expect.soft(readiness, fields.join(",")).toContainText("Данные состава не загружены", { timeout: 1000 });
+        await expect.soft(readiness.locator("strong")).toHaveCount(0, { timeout: 1000 });
+        await expect.soft(team).toContainText("Данные состава не загружены", { timeout: 1000 });
+        await expect.soft(team).not.toContainText("Состав пока не указан", { timeout: 1000 });
+        await expect.soft(team.getByText(/\d+ ролей/)).toHaveCount(0, { timeout: 1000 });
+        await expect.soft(page.getByRole("button", { name: "Редактировать состав" })).toHaveCount(0, { timeout: 1000 });
+        await expect.soft(page.locator("#event-role-editor")).toHaveCount(0, { timeout: 1000 });
+        await expect.soft(team.getByRole("link", { name: "Найти на эту дату" })).toHaveCount(0, { timeout: 1000 });
+        await expect.soft(page.locator(".event-next-steps")).toHaveCount(0, { timeout: 1000 });
+        await expect.soft(action).toContainText("Данные состава не загружены", { timeout: 1000 });
+        await expect.soft(retry).toBeVisible({ timeout: 1000 });
+        await page.screenshot({ path: info.outputPath(`${viewport.width}-partial-${fields.join("-")}.png`), fullPage: true });
+        await expect(retry).toBeVisible();
+        {
+          missing = [];
+          const loaded = page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname === path && r.status() === 200);
+          await retry.click(); await loaded;
+          await expect(readiness.getByText("0 / 2", { exact: true })).toBeVisible();
+          await expect(team.getByText("Заявка отправлена", { exact: true })).toBeVisible();
+          const link = team.locator(".event-role-card").filter({ hasText: "Ведущий" }).getByRole("link", { name: "Найти на эту дату" });
+          expect(new URL((await link.getAttribute("href"))!, "http://127.0.0.1").searchParams.get("requirement")).toBe(host.id);
+          await expect(page.getByRole("button", { name: "Редактировать состав" })).toBeVisible();
+          await expect(retry).toBeHidden();
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+      }
+      missing = [];
+      await page.goto(`/events/${empty.id}`);
+      await expect(page.getByRole("heading", { name: "E2E Событие без состава" })).toBeVisible();
+      await expect(readiness.getByText("0 / 0", { exact: true })).toBeVisible();
+      await expect(team).toContainText("Состав пока не указан");
+      await expect(page.getByRole("button", { name: "Добавить роли" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Редактировать состав" })).toBeVisible();
+      expect(writes).toBe(0);
+      expect((await read()).requests).toMatchObject([{ id: existing.id, requirement_id: dj.id }]);
+      expect((await read()).requirements.map(r => r.id).sort()).toEqual([dj.id, host.id].sort());
+    } finally { await context.close(); }
+  }
+});
