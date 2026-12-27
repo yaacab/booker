@@ -1,8 +1,17 @@
 import { expect, test } from "@playwright/test";
-import { injectSession, seedRequestAwaitingOffer } from "./helpers";
+import { API_BASE, injectSession, seedRequestAwaitingOffer } from "./helpers";
 
 test("performer requests header leaves scrolled headings and offer controls readable on mobile", async ({ browser, request, baseURL }, info) => {
   test.setTimeout(180_000);
+  const api = new URL(API_BASE), web = new URL(baseURL!);
+  const isolated = (url: URL, port: string) => url.protocol === "http:" && url.hostname === "127.0.0.1" && !!url.port && url.port !== port;
+  if (process.env.BOOKER_RUNTIME_ENV !== "test" || process.env.BOOKER_ALLOW_DEMO_SEED !== "1" ||
+      !process.env.BOOKER_DATABASE_URL?.startsWith("sqlite:////tmp/") ||
+      !process.env.BOOKER_UPLOAD_DIR?.startsWith("/tmp/") || !process.env.BOOKER_E2E_TOKEN_CACHE?.startsWith("/tmp/") ||
+      process.env.BOOKER_PAYMENT_PROVIDER !== "stub" || process.env.BOOKER_EMAIL_PROVIDER !== "disabled" ||
+      (process.env.BOOKER_SMS_PROVIDER || "disabled") !== "disabled" || (process.env.BOOKER_PUSH_PROVIDER || "disabled") !== "disabled" ||
+      !isolated(api,"8000") || !isolated(web,"3000") || api.origin === web.origin || process.env.BOOKER_CORS_ORIGINS !== web.origin)
+    throw new Error("Request header fixture requires isolated loopback test SQLite and disabled delivery");
   const seed = await seedRequestAwaitingOffer(request);
   for (const viewport of [{width:390,height:844}, {width:320,height:568}, {width:720,height:450}, {width:1440,height:900}]) {
     const context = await browser.newContext({baseURL, viewport, reducedMotion:"reduce"});

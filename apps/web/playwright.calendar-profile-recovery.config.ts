@@ -66,5 +66,8 @@ export default defineConfig(isolated, {
     "performer-multi-artist-contract.spec.ts",
     "performer-multi-artist-real.spec.ts",
     "performer-readiness-scope.spec.ts",
+    "catalog-empty-copy.spec.ts",
+    "request-inbox-truth-copy.spec.ts",
+    "performer-requests-header.spec.ts",
   ],
 });
