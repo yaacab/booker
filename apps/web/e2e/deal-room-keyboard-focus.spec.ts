@@ -36,8 +36,8 @@ async function layout(page:Page){
   return {viewport:innerWidth,height:innerHeight,body:document.body.scrollWidth,document:document.documentElement.scrollWidth,header:{position:s.position,color:s.backgroundColor,blur:s.backdropFilter,bottom:header.getBoundingClientRect().bottom},nav:g(nav),sticky:g(sticky)};
  });
 }
-for(const [width,height] of [[320,568],[390,844],[430,932],[720,450],[768,844],[1440,900]] as const){
- const label=width===720?"720x450 CSS equivalent":`${width}x${height}`;
+for(const [width,height] of [[320,568],[390,844],[430,932],[720,406],[720,450],[768,844],[1440,900]] as const){
+ const label=width===720?`720x${height} CSS viewport (not browser zoom)`:`${width}x${height}`;
  test(`Deal Room sequential keyboard focus ${label}`,async({browser,baseURL},info)=>{
   test.setTimeout(90000);
   const context=await browser.newContext({baseURL,viewport:{width,height},reducedMotion:"reduce",serviceWorkers:"block",proxy:{server:"http://127.0.0.1:9",bypass:"127.0.0.1"}});
@@ -64,8 +64,23 @@ for(const [width,height] of [[320,568],[390,844],[430,932],[720,450],[768,844],[
     const rows=[];
     for(let i=0;i<limit;i++){
      await page.keyboard.press(backward?"Shift+Tab":"Tab");
-     const f=await focused(page);
+     let f=await focused(page);
      if(!f){if(rows.length)break;continue;}
+     if(f.tag==="OL"){
+       // At compact height the focused stage list can already be inside the
+       // viewport but partially behind sticky actions. Wait for focus scroll.
+       await expect.poll(async()=>{
+         const current=await focused(page);
+         if(current)f=current;
+         return !!current&&current.tag==="OL"&&current.hits>0&&!current.blockers.some(x=>x.includes("sticky-cta")||x.includes("bottom-nav")||x==="top");
+       },{timeout:1500}).toBe(true);
+       if(width===720&&height===406){
+         expect(f.total).toBe(25);
+         expect(f.hits).toBe(25);
+         expect(f.stickyTop).not.toBeNull();
+         expect(f.rect.bottom).toBeLessThanOrEqual(f.stickyTop!+1);
+       }
+     }
      rows.push({i,...f});
      visited.add(f.text);
      if(f.blockers.some(x=>x.includes("sticky-cta")||x.includes("bottom-nav")||x==="top")){

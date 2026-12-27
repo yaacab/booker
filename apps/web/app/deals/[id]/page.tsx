@@ -76,6 +76,28 @@ function ackLabel(q: Room["quote"]): string {
   return "ожидает подтверждений";
 }
 
+// A focusable stage list may already be in the browser's viewport but
+// partially behind the sticky next action at short heights / page zoom.
+function revealFocusedProgress(list: HTMLOListElement) {
+  requestAnimationFrame(() => {
+    if (!list.isConnected || document.activeElement !== list) return;
+    const sticky = list.closest(".deal-reference-page")?.querySelector<HTMLElement>(".sticky-cta");
+    if (!sticky || getComputedStyle(sticky).display === "none") return;
+    const rect = list.getBoundingClientRect();
+    const overlay = sticky.getBoundingClientRect();
+    if (overlay.height <= 0 || rect.bottom <= overlay.top || rect.top >= overlay.bottom
+      || rect.right <= overlay.left || rect.left >= overlay.right) return;
+
+    const header = document.querySelector<HTMLElement>("header.top");
+    const headerFixed = header && ["sticky", "fixed"].includes(getComputedStyle(header).position);
+    const visibleTop = headerFixed ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+    // Reveal the obscured bottom without pushing the start behind the header.
+    // If the viewport cannot fit the whole list, retain its visible start.
+    const delta = Math.min(rect.bottom - overlay.top + 4, rect.top - visibleTop - 4);
+    if (delta > 0) window.scrollBy({ top: Math.ceil(delta), behavior: "instant" });
+  });
+}
+
 export default function DealPage() {
   const params = useParams<{ id: string }>();
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("summary");
@@ -304,7 +326,7 @@ export default function DealPage() {
           {room.hold?.expires_at ? <div><span>{room.hold.status === "active" ? "Удержание до" : "Срок удержания (неактивно)"}</span><time dateTime={room.hold.expires_at}>{formatWhen(room.hold.expires_at)} · МСК</time></div> : null}
         </div>
       </header>
-      <ol className="deal-progress" aria-label="Этапы сделки" tabIndex={0}>
+      <ol className="deal-progress" aria-label="Этапы сделки" tabIndex={0} onFocus={(event) => revealFocusedProgress(event.currentTarget)}>
         {journal.map((row, index) => <li key={row.s} className={row.cls} aria-current={row.cls === "now" ? "step" : undefined}><span className="deal-progress-dot" aria-hidden="true">{row.cls === "done" ? "✓" : index + 1}</span><strong>{row.result}</strong><small>{row.state}</small></li>)}
       </ol>
       {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
