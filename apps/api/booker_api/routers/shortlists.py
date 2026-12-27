@@ -24,6 +24,8 @@ from booker_api.models import (
     utcnow,
 )
 from booker_api.publication_eligibility import target_is_public
+from booker_api.review_facts import org_reputation
+from booker_api.routers.catalog import _parse_rider, _rider_formats, _rider_travel_ok
 from booker_api.security import audit, aware, current_user, require_org_writer
 
 router = APIRouter(tags=["shortlists"])
@@ -223,6 +225,19 @@ def public_shared_shortlist(token: str, response: Response, db: Session = Depend
     }
 
 
+def _artist_compare_details(raw: str | None) -> dict:
+    rider = _parse_rider(raw)
+    formats = rider.get("formats")
+    if isinstance(formats, list):
+        rider["formats"] = [item for item in formats if isinstance(item, str)]
+    travel = {}
+    for key in ("travel", "travel_ok", "выезд"):
+        value = rider.get(key)
+        if isinstance(value, (str, bool)) or value in (0, 1):
+            travel[key] = value
+    return {"formats": _rider_formats(rider), "travel_ok": _rider_travel_ok(travel)}
+
+
 @router.get("/compare")
 def compare_candidates(
     target_type: str = Query(...),
@@ -239,11 +254,14 @@ def compare_candidates(
         raise HTTPException(400, "Дубликаты id")
 
     columns: list[dict] = []
+    organizations: dict[str, str] = {}
     if normalized == "artist":
+        detail_fields = ["formats", "travel_ok", "review_count"]
         for aid in id_list:
             artist = db.get(Artist, aid)
             if not artist or not target_is_public(db, "artist", aid):
                 raise HTTPException(404, f"Артист {aid} не найден")
+            organizations[aid] = artist.organization_id
             columns.append(
                 {
                     "id": artist.id,
@@ -252,15 +270,18 @@ def compare_candidates(
                     "category": getattr(artist, "category", None) or "неизвестно",
                     "verified": bool(artist.verified),
                     "capacity": None,
+                    **_artist_compare_details(artist.rider_json),
                 }
             )
     else:
+        detail_fields = ["district", "metro", "hall_count", "review_count"]
         for vid in id_list:
             venue = db.get(Venue, vid)
             if not venue or not target_is_public(db, "venue", vid):
                 raise HTTPException(404, f"Площадка {vid} не найдена")
             halls = db.query(VenueHall).filter(VenueHall.venue_id == venue.id).all()
             max_cap = max([h.capacity for h in halls], default=venue.capacity)
+            organizations[vid] = venue.organization_id
             columns.append(
                 {
                     "id": venue.id,
@@ -269,6 +290,9 @@ def compare_candidates(
                     "category": "venue",
                     "verified": bool(venue.verified),
                     "capacity": max_cap if max_cap else "неизвестно",
+                    "district": (venue.district or "").strip() or None,
+                    "metro": (venue.metro or "").strip() or None,
+                    "hall_count": len(halls),
                 }
             )
 
@@ -282,7 +306,13 @@ def compare_candidates(
         .group_by(owner_id)
         .all()
     )
+    reputations = {org_id: org_reputation(db, org_id) for org_id in set(organizations.values())}
     for column in columns:
+        reputation = reputations[organizations[column["id"]]]
+        column["review_count"] = reputation["review_count"]
+        column["show_rating"] = reputation["show_rating"]
+        if reputation["show_rating"]:
+            column["average_rating"] = reputation["average_rating"]
         minimum = minimums.get(column["id"])
         column["honorarium_hint"] = (
             f"от {minimum:,} ₽".replace(",", " ") if minimum is not None else "по запросу"
@@ -292,6 +322,7 @@ def compare_candidates(
     return {
         "target_type": normalized,
         "fields": fields,
+        "detail_fields": detail_fields,
         "columns": columns,
         "note": (
             "Поля без данных помечены как «неизвестно». Цена — предварительный ориентир "

@@ -17,8 +17,77 @@ type CompareColumn = {
   verified: boolean;
   capacity: number | string | null;
   honorarium_hint: string;
+  formats?: string[];
+  travel_ok?: boolean | null;
+  district?: string | null;
+  metro?: string | null;
+  hall_count?: number;
+  review_count?: number;
+  show_rating?: boolean;
+  average_rating?: number;
   media_url?: string | null;
 };
+
+const fieldLabels: Record<string, string> = {
+  city: "Город", category: "Категория", verified: "Проверка профиля", capacity: "Вместимость",
+  honorarium_hint: "Стоимость", formats: "Форматы", travel_ok: "Выезд", district: "Район",
+  metro: "Метро", hall_count: "Залы", review_count: "Отзывы",
+};
+
+function comparisonFields(type: string, fields: string[], details?: string[]) {
+  const legacy = ["city", "category", "verified", "honorarium_hint"];
+  if (type === "venue") legacy.push("capacity");
+  const allowed = type === "artist" ? ["formats", "travel_ok"] : ["district", "metro", "hall_count"];
+  allowed.push("review_count");
+  return [
+    ...new Set(fields.filter(field => legacy.includes(field))),
+    ...allowed.filter(field => Array.isArray(details) && details.includes(field)),
+  ];
+}
+
+const reviewPlural = new Intl.PluralRules("ru");
+
+function reviewLabel(column: CompareColumn) {
+  const count = column.review_count;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
+  const plural = reviewPlural.select(count);
+  const label = count + " " + (plural === "one" ? "отзыв" : plural === "few" ? "отзыва" : "отзывов");
+  if (count === 0) return label;
+  if (count < 10) return label + " · оценка после 10";
+  const average = column.average_rating;
+  return column.show_rating === true && typeof average === "number" && average >= 1 && average <= 5
+    ? label + " · " + average.toLocaleString("ru-RU") + "/5"
+    : label;
+}
+
+function comparisonValue(column: CompareColumn, field: string) {
+  if (field === "category") return column.category && column.category !== "неизвестно" ? categoryLabel(column.category) : null;
+  if (field === "verified") {
+    if (typeof column.verified !== "boolean") return null;
+    return column.verified ? "Подтверждён" : "Не подтверждён";
+  }
+  if (field === "capacity" && typeof column.capacity === "number") return `До ${guestsLabel(column.capacity)}`;
+  if (field === "formats") {
+    return Array.isArray(column.formats)
+      ? column.formats.filter(item => typeof item === "string" && item.trim()).join(", ") || null
+      : null;
+  }
+  if (field === "travel_ok") {
+    if (typeof column.travel_ok !== "boolean") return null;
+    return column.travel_ok ? "Да" : "Нет";
+  }
+  if (field === "district" || field === "metro") {
+    const text = column[field];
+    return typeof text === "string" ? text.trim() || null : null;
+  }
+  if (field === "hall_count") {
+    const count = column.hall_count;
+    return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : null;
+  }
+  if (field === "review_count") return reviewLabel(column);
+  if (field === "city" || field === "capacity" || field === "honorarium_hint") return column[field];
+  return null;
+}
 
 function CompareInner() {
   const params = useSearchParams();
@@ -47,7 +116,7 @@ function CompareInner() {
     const controller = new AbortController();
     setReady(false);
     setError("");
-    api<{ fields: string[]; columns: CompareColumn[]; note?: string }>(
+    api<{ fields: string[]; detail_fields?: string[]; columns: CompareColumn[]; note?: string }>(
       `/compare?target_type=${encodeURIComponent(targetType)}&ids=${encodeURIComponent(ids.join(","))}`,
       { signal: controller.signal },
     )
@@ -60,7 +129,7 @@ function CompareInner() {
           } catch { return column; }
         }));
         if (cancelled) return;
-        setFields(data.fields || []);
+        setFields(comparisonFields(targetType, data.fields || [], data.detail_fields));
         setColumns(enriched);
         setNote((data.note || "").replace("серверный ориентир", "предварительный ориентир"));
         setError("");
@@ -80,9 +149,7 @@ function CompareInner() {
     };
   }, [targetType, idsParam, retry]);
 
-  const fieldLabels: Record<string, string> = { city: "Город", category: "Категория", verified: "Проверка профиля", capacity: "Вместимость", honorarium_hint: "Стоимость" };
   const profileHref = (id: string) => `/${targetType === "venue" ? "venues" : "artists"}/${id}`;
-  const displayedFields = fields.filter((field) => field !== "name" && !(field === "capacity" && targetType === "artist"));
 
   return (
     <main className="compare-reference catalog-reference page-enter">
@@ -94,11 +161,12 @@ function CompareInner() {
         <aside className="compare-categories"><p>Подобрать ещё</p><nav aria-label="Найти кандидатов по категории">{Object.entries(CATEGORY).map(([code, label]) => <Link key={code} href={`/search?${new URLSearchParams({ category: code, kind: code === "venue" ? "venue" : "artist" }).toString()}`} className={columns.some((column) => column.category === code) ? "is-active" : undefined}><span aria-hidden="true">{code === "venue" ? "⌂" : code === "dj" ? "♫" : code === "photo" ? "◎" : "◇"}</span>{label}</Link>)}</nav></aside>
         <div className="compare-results">
           <p className="compare-scroll-hint" id="compare-scroll-hint">Прокрутите таблицу по горизонтали, чтобы увидеть всех кандидатов.</p>
-          <div className="compare-table-scroll" aria-describedby="compare-scroll-hint" tabIndex={0} role="region" aria-label="Таблица сравнения кандидатов"><table className="compare-table" style={{ minWidth: `var(--compare-min-width, ${135 + columns.length * 210}px)` }}><caption className="catalog-sr-only">Публичные сведения о выбранных кандидатах</caption><thead><tr><th scope="col" className="compare-row-label">{columns.length} кандидата</th>{columns.map((column) => <th scope="col" key={column.id}><div className="compare-profile-heading"><div className="compare-profile-media"><Link href={profileHref(column.id)} aria-label={`Открыть профиль: ${column.name}`}><ProfileMedia src={column.media_url} name={column.name} compact /></Link><FavoriteToggle compact className="catalog-card-favorite" targetType={targetType === "venue" ? "venue" : "artist"} targetId={column.id} /></div><Link className="compare-profile-name" href={profileHref(column.id)}>{column.name}</Link><span className="compare-profile-category">{categoryLabel(column.category)}</span></div></th>)}</tr></thead><tbody>{displayedFields.map((field) => <tr key={field}><th scope="row">{fieldLabels[field] || "Дополнительно"}</th>{columns.map((column) => {
-          const raw = (column as Record<string, unknown>)[field];
+          <div className="compare-table-scroll" aria-describedby="compare-scroll-hint" tabIndex={0} role="region" aria-label="Таблица сравнения кандидатов"><table className="compare-table" style={{ minWidth: `var(--compare-min-width, ${135 + columns.length * 210}px)` }}><caption className="catalog-sr-only">Публичные сведения о выбранных кандидатах</caption><thead><tr><th scope="col" className="compare-row-label">{columns.length} кандидата</th>{columns.map((column) => <th scope="col" key={column.id}><div className="compare-profile-heading"><div className="compare-profile-media"><Link href={profileHref(column.id)} aria-label={`Открыть профиль: ${column.name}`}><ProfileMedia src={column.media_url} name={column.name} compact /></Link><FavoriteToggle compact className="catalog-card-favorite" targetType={targetType === "venue" ? "venue" : "artist"} targetId={column.id} /></div><Link className="compare-profile-name" href={profileHref(column.id)}>{column.name}</Link><span className="compare-profile-category">{categoryLabel(column.category)}</span></div></th>)}</tr></thead><tbody>{fields.map((field) => <tr key={field}><th scope="row">{fieldLabels[field]}</th>{columns.map((column) => {
+          const raw = comparisonValue(column, field);
           const unknown = raw === null || raw === undefined || raw === "" || raw === "неизвестно";
-          const value = unknown ? "Нет данных" : field === "category" ? categoryLabel(String(raw)) : field === "verified" ? raw ? "Подтверждён" : "Не подтверждён" : field === "capacity" && typeof raw === "number" ? `До ${guestsLabel(raw)}` : typeof raw === "boolean" ? raw ? "Да" : "Нет" : String(raw);
-          return <td key={`${column.id}-${field}`} className={`${unknown ? "is-unknown" : ""}${field === "honorarium_hint" ? " compare-price-cell" : ""}`}>{field === "verified" && raw === true ? <span className="compare-verified"><span aria-hidden="true">✓</span>{value}</span> : value}</td>;
+          const placeholder = ["formats", "travel_ok", "district", "metro"].includes(field) ? "Не указано" : "Нет данных";
+          const value = unknown ? placeholder : String(raw);
+          return <td key={`${column.id}-${field}`} className={`${unknown ? "is-unknown" : ""}${field === "honorarium_hint" ? " compare-price-cell" : ""}`}>{field === "verified" && column.verified === true ? <span className="compare-verified"><span aria-hidden="true">✓</span>{value}</span> : value}</td>;
         })}</tr>)}</tbody><tfoot><tr><th scope="row"><span className="catalog-sr-only">Выбрать кандидата</span></th>{columns.map((column) => <td key={column.id}><Link className="btn" href={profileHref(column.id)}>Открыть профиль <span aria-hidden="true">↗</span></Link></td>)}</tr></tfoot></table></div>{note ? <p className="compare-note">{note}</p> : null}</div>
       </div> : null}
     </main>

@@ -1,12 +1,16 @@
 """W3-SHARE / W3-COMPARE / E22: shared shortlist revoke + compare."""
 
+import json
 from datetime import datetime, timedelta, timezone
 
-from booker_api.models import Artist, ArtistTariff, VenueTariff
+import pytest
+from sqlalchemy import event
+
+from booker_api.models import Artist, ArtistTariff, Venue, VenueTariff
 from tests.conftest import auth_header, publish_artist, publish_venue, register
 
 
-def _seed(client):
+def _seed(client, names=("DJ Alpha", "DJ Beta", "DJ Gamma"), *, separate_orgs=False):
     customer = register(client, "share-cust@booker.test", "Заказчик")
     owner = register(client, "share-supply@booker.test", "Снабжение")
     cust_h = auth_header(customer["token"])
@@ -22,7 +26,13 @@ def _seed(client):
         headers=own_h,
     ).json()
     artists = []
-    for name in ("DJ Alpha", "DJ Beta", "DJ Gamma"):
+    owners = []
+    for name in names:
+        if separate_orgs and artists:
+            owner = register(client, f"compare{len(artists)}@booker.test", name)
+            own_h = auth_header(owner["token"])
+            artist_org = client.post("/orgs", json={"name": name, "kind": "artist"}, headers=own_h).json()
+        owners.append(owner)
         artists.append(
             client.post(
                 "/artists",
@@ -31,7 +41,8 @@ def _seed(client):
             ).json()
         )
     start = datetime.now(timezone.utc) + timedelta(days=10)
-    for artist in artists:
+    for artist, owner in zip(artists, owners, strict=True):
+        own_h = auth_header(owner["token"])
         slot = client.post(
             "/slots",
             json={
@@ -196,7 +207,10 @@ def test_compare_artists(client, SessionLocal):
     data = res.json()
     assert data["target_type"] == "artist"
     assert data["fields"] == ["name", "city", "category", "verified", "capacity", "honorarium_hint"]
-    assert all(set(c) == {"id", *data["fields"]} for c in data["columns"])
+    assert data["detail_fields"] == ["formats", "travel_ok", "review_count"]
+    expected = {"id", *data["fields"], *data["detail_fields"], "show_rating"}
+    assert all(set(c) == expected for c in data["columns"])
+    assert all(c["review_count"] == 0 and c["show_rating"] is False for c in data["columns"])
     assert [c["id"] for c in data["columns"]] == [third, first, second]
     assert [c["honorarium_hint"] for c in data["columns"]] == ["от 1 ₽", "от 45 000 ₽", "от 100 000 ₽"]
     assert all(c["capacity"] is None for c in data["columns"])
@@ -217,47 +231,139 @@ def test_compare_artists(client, SessionLocal):
     assert "DJ Alpha" not in hidden.text and "45 000" not in hidden.text
 
 
+@pytest.mark.parametrize("separate_orgs, expected", [(False, 1), (True, 4)])
+def test_compare_review_queries_per_organization(client, engine, separate_orgs, expected):
+    artists = _seed(client, ("DJ One", "DJ Two", "DJ Three", "DJ Four"), separate_orgs=separate_orgs)["artists"]
+    reads = []
+
+    def track_reviews(conn, cursor, statement, parameters, context, executemany):
+        if "from reviews" in statement.lower():
+            reads.append(statement)
+
+    ids = ",".join(artist["id"] for artist in artists)
+    event.listen(engine, "before_cursor_execute", track_reviews)
+    try:
+        response = client.get("/compare", params={"target_type": "artist", "ids": ids})
+    finally:
+        event.remove(engine, "before_cursor_execute", track_reviews)
+    assert response.status_code == 200, response.text
+    assert len(reads) == expected
+
+
+def test_compare_public_artist_facts_and_visibility(client, SessionLocal):
+    artists = _seed(client, ("DJ One", "DJ Two", "DJ Three", "DJ Four"))["artists"]
+    ids = [row["id"] for row in artists]
+    riders = [
+        json.dumps({"format": " Live ", "formats": [" DJ ", None, {"private": "secret"}, 7, ""],
+                    "travel_ok": False, "notes": "private rider"}),
+        '{"formats":" Solo, DUO, ", "выезд":"да"}',
+        '{"formats":[null, true], "travel":2}',
+        "invalid JSON",
+    ]
+    with SessionLocal() as db:
+        for aid, rider in zip(ids, riders, strict=True):
+            db.get(Artist, aid).rider_json = rider
+        db.commit()
+    params = {"target_type": "artist", "ids": ",".join(ids)}
+    response = client.get("/compare", params=params)
+    assert response.status_code == 200, response.text
+    columns = response.json()["columns"]
+    assert [c["id"] for c in columns] == ids
+    assert [c["formats"] for c in columns] == [["live", "dj"], ["solo", "duo"], [], []]
+    assert [c["travel_ok"] for c in columns] == [False, True, None, None]
+    assert "secret" not in response.text and "private rider" not in response.text
+
+    for index, aid in enumerate(ids):
+        with SessionLocal() as db:
+            db.get(Artist, aid).publication_enabled = False
+            db.commit()
+        for invalid in (aid, "missing"):
+            selection = ids.copy()
+            selection[index] = invalid
+            failed = client.get("/compare", params={**params, "ids": ",".join(selection)})
+            assert failed.status_code == 404
+            assert set(failed.json()) == {"detail"}
+            assert "DJ One" not in failed.text and "review_count" not in failed.text
+        with SessionLocal() as db:
+            db.get(Artist, aid).publication_enabled = True
+            db.commit()
+
+
 def test_compare_venue_public_tariffs_and_eligibility(client, SessionLocal):
     owner = register(client, "compare-venue@booker.test", "Площадки")
     headers = auth_header(owner["token"])
     org = client.post("/orgs", json={"name": "Залы", "kind": "venue"}, headers=headers).json()
     ids = []
     start = datetime.now(timezone.utc) + timedelta(days=12)
-    for capacity in (120, 250):
+    for capacity in (120, 250, 140, 180):
         venue = client.post(
             "/venues",
             json={"organization_id": org["id"], "name": f"Зал {capacity}", "city": "Москва", "capacity": capacity},
             headers=headers,
         ).json()
-        slot = client.post(
-            "/slots",
-            json={
-                "resource_type": "hall",
-                "resource_id": venue["hall_id"],
-                "starts_at": start.isoformat(),
-                "ends_at": (start + timedelta(hours=4)).isoformat(),
-            },
-            headers=headers,
-        )
-        assert slot.status_code == 200, slot.text
+        halls = [venue["hall_id"]]
+        if capacity == 120:
+            extra = client.post(
+                f"/venues/{venue['id']}/halls", json={"name": "Малый зал", "capacity": 80}, headers=headers
+            )
+            assert extra.status_code == 200, extra.text
+            halls.append(extra.json()["id"])
+        for hall_id in halls:
+            slot = client.post(
+                "/slots",
+                json={
+                    "resource_type": "hall",
+                    "resource_id": hall_id,
+                    "starts_at": start.isoformat(),
+                    "ends_at": (start + timedelta(hours=4)).isoformat(),
+                },
+                headers=headers,
+            )
+            assert slot.status_code == 200, slot.text
         publish_venue(client, owner, venue["id"])
         ids.append(venue["id"])
     with SessionLocal() as db:
+        venue = db.get(Venue, ids[0])
+        venue.district = "  Хамовники "
+        venue.metro = " Спортивная "
+        db.get(Venue, ids[1]).metro = "   "
         for amount in (150000, 72450, 0, -5):
             db.add(VenueTariff(venue_id=ids[0], title="Hidden package marker", honorarium_rub=amount))
         db.commit()
-    params = {"target_type": "venue", "ids": ",".join(reversed(ids))}
+    for count in (3, 4):
+        selection = ids[:count][::-1]
+        result = client.get("/compare", params={"target_type": "venue", "ids": ",".join(selection)})
+        assert result.status_code == 200, result.text
+        assert [row["id"] for row in result.json()["columns"]] == selection
+    params = {"target_type": "venue", "ids": f"{ids[1]},{ids[0]}"}
     response = client.get("/compare", params=params)
     assert response.status_code == 200, response.text
     columns = response.json()["columns"]
-    assert [c["id"] for c in columns] == ids[::-1]
+    assert [c["id"] for c in columns] == ids[:2][::-1]
     assert [c["capacity"] for c in columns] == [250, 120]
+    assert response.json()["detail_fields"] == ["district", "metro", "hall_count", "review_count"]
+    assert [c["district"] for c in columns] == [None, "Хамовники"]
+    assert [c["metro"] for c in columns] == [None, "Спортивная"]
+    assert [c["hall_count"] for c in columns] == [1, 2]
+    assert all(c["review_count"] == 0 and not c["show_rating"] for c in columns)
+    assert all("formats" not in c and "travel_ok" not in c for c in columns)
     assert [c["honorarium_hint"] for c in columns] == ["от 200 000 ₽", "от 72 450 ₽"]
     assert "Hidden package marker" not in response.text
     artist_id = _seed(client)["artists"][0]["id"]
-    mixed = client.get("/compare", params={"target_type": "venue", "ids": f"{ids[0]},{artist_id}"})
-    assert mixed.status_code == 404
-    assert "columns" not in mixed.json() and "72 450" not in mixed.text
+    for index, vid in enumerate(ids):
+        with SessionLocal() as db:
+            db.get(Venue, vid).publication_enabled = False
+            db.commit()
+        for invalid in (vid, artist_id, "missing"):
+            selection = ids.copy()
+            selection[index] = invalid
+            mixed = client.get("/compare", params={**params, "ids": ",".join(selection)})
+            assert mixed.status_code == 404
+            assert set(mixed.json()) == {"detail"}
+            assert "Хамовники" not in mixed.text and "72 450" not in mixed.text
+        with SessionLocal() as db:
+            db.get(Venue, vid).publication_enabled = True
+            db.commit()
     with SessionLocal() as db:
         db.query(VenueTariff).filter(VenueTariff.venue_id == ids[0]).update({"honorarium_rub": 0})
         db.commit()

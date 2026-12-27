@@ -133,8 +133,12 @@ def test_empty_org_reviews_is_empty_list(client):
 
 def test_reputation_hides_average_before_ten_reviews(client, SessionLocal):
     from booker_api.models import Booking, Review
+    from tests.test_shortlists import _seed
 
     ctx = _completed_booking(client)
+    other_ids = [item["id"] for item in _seed(client)["artists"]]
+    ids = [*other_ids, ctx["artist"]["id"]]
+    params = {"target_type": "artist", "ids": ",".join(ids)}
     org_id = ctx["artist_org"]["id"]
     with SessionLocal() as db:
         base = db.get(Booking, ctx["booking_id"])
@@ -165,6 +169,12 @@ def test_reputation_hides_average_before_ten_reviews(client, SessionLocal):
     assert below_body["review_count"] == 9
     assert below_body["show_rating"] is False
     assert "average_rating" not in below_body
+    comparison = client.get("/compare", params=params)
+    assert comparison.status_code == 200, comparison.text
+    columns = comparison.json()["columns"]
+    assert [item["review_count"] for item in columns] == [0, 0, 0, 9]
+    assert all(not item["show_rating"] and "average_rating" not in item for item in columns)
+    assert org_id not in comparison.text and "факт 0" not in comparison.text
 
     with SessionLocal() as db:
         base = db.get(Booking, ctx["booking_id"])
@@ -194,6 +204,13 @@ def test_reputation_hides_average_before_ten_reviews(client, SessionLocal):
     assert above_body["review_count"] == 10
     assert above_body["show_rating"] is True
     assert above_body["average_rating"] == 4.1
+    comparison = client.get("/compare", params=params)
+    assert comparison.status_code == 200, comparison.text
+    columns = comparison.json()["columns"]
+    assert [item["review_count"] for item in columns] == [0, 0, 0, 10]
+    assert columns[-1]["show_rating"] is True
+    assert columns[-1]["average_rating"] == 4.1
+    assert "десятый" not in comparison.text and org_id not in comparison.text
 
 
 def test_deal_room_exposes_review_projection_after_complete(client):

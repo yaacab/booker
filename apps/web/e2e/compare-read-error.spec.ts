@@ -43,7 +43,8 @@ test("valid compare selection survives read failure and retries without changing
   const ids = [artist.artist_id, second].join(",");
   const initial = await request.get(`${API_BASE}/compare?${new URLSearchParams({ target_type: "artist", ids })}`);
   expect(initial.status()).toBe(200);
-  const { columns } = await initial.json();
+  const { columns, detail_fields } = await initial.json();
+  expect(detail_fields).toEqual(["formats", "travel_ok", "review_count"]);
   expect(columns.map((column: { id: string }) => column.id)).toEqual(ids.split(","));
   expect(columns[1].honorarium_hint).toBe("от 45 000 ₽");
   const selection = new URLSearchParams({ type: "artist", ids });
@@ -78,6 +79,8 @@ test("valid compare selection survives read failure and retries without changing
   await expect(table.getByRole("columnheader").filter({ hasText: "DJ Nova" })).toBeVisible();
   await expect(table.getByRole("columnheader").filter({ hasText: "Synthetic Compare Retry" })).toBeVisible();
   await expect(table.locator(".compare-price-cell").nth(1)).toHaveText("от 45 000 ₽");
+  await expect(table.getByRole("rowheader", { name: "Отзывы" })).toHaveCount(1);
+  await expect(table.getByRole("rowheader", { name: "Выезд" })).toBeVisible();
   await expect(page.getByText(/Цена — предварительный ориентир/)).toBeVisible();
   await expect(page).toHaveURL((url) => url.searchParams.get("ids") === ids && url.searchParams.get("type") === "artist");
   expect(new Set(observed)).toEqual(new Set([ids]));

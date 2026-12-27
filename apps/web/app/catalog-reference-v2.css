@@ -374,6 +374,7 @@
 .compare-profile-category { display: block; margin: 0 7px; color: #8b9c7a; font-size: 10px; }
 .compare-verified { display: inline-flex; align-items: center; gap: 7px; }
 .compare-verified > span { color: #94b63d; font-size: 15px; }
+.compare-table tbody td { overflow-wrap: anywhere; }
 .compare-table .is-unknown { color: #97a58a; }
 .compare-table .compare-price-cell { color: #415a2e; font-size: 14px; font-weight: 600; }
 .compare-table tfoot td { border-radius: 0 0 13px 13px; padding: 12px; }

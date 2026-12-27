@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
-async function openComparison(page: Page, kind: Kind, count: number, unavailable = false) {
+async function openComparison(page: Page, kind: Kind, count: number, unavailable = false, details = false) {
   const columns = Array.from({ length: count }, (_, i) => ({
     id: `sample-${i}`,
     name: `${kind === "artist" ? "Артист" : "Площадка"} №${i + 1}`,
@@ -29,7 +29,20 @@ async function openComparison(page: Page, kind: Kind, count: number, unavailable
     const path = url.pathname.replace(/^\/api\//, "/");
     if (path === "/compare" && url.searchParams.get("target_type") === kind && url.searchParams.get("ids") === ids) {
       if (unavailable) return route.fulfill({ status: 503, headers, json: { detail: "Временно недоступно" } });
-      return route.fulfill({ headers, json: { fields: ["name", "city", "category", "verified", "capacity", "honorarium_hint"], columns } });
+      const fields = ["name", "city", "category", "verified", "capacity", "honorarium_hint"];
+      if (!details) return route.fulfill({ headers, json: { fields, columns } });
+      const facts = columns.map((column, i) => ({
+        ...column,
+        formats: i ? [] : ["джаз", "длинныйформат".repeat(7), { secret: "hidden" }],
+        travel_ok: [false, null, true, "invalid"][i],
+        district: i ? " " : "Хамовники", metro: i ? null : "Спортивная", hall_count: i + 1,
+        review_count: [9, 10, 0, 1][i], show_rating: i < 2, average_rating: 4.8,
+        rider_json: "hidden",
+      }));
+      return route.fulfill({ headers, json: {
+        fields: [...fields, "rider_json"], columns: facts,
+        detail_fields: ["formats", "travel_ok", "district", "metro", "hall_count", "review_count", "review_count", "rider_json"],
+      } });
     }
     if (columns.some(column => path === `/${kind}s/${column.id}`)) {
       return route.fulfill({ headers, json: { media_url: null } });
@@ -227,6 +240,70 @@ for (const width of [320, 390, 430, 1440]) {
     }
   }
 }
+
+for (const width of [320, 390, 1440]) {
+  for (const kind of ["artist", "venue"] as const) {
+    for (const count of [2, 4]) {
+      test(`public comparison facts ${kind} × ${count} at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: width === 320 ? 720 : 844 });
+        await openComparison(page, kind, count, false, true);
+        const table = page.getByRole("table");
+        const row = (name: string) => table.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
+        await expect(row("Отзывы").locator("td")).toHaveText([
+          "9 отзывов · оценка после 10", "10 отзывов · 4,8/5", "0 отзывов", "1 отзыв · оценка после 10",
+        ].slice(0, count));
+        await expect(table).not.toContainText(/hidden|Дополнительно|\[object Object\]/);
+        if (kind === "artist") {
+          await expect(row("Форматы").locator("td").first()).toHaveText("джаз, " + "длинныйформат".repeat(7));
+          await expect(row("Форматы").locator("td").nth(1)).toHaveText("Не указано");
+          await expect(row("Выезд").locator("td")).toHaveText(["Нет", "Не указано", "Да", "Не указано"].slice(0, count));
+          await expect(row("Залы")).toHaveCount(0);
+        } else {
+          await expect(row("Форматы")).toHaveCount(0);
+          await expect(row("Район").locator("td").first()).toHaveText("Хамовники");
+          await expect(row("Метро").locator("td").first()).toHaveText("Спортивная");
+          await expect(row("Район").locator("td").nth(1)).toHaveText("Не указано");
+          await expect(row("Метро").locator("td").nth(1)).toHaveText("Не указано");
+          await expect(row("Залы").locator("td")).toHaveText(["1", "2", "3", "4"].slice(0, count));
+        }
+        const region = page.locator(".compare-table-scroll");
+        const label = row("Отзывы").locator("th");
+        const start = await label.boundingBox();
+        await region.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+        expect((await label.boundingBox())!.x).toBeCloseTo(start!.x, 1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await table.locator("tbody td").evaluateAll(cells => cells.every(cell => cell.scrollWidth <= cell.clientWidth + 1))).toBe(true);
+        await table.locator("tfoot a").last().click({ trial: true });
+      });
+    }
+  }
+}
+
+test("comparison restores public rows once after a 503", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openComparison(page, "artist", 2, false, true);
+  await expect(page.getByRole("rowheader", { name: "Отзывы" })).toHaveCount(1);
+  let attempts = 0;
+  await page.route(url => url.pathname === "/compare" && url.searchParams.has("target_type"), async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    attempts++;
+    if (attempts === 1) {
+      return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" }, json: { detail: "retry" } });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Повторить загрузку сравнения" }).click();
+  await expect(page.getByRole("rowheader", { name: "Отзывы" })).toHaveCount(1);
+  await expect(page.locator(".compare-price-cell").last()).toHaveText("от 10 000 ₽");
+  expect(attempts).toBe(2);
+});
+
+test("legacy comparison omits detail rows", async ({ page }) => {
+  await openComparison(page, "artist", 2);
+  await expect(page.locator(".compare-table tbody tr")).toHaveCount(4);
+  await expect(page.locator(".compare-table")).not.toContainText(/Отзывы|Выезд|Форматы/);
+});
 
 test("no scroll hint for invalid selection or unavailable comparison", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
