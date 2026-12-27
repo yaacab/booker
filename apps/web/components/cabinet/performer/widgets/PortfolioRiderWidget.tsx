@@ -15,6 +15,8 @@ type PortfolioRiderWidgetProps = {
 export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps) {
   const {
     profile,
+    artistId,
+    retryProfile,
     artistTargets,
     selectArtist,
     loading,
@@ -39,29 +41,39 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
       title="Витрина и райдер"
       hint="Публичная страница и технические требования"
       accent="performer"
-      isEmpty={!loading && !profile}
+      isEmpty={!loading && !profile && !error}
       empty="Создайте профиль в каталоге — откройте свободные слоты выше или в календаре."
     >
-      {loading ? <p className="timeline">Загружаем витрину…</p> : null}
-      {error && !profile ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
+      {artistTargets.length > 1 ? (
+        <label className="cabinet-inline-form" data-testid="performer-artist-selector">
+          Профиль
+          <select
+            value={artistId}
+            disabled={tariffBusy}
+            onChange={(e) => {
+              setEditing(null);
+              setEditingRider(false);
+              selectArtist(e.target.value);
+            }}
+          >
+            {artistTargets.map((item) => (
+              <option key={item.resource_id} value={item.resource_id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {loading ? <p className="timeline" role="status">Загружаем витрину…</p> : null}
+      {error && !profile ? (
+        <div>
+          <p role="alert" style={{ color: "var(--danger)" }}>{error}</p>
+          <button type="button" className="secondary" disabled={loading || tariffBusy} onClick={retryProfile}>Повторить загрузку витрины</button>
+        </div>
+      ) : null}
 
       {profile ? (
         <>
-          {artistTargets.length > 1 ? (
-            <label className="cabinet-inline-form" data-testid="performer-artist-selector">
-              Профиль
-              <select
-                value={profile.id}
-                onChange={(e) => selectArtist(e.target.value)}
-              >
-                {artistTargets.map((item) => (
-                  <option key={item.resource_id} value={item.resource_id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
           <ul className="timeline" data-testid="performer-portfolio-summary">
             <li>
               <strong>{profile.name}</strong> · {categoryLabel(profile.category)} · {profile.city}

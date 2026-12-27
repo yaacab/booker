@@ -1,82 +1,104 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, isWriteRole, trackClientEvent } from "@/lib/api";
 import type { PerformerArtistProfile, PerformerCalendarTarget } from "./types";
 
 const selectedArtistKey = (orgId: string) => `booker.performer.selectedArtist.${orgId}`;
 
 export function usePerformerProfile(orgId: string, role: string) {
-  const [artistId, setArtistId] = useState("");
-  const [artistTargets, setArtistTargets] = useState<PerformerCalendarTarget[]>([]);
-  const [profile, setProfile] = useState<PerformerArtistProfile | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [selection, setSelection] = useState<{ orgId: string; artistId: string; targets: PerformerCalendarTarget[] } | null>(null);
+  const [loadedProfile, setLoadedProfile] = useState<{ orgId: string; value: PerformerArtistProfile } | null>(null);
+  const [loading, setLoading] = useState(true);
   const [tariffBusy, setTariffBusy] = useState(false);
   const [error, setError] = useState("");
+  const readGeneration = useRef(0);
+  const currentOrg = useRef(orgId);
+  currentOrg.current = orgId;
+  const artistId = selection?.orgId === orgId ? selection.artistId : "";
+  const artistTargets = selection?.orgId === orgId ? selection.targets : [];
+  const profile = !loading && loadedProfile?.orgId === orgId && loadedProfile.value.id === artistId ? loadedProfile.value : null;
+
+  const readProfile = useCallback(async (id: string, generation: number) => {
+    try {
+      const page = await api<PerformerArtistProfile>(`/artists/${encodeURIComponent(id)}`);
+      if (generation !== readGeneration.current || currentOrg.current !== orgId) return;
+      if (page.id !== id) throw new Error("Не удалось загрузить выбранную витрину");
+      setLoadedProfile({ orgId, value: page });
+      setError("");
+    } catch (err) {
+      if (generation !== readGeneration.current || currentOrg.current !== orgId) return;
+      setError(err instanceof Error ? err.message : "Не удалось загрузить витрину");
+      setLoadedProfile(null);
+    } finally {
+      if (generation === readGeneration.current && currentOrg.current === orgId) setLoading(false);
+    }
+  }, [orgId]);
 
   const reload = useCallback(async () => {
-    if (!orgId) return;
+    if (!orgId || currentOrg.current !== orgId) return;
+    const generation = ++readGeneration.current;
     setLoading(true);
+    setLoadedProfile(null);
+    setError("");
     try {
       const targets = await api<{ items: PerformerCalendarTarget[] }>(
         `/organizations/${encodeURIComponent(orgId)}/calendar-targets`,
       );
+      if (generation !== readGeneration.current || currentOrg.current !== orgId) return;
       const artists = targets.items.filter((t) => t.resource_type === "artist");
-      setArtistTargets(artists);
       if (!artists.length) {
-        setArtistId("");
-        setProfile(null);
-        setError("");
+        setSelection({ orgId, artistId: "", targets: [] });
         return;
       }
       const stored =
         typeof window !== "undefined" ? window.localStorage.getItem(selectedArtistKey(orgId)) : null;
       const selected = artists.find((item) => item.resource_id === stored) || artists[0];
-      setArtistId(selected.resource_id);
+      setSelection({ orgId, artistId: selected.resource_id, targets: artists });
       if (typeof window !== "undefined") {
         window.localStorage.setItem(selectedArtistKey(orgId), selected.resource_id);
       }
-      const page = await api<PerformerArtistProfile>(
-        `/artists/${encodeURIComponent(selected.resource_id)}`,
-      );
-      setProfile(page);
-      setError("");
+      await readProfile(selected.resource_id, generation);
     } catch (err) {
+      if (generation !== readGeneration.current || currentOrg.current !== orgId) return;
+      setSelection(null);
       setError(err instanceof Error ? err.message : "Не удалось загрузить витрину");
-      setProfile(null);
     } finally {
-      setLoading(false);
+      if (generation === readGeneration.current && currentOrg.current === orgId) setLoading(false);
     }
-  }, [orgId]);
+  }, [orgId, readProfile]);
 
   useEffect(() => {
     void reload();
+    return () => { readGeneration.current++; };
   }, [reload]);
 
   function selectArtist(nextId: string) {
-    if (!nextId || nextId === artistId) return;
-    setArtistId(nextId);
+    if (!nextId || nextId === artistId || tariffBusy || !artistTargets.some(item => item.resource_id === nextId)) return;
+    const generation = ++readGeneration.current;
+    setSelection({ orgId, artistId: nextId, targets: artistTargets });
+    setLoadedProfile(null);
+    setLoading(true);
+    setError("");
     if (typeof window !== "undefined") {
       window.localStorage.setItem(selectedArtistKey(orgId), nextId);
     }
-    void (async () => {
-      setLoading(true);
-      try {
-        const page = await api<PerformerArtistProfile>(`/artists/${encodeURIComponent(nextId)}`);
-        setProfile(page);
-        setError("");
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Не удалось загрузить витрину");
-        setProfile(null);
-      } finally {
-        setLoading(false);
-      }
-    })();
+    void readProfile(nextId, generation);
+  }
+
+  function retryProfile() {
+    if (loading || tariffBusy) return;
+    if (!artistId) { void reload(); return; }
+    const generation = ++readGeneration.current;
+    setLoading(true);
+    setError("");
+    setLoadedProfile(null);
+    void readProfile(artistId, generation);
   }
 
   async function addTariff(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!artistId || !isWriteRole(role)) return;
+    if (!profile || tariffBusy || !isWriteRole(role)) return;
     const form = e.currentTarget;
     const data = new FormData(form);
     const title = String(data.get("title") || "").trim();
@@ -103,7 +125,7 @@ export function usePerformerProfile(orgId: string, role: string) {
   }
 
   async function updateTariff(id: string, patch: { title?: string; honorarium_rub?: number }) {
-    if (!artistId || !isWriteRole(role)) return false;
+    if (!profile || tariffBusy || !isWriteRole(role)) return false;
     if (patch.title !== undefined && !patch.title.trim()) { setError("Название тарифа не может быть пустым"); return false; }
     if (patch.honorarium_rub !== undefined && !(patch.honorarium_rub > 0)) { setError("Гонорар должен быть больше нуля"); return false; }
     setTariffBusy(true);
@@ -121,7 +143,7 @@ export function usePerformerProfile(orgId: string, role: string) {
   }
 
   async function deleteTariff(id: string) {
-    if (!artistId || !isWriteRole(role)) return;
+    if (!profile || tariffBusy || !isWriteRole(role)) return;
     setTariffBusy(true);
     setError("");
     try {
@@ -135,7 +157,7 @@ export function usePerformerProfile(orgId: string, role: string) {
   }
 
   async function updateRider(fields: { format?: string; lineup?: string; tech?: string; travel?: string }) {
-    if (!artistId || !isWriteRole(role) || !profile) return false;
+    if (!profile || tariffBusy || !isWriteRole(role)) return false;
     setTariffBusy(true);
     setError("");
     try {
@@ -254,6 +276,7 @@ export function usePerformerProfile(orgId: string, role: string) {
     canManage: isWriteRole(role),
     publicHref: artistId ? `/artists/${artistId}` : null,
     reload,
+    retryProfile,
     addTariff,
   };
 }
