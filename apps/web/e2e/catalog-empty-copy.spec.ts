@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { API_BASE, DEMO_ACCOUNTS, fetchMe, login } from "./helpers";
 
-test("actual isolated catalogue distinguishes filtered zero, dated zero and a globally empty catalogue", async ({ page, request, baseURL }, info) => {
+test("actual isolated catalogue distinguishes filtered zero, dated zero and implicit Moscow scope", async ({ page, request, baseURL }, info) => {
   test.setTimeout(90_000);
   const api = new URL(API_BASE), web = new URL(baseURL!);
   const isolated = (url: URL, ordinaryPort: string) => url.protocol === "http:" && url.hostname === "127.0.0.1" && !!url.port && url.port !== ordinaryPort;
@@ -34,6 +34,8 @@ test("actual isolated catalogue distinguishes filtered zero, dated zero and a gl
   const search="/catalog/search-page?kind=artist&limit=24";
   const baseline=await readItems(search);
   expect(baseline.items.length).toBeGreaterThan(0);
+  expect((await readItems(search+"&city="+encodeURIComponent("Москва"))).items).toEqual(baseline.items);
+  expect((await readItems(search+"&city="+encodeURIComponent("Казань"))).items).toEqual([]);
   // The isolated standard fixture publishes only the owner-controlled DJ Nova.
   // Fail before changing anything if the fixture's scope is different.
   expect(baseline.has_more).toBe(false);
@@ -55,6 +57,10 @@ test("actual isolated catalogue distinguishes filtered zero, dated zero and a gl
     await page.setViewportSize(viewport);
     await page.goto("/search?kind=artist");
     await expect(cards).toHaveCount(baseline.items.length);
+    await expect(main.locator("#catalog-search-city")).toHaveValue("");
+    await expect(main.locator("#catalog-search-city")).toHaveAttribute("placeholder","Москва");
+    await expect(main.locator(".catalog-query-summary")).toContainText("Москва");
+    await expect(main.locator(".catalog-query-summary")).not.toContainText("Все города");
     await page.screenshot({path:info.outputPath(`default-${viewport.width}.png`)});
     await page.getByLabel("Бюджет в быстром поиске").fill("1");
     await page.getByRole("button",{name:"Найти",exact:true}).click();
@@ -70,8 +76,16 @@ test("actual isolated catalogue distinguishes filtered zero, dated zero and a gl
     await expect(cards).toHaveCount(baseline.items.length);
     await expect(main.getByLabel("Бюджет в быстром поиске")).toHaveValue("");
     await page.goto(`/search?kind=artist&date=${futureDay}`);
-    await expect(empty.getByRole("heading")).toHaveText("На выбранную дату свободных вариантов нет");
+    await expect(empty.getByRole("heading")).toHaveText("На выбранную дату в Москве свободных вариантов нет");
+    await expect(empty).not.toContainText("каталог пуст целиком");
     await page.screenshot({path:info.outputPath(`dated-empty-${viewport.width}.png`)});
+    await page.goto("/search?kind=artist&city="+encodeURIComponent("Казань"));
+    await expect(cards).toHaveCount(0);
+    await expect(main.getByRole("heading",{name:"Пилотный каталог работает в Москве",exact:true})).toBeVisible();
+    await expect(main.getByRole("heading",{name:"По этим условиям артисты не найдены",exact:true})).toBeVisible();
+    await expect(main.locator("#catalog-search-city")).toHaveValue("Казань");
+    await expect(main.locator(".catalog-query-summary")).toContainText("Казань");
+    await page.screenshot({path:info.outputPath(`explicit-city-empty-${viewport.width}.png`)});
     await page.goto(`/search?kind=artist&date=${knownDay}&budget_max=1`);
     await expect(cards).toHaveCount(0);
     await expect(empty.getByRole("heading")).toHaveText("По этим условиям на выбранную дату артисты не найдены");
@@ -79,9 +93,11 @@ test("actual isolated catalogue distinguishes filtered zero, dated zero and a gl
     await page.goto(`/search?kind=service&date=${knownDay}&budget_max=1`);
     await expect(empty.getByRole("heading")).toHaveText("По этим условиям услуги не найдены");
     await expect(main.getByLabel("Дата события",{exact:true})).toHaveValue(knownDay);
+    await expect(main.locator("#catalog-search-city")).toHaveAttribute("placeholder","Все города");
+    await expect(main.locator(".catalog-query-summary")).toContainText("Все города");
     await page.screenshot({path:info.outputPath(`service-empty-${viewport.width}.png`)});
   }
-  // Actual API global zero: temporarily switch off the single seeded,
+  // Actual API Moscow zero: temporarily switch off the single seeded,
   // verified owner-controlled profile in this disposable fixture and restore.
   const owner=await login(request,DEMO_ACCOUNTS.artist);
   const org=(await fetchMe(request,owner.token)).organizations.find(item=>item.kind==="artist"&&item.role==="owner");
@@ -99,12 +115,15 @@ test("actual isolated catalogue distinguishes filtered zero, dated zero and a gl
   try {
     expect(offState.enabled).toBe(false);
     expect((await readItems(search)).items).toEqual([]);
+    expect((await readItems(search+"&city="+encodeURIComponent("Москва"))).items).toEqual([]);
     for(const width of [390,1440]){
       await page.setViewportSize({width,height:width===390?844:900});
       await page.goto("/search?kind=artist");
       await expect(cards).toHaveCount(0);
-      await expect(empty.getByRole("heading")).toHaveText("В публичном каталоге пока нет доступных артистов");
-      await page.screenshot({path:info.outputPath(`global-empty-${width}.png`)});
+      await expect(empty.getByRole("heading")).toHaveText("В каталоге пока нет доступных артистов в Москве");
+      await expect(empty).not.toContainText("Это не из‑за города или бюджета");
+      await expect(page.locator("#catalog-search-city")).toHaveValue("");
+      await page.screenshot({path:info.outputPath(`implicit-moscow-empty-${width}.png`)});
     }
   } finally {
     const on=await request.put(togglePath,{headers,data:{enabled:true,state_version:offState.state_version}});

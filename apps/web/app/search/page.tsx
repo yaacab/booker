@@ -112,7 +112,7 @@ export default async function SearchPage({
   };
   const artistPage = q.kind === "artist" && q.category !== "venue";
   const cursor = artistPage && typeof rawCursor === "string" ? rawCursor : undefined;
-  const city = (q.city || "").trim(); // empty = all cities
+  const city = (q.city || "").trim(); // blank uses the endpoint default: Moscow for catalog, all cities for services
   const extra = new URLSearchParams();
   if (city) extra.set("city", city);
   if (q.category) extra.set("category", q.category);
@@ -221,7 +221,7 @@ export default async function SearchPage({
         </label>
         <label className="catalog-search-field" htmlFor="catalog-search-city">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></svg>
-          <span>Город<input id="catalog-search-city" name="city" defaultValue={city} placeholder="Все города" autoComplete="address-level2" /></span>
+          <span>Город<input id="catalog-search-city" name="city" defaultValue={city} placeholder={serviceMode ? "Все города" : "Москва"} autoComplete="address-level2" /></span>
         </label>
         <label className="catalog-search-field" htmlFor="catalog-search-budget">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4h6a5 5 0 0 1 0 10H7M9 3v18M6 18h9" /></svg>
@@ -255,7 +255,7 @@ export default async function SearchPage({
             <Link href="/cabinet/customer/favorites" className="catalog-favorites-link"><span aria-hidden="true">♡</span> Избранное</Link>
           </div>
           <p className="timeline catalog-query-summary">
-            {city || "Все города"}
+            {city || (serviceMode ? "Все города" : "Москва")}
             {q.date
               ? ` · ${serviceMode ? "дата события: " : ""}${formatDay(`${q.date}T12:00:00+03:00`)}`
               : serviceMode ? "" : " · любые даты"}
@@ -292,8 +292,8 @@ export default async function SearchPage({
                   : hasArtistFilters
                     ? q.date ? "По этим условиям на выбранную дату артисты не найдены" : "По этим условиям артисты не найдены"
                     : q.date
-                      ? "На выбранную дату свободных вариантов нет"
-                      : "В публичном каталоге пока нет доступных артистов"}
+                      ? "На выбранную дату в Москве свободных вариантов нет"
+                      : "В каталоге пока нет доступных артистов в Москве"}
               </h2>
               <p>
                 {serviceMode
@@ -301,8 +301,8 @@ export default async function SearchPage({
                   : hasArtistFilters
                     ? q.date ? "Попробуйте изменить фильтры или выбрать соседнюю дату. Можно отправить заявку оператору." : "Попробуйте изменить фильтры или отправьте заявку оператору."
                     : q.date
-                      ? "Попробуйте соседнюю дату или отправьте заявку оператору. Если каталог пуст целиком — смена даты не поможет."
-                      : "Это не из‑за города или бюджета: в выдачу попадают только профили с аккаунтом участника (не QA). Можно создать заявку — подберём вручную."}
+                      ? "Попробуйте соседнюю дату или отправьте заявку оператору."
+                      : "Можно создать заявку — оператор поможет подобрать исполнителя."}
               </p>
               <p style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
                 <Link className="btn" href="/events/new">
