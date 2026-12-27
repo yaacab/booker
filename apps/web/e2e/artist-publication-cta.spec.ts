@@ -75,8 +75,8 @@ for (const role of ["owner", "viewer"] as const) for (const [width,height] of [[
       const g=await geometry();
       return g.headingVisible&&g.y>=height/2-100&&g.bottom<=height/2+110;
     }).toBe(true);
-    // Wait for the real smooth scroll to finish before continuing keyboard
-    // navigation; a Tab during in-progress scrolling is a different scenario.
+    // Also cover ordinary reading after the visual position is stable. The
+    // separate immediate-activation test below does not wait before Tab.
     await page.evaluate(()=>new Promise<void>(resolve=>{
       let last=window.scrollY, stableSince=performance.now();
       const tick=()=>{
@@ -118,5 +118,58 @@ for (const role of ["owner", "viewer"] as const) for (const [width,height] of [[
     expect((await request.get(profileUrl)).status()).toBe(404);
     console.log("PUBLICATION_SCROLL_FINAL "+JSON.stringify({role,width,geometry:await geometry()}));
     expect(writes).toEqual([]);
+  });
+}
+
+// The next Tab is issued immediately after activation, before any assertion
+// or wait for the document's scroll animation. Both normal-motion activation
+// methods must actually land on the first publication input.
+for (const [width,height] of [[390,844],[320,720]] as const) for (const activation of ["keyboard","pointer"] as const) {
+  test(`immediate normal-motion publication continuation (${activation}, ${width})`, async ({page,request})=>{
+    await page.setViewportSize({width,height});
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    const apiOrigin=new URL(API_BASE).origin,webOrigin=new URL(process.env.BOOKER_E2E_WEB_URL!).origin;
+    const writes:string[]=[];
+    await page.route("**/*",route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(![apiOrigin,webOrigin].includes(url.origin)&&url.protocol!=="data:")return route.abort();
+      if(!["GET","HEAD","OPTIONS"].includes(req.method())){
+        if(url.pathname!=="/analytics/events")writes.push(req.method()+" "+url.pathname);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await injectSession(page,owner.token,orgId);
+    await page.goto("/cabinet/performer");
+    const cta=page.getByRole("link",{name:"К публикации",exact:true});
+    const heading=page.getByRole("heading",{name:"Публикация в каталоге",exact:true});
+    const media=page.getByTestId("performer-publication-evidence-form").getByLabel("Медиа URL");
+    await expect(cta).toBeVisible();
+    await expect(heading).toBeHidden();
+    await expect(media).toBeAttached();
+    await expect(media).toBeHidden();
+    const geometry=()=>heading.evaluate(el=>{
+      const r=el.getBoundingClientRect(),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+      return {top:r.top,bottom:r.bottom,hit:!!hit&&el.contains(hit),focused:document.activeElement===el,scrollY:window.scrollY};
+    });
+    if(activation==="keyboard"){await cta.focus();await page.keyboard.press("Enter");}
+    else await cta.click();
+    const immediateHeading=await geometry();
+    // No waiting for a scroll settle or time delay before pressing Tab.
+    await page.keyboard.press("Tab");
+    console.log("PUBLICATION_IMMEDIATE_FOCUS "+JSON.stringify({activation,width,heading:immediateHeading,active:await page.evaluate(()=>({tag:document.activeElement?.tagName,name:document.activeElement?.getAttribute("name")}))}));
+    await expect(media).toBeFocused();
+    const mediaGeometry=()=>media.evaluate(el=>{
+      const r=el.getBoundingClientRect(),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+      return {top:r.top,bottom:r.bottom,hit:hit===el,visible:r.top>=0&&r.bottom<=innerHeight&&hit===el,scrollY:window.scrollY};
+    });
+    console.log("PUBLICATION_IMMEDIATE "+JSON.stringify({activation,width,heading:immediateHeading,media:await mediaGeometry()}));
+    await expect.poll(async()=> (await mediaGeometry()).visible).toBe(true);
+    expect(immediateHeading.focused).toBe(true);
+    expect(immediateHeading.hit).toBe(true);
+    console.log("PUBLICATION_IMMEDIATE_FINAL "+JSON.stringify({activation,width,media:await mediaGeometry()}));
+    await expect(page.getByTestId("performer-publication-status")).toContainText("Публичная карточка выключена");
+    expect(writes).toEqual([]);
+    expect((await request.get(profileUrl)).status()).toBe(404);
   });
 }

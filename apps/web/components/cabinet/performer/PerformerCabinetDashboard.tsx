@@ -114,15 +114,14 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
               const target = document.getElementById("publication-controls");
               if (target instanceof HTMLDetailsElement) target.open = true;
               const heading = document.getElementById(cabinetWidgetHeadingId("Публикация в каталоге"));
-              const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-              const behavior = reducedMotion ? "instant" : "smooth";
               if (heading && target?.contains(heading)) {
                 heading.tabIndex = -1;
                 heading.focus({ preventScroll: true });
                 // The preceding portfolio can be several screens tall on mobile.
-                // Center the publication heading below the fixed navigation.
-                heading.scrollIntoView({ behavior, block: "center" });
-              } else target?.scrollIntoView({ behavior, block: "start" });
+                // Center it immediately: a smooth scroll can compete with the
+                // browser's next Tab focus scroll and leave the input obscured.
+                heading.scrollIntoView({ behavior: "instant", block: "center" });
+              } else target?.scrollIntoView({ behavior: "instant", block: "start" });
             }}
           >
             К публикации
