@@ -272,6 +272,10 @@
   .profile-hall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .site-content .public-profile-reference .profile-calendar-panel .slot-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* Keep secondary profile actions clear of the sticky booking CTA and mobile nav on keyboard focus. */
+@media (max-width: 1023px) {
+  .public-profile-reference .profile-secondary-actions :is(a[href],button) { scroll-margin-block-end: calc(144px + env(safe-area-inset-bottom, 0px)); }
+}
 /* Saved candidates, public collections and side-by-side comparison. */
 .site-content .saved-collection-reference h1 { margin: 0 0 9px; color: #252c20; font-size: clamp(30px, 3vw, 43px); letter-spacing: -.05em; line-height: 1.08; }
 .saved-collection-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 23px; }
