@@ -2,7 +2,7 @@ from collections.abc import Generator
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import Text, create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -40,11 +40,34 @@ def _add_column_if_missing(bind, table: str, column: str, ddl: str) -> None:
         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
 
 
+def _ensure_sqlite_tariff_package_columns(bind) -> None:
+    inspector = inspect(bind)
+    tables = set(inspector.get_table_names())
+    missing = []
+    for table in ("artist_tariffs", "venue_tariffs"):
+        if table not in tables:
+            continue
+        columns = {column["name"]: column for column in inspector.get_columns(table)}
+        column = columns.get("public_package_json")
+        if column is None:
+            missing.append(table)
+        elif (
+            not isinstance(column["type"], Text)
+            or column["nullable"] is not True
+            or column["default"] is not None
+        ):
+            raise RuntimeError(f"incompatible {table}.public_package_json")
+    for table in missing:
+        _add_column_if_missing(bind, table, "public_package_json", "public_package_json TEXT")
+
+
 def ensure_missing_columns(bind) -> None:
     """Backfill columns on existing SQLite or Postgres tables. create_all does not ALTER."""
     dialect = bind.dialect.name
     if dialect not in {"sqlite", "postgresql"}:
         return
+    if dialect == "sqlite":
+        _ensure_sqlite_tariff_package_columns(bind)
     if dialect == "sqlite" and "events" in inspect(bind).get_table_names():
         for column in ("create_key_hash", "create_fingerprint"):
             _add_column_if_missing(bind, "events", column, f"{column} VARCHAR(64)")
