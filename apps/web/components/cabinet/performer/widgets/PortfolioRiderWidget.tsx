@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { categoryLabel } from "@/lib/copy";
 import { money } from "@/lib/format";
+import { TariffPackageDisclosurePanel } from "../../tariff/TariffPackageDisclosurePanel";
 import { TariffPackageDraftPanel } from "../../tariff/TariffPackageDraftPanel";
 import { DashboardWidget } from "../../DashboardWidget";
 import { usePerformerProfile } from "../usePerformerProfile";
@@ -31,6 +32,10 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
     packageSnapshot,
     updateTariffPackage,
     refreshTariffPackage,
+    disclosureView,
+    openTariffDisclosure,
+    refreshTariffDisclosure,
+    changeTariffDisclosure,
     updateRider,
     requestVerification,
   } = usePerformerProfile(orgId, role);
@@ -216,8 +221,10 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
               <p className="timeline">Необязательный частный черновик для каждого тарифа. Заполнение не включает показ заказчикам.</p>
               {profile.tariffs.map(t => {
                 const snapshot = packageSnapshot(t.id);
+                const disclosure = disclosureView(t.id);
                 return snapshot ? (
-                  <details key={snapshot.tariffKey} className="workspace-disclosure" style={{ minWidth: 0 }} data-testid={`performer-tariff-package-${t.id}`}>
+                  <Fragment key={snapshot.tariffKey}>
+                  <details className="workspace-disclosure" style={{ minWidth: 0 }} data-testid={`performer-tariff-package-${t.id}`}>
                     <summary style={{ overflowWrap: "anywhere" }}>Черновик пакета: {t.title} <span aria-hidden="true">＋</span></summary>
                     <div style={{ minWidth: 0, margin: "8px 4px" }}>
                       <TariffPackageDraftPanel snapshot={snapshot}
@@ -226,6 +233,18 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
                         onRefresh={scope => refreshTariffPackage(t.id, scope)} />
                     </div>
                   </details>
+                  {disclosure ? (
+                    <details className="workspace-disclosure" style={{ minWidth: 0 }} data-testid={`performer-tariff-disclosure-${t.id}`}
+                      onToggle={e => { if (e.currentTarget.open) void openTariffDisclosure(disclosure.scope); }}>
+                      <summary style={{ overflowWrap: "anywhere" }}>Согласие на будущий показ: {t.title} <span aria-hidden="true">＋</span></summary>
+                      <div style={{ minWidth: 0, margin: "8px 4px" }}>
+                        {disclosure.loading ? <p role="status" className="timeline">Загружаем частный предпросмотр…</p> :
+                          <TariffPackageDisclosurePanel key={disclosure.key} scope={disclosure.scope} snapshot={disclosure.snapshot} memberRole={role}
+                            onChange={changeTariffDisclosure} onRefresh={refreshTariffDisclosure} />}
+                      </div>
+                    </details>
+                  ) : null}
+                  </Fragment>
                 ) : null;
               })}
             </section>
