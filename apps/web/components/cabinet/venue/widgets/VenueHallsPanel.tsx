@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api, getActiveOrg, getToken, isWriteRole, trackClientEvent } from "@/lib/api";
+import { api, ApiError, getActiveOrg, getToken, isWriteRole, trackClientEvent } from "@/lib/api";
 import { money } from "@/lib/format";
 import { readTariffPackage, type TariffPackageV1 } from "@/lib/tariffPackage";
 import { confirmedTariffSnapshot, tariffSnapshotSignature, type TariffDraftScope, type TariffDraftSnapshot } from "@/lib/tariffDraftCoordinator";
 import { TariffPackageDraftPanel, type TariffDraftMutationReceipt, type TariffDraftWriteBasis } from "../../tariff/TariffPackageDraftPanel";
+import { consentRequest, disclosureSnapshotSignature, readTariffDisclosure, sameDisclosureScope, type TariffDisclosureRequest, type TariffDisclosureScope, type TariffDisclosureSnapshot } from "@/lib/tariffDisclosure";
+import { TariffPackageDisclosurePanel, type TariffDisclosureReceipt } from "../../tariff/TariffPackageDisclosurePanel";
 import { DashboardWidget } from "../../DashboardWidget";
 import type { VenueHall } from "../types";
 
@@ -18,6 +20,7 @@ type Props = {
 
 type VenueTariff = { id: string; title: string; honorarium_rub: number; public_package?: unknown };
 type VenueTariffRead = { id?: string; tariffs?: VenueTariff[] };
+type PendingConsent = { id: string; acknowledged?: boolean; previousRevision?: string | null };
 
 function confirmedHallList(value: unknown): value is VenueHall[] {
   return Array.isArray(value) && value.every(hall => hall && typeof hall.id === "string" && !!hall.id && typeof hall.name === "string" && typeof hall.capacity === "number" && Number.isFinite(hall.capacity))
@@ -43,6 +46,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const canManage = isWriteRole(role);
+  const canConsent = role === "owner" || role === "admin";
   const [editing, setEditing] = useState<string | null>(null);
   const [tariffs, setTariffs] = useState<VenueTariff[]>([]);
   const [tariffsLoading, setTariffsLoading] = useState(true);
@@ -61,7 +65,21 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   // synchronous lock also excludes legacy CRUD and siblings until that GET succeeds.
   const packagePending = useRef<string | null>(null);
   const [pendingPackage, setPendingPackage] = useState<string | null>(null);
-  const legacyBusy = busy || pendingPackage !== null;
+  const consentPending = useRef<PendingConsent | null>(null);
+  const [pendingConsent, setPendingConsent] = useState<string | null>(null);
+  const [activeConsent, setActiveConsent] = useState<string | null>(null);
+  const [openingConsent, setOpeningConsent] = useState<string | null>(null);
+  const disclosureGeneration = useRef(0);
+  const disclosureRef = useRef(new Map<string, TariffDisclosureSnapshot>());
+  const [disclosures, setDisclosures] = useState(() => new Map<string, TariffDisclosureSnapshot>());
+  const [disclosureEpoch, setDisclosureEpoch] = useState(0);
+  const legacyBusy = busy || pendingPackage !== null || pendingConsent !== null;
+  const invalidateDisclosures = useCallback(() => {
+    disclosureGeneration.current++;
+    disclosureRef.current = new Map();
+    setDisclosures(disclosureRef.current);
+    setDisclosureEpoch(value => value + 1);
+  }, []);
   const contextMatches = useCallback(() => mounted.current && identity.org === getActiveOrg() && identity.token === getToken(), [identity]);
   useEffect(() => {
     mounted.current = true;
@@ -69,7 +87,8 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   }, []);
 
   const loadTariffs = useCallback(async () => {
-    if (!venueId) return false;
+    if (!venueId || consentPending.current !== null) return false;
+    invalidateDisclosures();
     const version = ++tariffRead.current;
     confirmedTariffs.current = undefined;
     setTariffsLoading(true);
@@ -91,14 +110,14 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
     } finally {
       if (version === tariffRead.current) setTariffsLoading(false);
     }
-  }, [venueId, contextMatches]);
+  }, [venueId, contextMatches, invalidateDisclosures]);
   useEffect(() => {
     void loadTariffs();
     return () => { tariffRead.current++; };
   }, [loadTariffs]);
 
   async function run(action: () => Promise<unknown>, after: () => Promise<boolean>, resource: "halls" | "tariffs") {
-    if (!mounted.current || !canManage || !venueId || mutationInFlight.current || packagePending.current !== null || busy || (resource === "halls" ? loading || hallsError : tariffsLoading || tariffsError)) return { saved: false, refreshed: false };
+    if (!mounted.current || !canManage || !venueId || mutationInFlight.current || packagePending.current !== null || consentPending.current !== null || busy || (resource === "halls" ? loading || hallsError : tariffsLoading || tariffsError)) return { saved: false, refreshed: false };
     mutationInFlight.current = true;
     setBusy(true);
     setError("");
@@ -111,6 +130,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
       }
       // The write was acknowledged. A failed refresh must never invite a duplicate write.
       if (!mounted.current) return { saved: true, refreshed: false };
+      invalidateDisclosures();
       const refreshed = await after();
       if (!refreshed) {
         if (resource === "halls") setHallsRefreshWarning(true);
@@ -125,7 +145,8 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const base = `/venues/${encodeURIComponent(venueId)}`;
 
   const loadHalls = useCallback(async () => {
-    if (!venueId) return false;
+    if (!venueId || consentPending.current !== null) return false;
+    invalidateDisclosures();
     const version = ++hallRead.current;
     confirmedHalls.current = undefined;
     setLoading(true);
@@ -147,7 +168,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
     } finally {
       if (version === hallRead.current) setLoading(false);
     }
-  }, [venueId, contextMatches]);
+  }, [venueId, contextMatches, invalidateDisclosures]);
 
   useEffect(() => {
     void loadHalls();
@@ -197,7 +218,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
 
   async function writePackage(id: string, value: TariffPackageV1 | null, basis: TariffDraftWriteBasis): Promise<TariffDraftMutationReceipt> {
     const scope = tariffScope(id), current = packageSnapshot(id);
-    if (!packageContext() || mutationInFlight.current || packagePending.current !== null || editing !== null || tariffEditing !== null
+    if (!packageContext() || mutationInFlight.current || packagePending.current !== null || consentPending.current !== null || editing !== null || tariffEditing !== null
       || basis.tariffKey !== scope.tariffKey || basis.role !== scope.role || basis.snapshotSignature !== tariffSnapshotSignature(current)
       || basis.savedSignature !== JSON.stringify(current.state) || !confirmedTariffSnapshot(current, scope)) return { kind: "failed" };
     if (value === null ? current.state.kind !== "saved" : !confirmedTariffSnapshot({ ...current, state: readTariffPackage(value, "venue") }, scope)) return { kind: "failed" };
@@ -212,6 +233,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
         return { kind: "failed" };
       }
       // Never turn an acknowledged write into a failed mutation because of a read.
+      if (mounted.current) invalidateDisclosures();
       try {
         const refreshed = await refreshPackage(id, scope);
         return refreshed ? { kind: "acknowledged", refreshed } : { kind: "acknowledged" };
@@ -229,6 +251,101 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
     try { return await refreshPackage(id, scope); }
     catch { return null; }
     finally { mutationInFlight.current = false; if (mounted.current) setBusy(false); }
+  }
+
+  const disclosureScope = (id: string): TariffDisclosureScope => ({ ...tariffScope(id), profileId: venueId, tariffId: id });
+  const consentContext = (scope: TariffDisclosureScope) => canConsent && packageContext()
+    && sameDisclosureScope(scope, disclosureScope(scope.tariffId))
+    && confirmedHalls.current !== undefined && !!confirmedTariffs.current?.some(tariff => tariff.id === scope.tariffId);
+  function setDisclosure(id: string, snapshot?: TariffDisclosureSnapshot) {
+    const next = new Map(disclosureRef.current);
+    if (snapshot) next.set(id, snapshot);
+    else next.delete(id);
+    disclosureRef.current = next;
+    if (mounted.current) setDisclosures(next);
+  }
+  function markConsentPending(value: PendingConsent | null) {
+    consentPending.current = value;
+    if (mounted.current) setPendingConsent(value?.id ?? null);
+  }
+  const consentPath = (id: string) => `${base}/tariffs/${encodeURIComponent(id)}/package-disclosure`;
+
+  async function readDisclosure(scope: TariffDisclosureScope): Promise<TariffDisclosureSnapshot | null> {
+    if (!consentContext(scope)) return null;
+    const id = scope.tariffId, generation = ++disclosureGeneration.current;
+    const hallGeneration = hallRead.current, tariffGeneration = tariffRead.current;
+    const stillCurrent = () => consentContext(scope) && generation === disclosureGeneration.current
+      && hallGeneration === hallRead.current && tariffGeneration === tariffRead.current;
+    try {
+      const value = await api<unknown>(consentPath(id));
+      if (!stillCurrent()) return null;
+      const snapshot: TariffDisclosureSnapshot = { scope, value, confirmedHalls: confirmedHalls.current };
+      const state = readTariffDisclosure(value, scope, snapshot.confirmedHalls);
+      if (state.kind !== "ready" && state.kind !== "unavailable") { setDisclosure(id); return null; }
+      const pending = consentPending.current;
+      // PUT always rotates the opaque revision. The pre-write revision is not a
+      // confirmed refresh after acknowledgment, even if a delayed GET is 200.
+      const nextRevision = state.kind === "ready" ? state.revision : (value as { revision?: unknown }).revision;
+      if (pending?.id === id && pending.acknowledged && (typeof nextRevision !== "string" || nextRevision === pending.previousRevision)) {
+        setDisclosure(id);
+        return null;
+      }
+      setDisclosure(id, snapshot);
+      if (pending?.id === id) markConsentPending(null);
+      return snapshot;
+    } catch {
+      if (stillCurrent()) setDisclosure(id);
+      return null;
+    }
+  }
+
+  async function refreshDisclosure(scope: TariffDisclosureScope, opening = false): Promise<TariffDisclosureSnapshot | null> {
+    const id = scope.tariffId;
+    if (!consentContext(scope) || mutationInFlight.current || packagePending.current !== null ||
+      (consentPending.current !== null && consentPending.current.id !== id) || editing !== null || tariffEditing !== null) return null;
+    // Reopening a pending acknowledged panel preserves its explicit GET-only retry.
+    if (opening && consentPending.current?.id === id) return null;
+    mutationInFlight.current = true;
+    setBusy(true);
+    setActiveConsent(id);
+    if (opening) { setOpeningConsent(id); setDisclosure(id); }
+    try { return await readDisclosure(scope); }
+    finally {
+      mutationInFlight.current = false;
+      if (mounted.current) { setBusy(false); setActiveConsent(null); setOpeningConsent(null); }
+    }
+  }
+
+  async function changeDisclosure(request: TariffDisclosureRequest, basis: TariffDisclosureScope & { snapshotSignature: string }): Promise<TariffDisclosureReceipt> {
+    const scope = disclosureScope(basis.tariffId), id = scope.tariffId;
+    const snapshot = disclosureRef.current.get(id);
+    if (!consentContext(scope) || !sameDisclosureScope(scope, basis) || !snapshot || !sameDisclosureScope(scope, snapshot.scope) ||
+      basis.snapshotSignature !== disclosureSnapshotSignature(snapshot) || basis.snapshotSignature !== disclosureSnapshotSignature({ ...snapshot, confirmedHalls: confirmedHalls.current }) || mutationInFlight.current || packagePending.current !== null || consentPending.current !== null || editing !== null || tariffEditing !== null) return { kind: "failed" };
+    const state = readTariffDisclosure(snapshot.value, scope, confirmedHalls.current);
+    const expected = consentRequest(state, request.enabled);
+    if (state.kind !== "ready" || !expected || JSON.stringify(expected) !== JSON.stringify(request)) return { kind: "failed" };
+    mutationInFlight.current = true;
+    markConsentPending({ id });
+    setBusy(true);
+    setActiveConsent(id);
+    try {
+      try {
+        const receipt = await api<{ enabled?: boolean }>(consentPath(id), { method: "PUT", body: JSON.stringify(request) });
+        if (receipt.enabled !== request.enabled) { setDisclosure(id); return { kind: "failed" }; }
+      } catch (error) {
+        setDisclosure(id);
+        return { kind: error instanceof ApiError && error.status === 409 ? "conflict" : "failed" };
+      }
+      markConsentPending({ id, acknowledged: true, previousRevision: state.revision });
+      // The acknowledged PUT must remain acknowledged regardless of the read.
+      try {
+        const refreshed = await readDisclosure(scope);
+        return refreshed ? { kind: "acknowledged", enabled: request.enabled, refreshed } : { kind: "acknowledged", enabled: request.enabled };
+      } catch { return { kind: "acknowledged", enabled: request.enabled }; }
+    } finally {
+      mutationInFlight.current = false;
+      if (mounted.current) { setBusy(false); setActiveConsent(null); }
+    }
   }
 
   async function addHall(e: FormEvent) {
@@ -367,6 +484,13 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
             <summary>Черновик пакета тарифа</summary>
             <fieldset disabled={legacyBusy && pendingPackage !== t.id || editing !== null || tariffEditing !== null} style={{ minWidth: 0, padding: 0, margin: "10px 0 0", border: 0 }}>
               <TariffPackageDraftPanel snapshot={packageSnapshot(t.id)} onSave={(value, basis) => writePackage(t.id, value, basis)} onClear={basis => writePackage(t.id, null, basis)} onRefresh={scope => retryPackage(t.id, scope)} />
+            </fieldset>
+          </details> : null}
+          {canConsent ? <details style={{ minWidth: 0, marginTop: 10 }} onToggle={event => { if (event.currentTarget.open) void refreshDisclosure(disclosureScope(t.id), true); }}>
+            <summary>Согласие на показ пакета</summary>
+            {openingConsent === t.id ? <p role="status">Загружаем актуальный предпросмотр…</p> : null}
+            <fieldset disabled={legacyBusy && pendingConsent !== t.id && activeConsent !== t.id || openingConsent === t.id || editing !== null || tariffEditing !== null} style={{ minWidth: 0, padding: 0, margin: "10px 0 0", border: 0 }}>
+              <TariffPackageDisclosurePanel key={disclosureEpoch} scope={disclosureScope(t.id)} memberRole={role} snapshot={disclosures.get(t.id)} onChange={changeDisclosure} onRefresh={scope => refreshDisclosure(scope)} />
             </fieldset>
           </details> : null}
         </li>)}</ul> : <p className="timeline">Тарифов пока нет.</p>}
