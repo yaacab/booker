@@ -32,8 +32,15 @@ test("real artist owner private package and disclosure consent remain private, e
   // Synthetic owner fixture only. The actual package is saved later through the UI.
   const owner = await login(request, DEMO_ACCOUNTS.artist);
   const admin = await login(request, DEMO_ACCOUNTS.admin);
-  const org = (await fetchMe(request, owner.token)).organizations.find(item => item.kind === "artist" && item.role === "owner");
-  if (!org) throw new Error("Missing isolated demo artist owner workspace");
+  // calendar-targets currently returns the first artist in each organization.
+  // A fresh synthetic workspace makes this profile the actual cabin target.
+  const org = await successful(await request.post(`${API_BASE}/orgs`, {
+    headers: { Authorization: `Bearer ${owner.token}` },
+    data: { name: "Synthetic consent artist workspace", kind: "artist", city: "Москва", confirm_another_workspace: true },
+  }), "create isolated synthetic artist workspace");
+  const membership = (await fetchMe(request, owner.token)).organizations.find(item => item.id === org.id);
+  expect(membership?.kind).toBe("artist");
+  expect(membership?.role).toBe("owner");
   const headers = { Authorization: `Bearer ${owner.token}`, "X-Booker-Org": org.id };
   const name = "Synthetic Private Disclosure Artist";
   const title = "Synthetic Private Disclosure Tariff";
@@ -41,6 +48,8 @@ test("real artist owner private package and disclosure consent remain private, e
     organization_id:org.id,name,category:"dj",city:"Москва",
   }}), "create synthetic artist");
   const artistId = profile.id as string;
+  const targets = await successful(await request.get(`${API_BASE}/organizations/${org.id}/calendar-targets`, {headers}), "read exact isolated artist target");
+  expect(targets.items).toEqual([{resource_type:"artist",resource_id:artistId,label:name}]);
   const path = `/artists/${artistId}`;
   const start = new Date(Date.now()+45*86_400_000);
   await successful(await request.post(`${API_BASE}/slots`, {headers,data:{
@@ -123,7 +132,6 @@ test("real artist owner private package and disclosure consent remain private, e
   await page.setViewportSize({width:390,height:844});
   await page.emulateMedia({reducedMotion:"reduce"});
   await injectSession(page,owner.token,org.id);
-  await page.evaluate(({id,orgId})=>localStorage.setItem(`booker.performer.selectedArtist.${orgId}`,id),{id:artistId,orgId:org.id});
   await page.goto("/cabinet/performer/services");
   const widget=page.locator("section.dashboard-widget",{has:page.getByRole("heading",{name:"Витрина и райдер"})});
   await expect(widget.getByTestId("performer-portfolio-summary")).toContainText(name);
