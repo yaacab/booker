@@ -1,0 +1,147 @@
+import { expect, test, type Page } from "@playwright/test";
+
+type Kind = "artist" | "venue";
+
+async function openComparison(page: Page, kind: Kind, count: number, unavailable = false) {
+  const columns = Array.from({ length: count }, (_, i) => ({
+    id: `sample-${i}`,
+    name: `${kind === "artist" ? "Артист" : "Площадка"} №${i + 1}`,
+    city: ["Москва", "Казань", "Тула", "Самара"][i],
+    category: kind === "artist" ? "dj" : "venue",
+    verified: i % 2 === 0,
+    capacity: 100 + i * 10,
+    honorarium_hint: i === 0 ? null : `от ${i}0 000 ₽`,
+  }));
+  const ids = columns.map(column => column.id).join(",");
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (!["127.0.0.1", "localhost"].includes(url.hostname)) return route.abort();
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization,x-booker-org" };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (request.method() !== "GET") return route.abort();
+    if (!url.pathname.startsWith("/api/") && url.origin !== process.env.BOOKER_API_URL) return route.continue();
+    const path = url.pathname.replace(/^\/api\//, "/");
+    if (path === "/compare" && url.searchParams.get("target_type") === kind && url.searchParams.get("ids") === ids) {
+      if (unavailable) return route.fulfill({ status: 503, headers, json: { detail: "Временно недоступно" } });
+      return route.fulfill({ headers, json: { fields: ["name", "city", "category", "verified", "capacity", "honorarium_hint"], columns } });
+    }
+    if (columns.some(column => path === `/${kind}s/${column.id}`)) {
+      return route.fulfill({ headers, json: { media_url: null } });
+    }
+    return route.abort();
+  });
+  await page.goto(`/compare?type=${kind}&ids=${unavailable ? columns[0].id : ids}`);
+  return columns;
+}
+
+for (const width of [320, 390, 430, 1440]) {
+  for (const kind of ["artist", "venue"] as const) {
+    for (const count of [2, 3, 4]) {
+      test(`${kind} × ${count} at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: width === 1440 ? 980 : 1180 });
+        const columns = await openComparison(page, kind, count);
+        const region = page.getByRole("region", { name: "Таблица сравнения кандидатов" });
+        await expect(region).toBeVisible();
+        const labels = region.locator("tr > th:first-child");
+        const hint = page.locator(".compare-scroll-hint");
+        const positions = () => labels.evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().left));
+        const first = await positions();
+        const capture = async (state: string) => {
+          if (process.env.PUB06_DIR && count === 4) {
+            await page.screenshot({ path: `${process.env.PUB06_DIR}/${kind}-${width}-${state}.png` });
+          }
+        };
+        await capture("first");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (width === 1440) {
+          await expect(hint).toBeHidden();
+          await expect(labels.first()).toHaveCSS("position", "static");
+          await expect(labels.first()).toHaveCSS("width", "125px");
+        } else {
+          expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+          const checkColumn = async (index: number) => {
+            const bounds = await region.evaluate((el, column) => {
+              const table = el.querySelector("table")!;
+              const row = table.rows[0];
+              return {
+                left: row.cells[0].getBoundingClientRect().right,
+                right: el.getBoundingClientRect().right,
+                cells: Array.from(table.rows, tr => tr.cells[column].getBoundingClientRect()),
+              };
+            }, index);
+            for (const cell of bounds.cells) {
+              expect(cell.left).toBeGreaterThanOrEqual(bounds.left - 1);
+              expect(cell.right).toBeLessThanOrEqual(bounds.right + 1);
+            }
+          };
+          await checkColumn(1);
+          await region.focus();
+          await page.keyboard.press("ArrowRight");
+          await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+          await region.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+          await expect.poll(() => region.evaluate(el => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThan(1);
+          await capture("last");
+          expect(await positions()).toEqual(first);
+          await checkColumn(count);
+          await expect(hint).toBeVisible();
+          await expect(region).toHaveAccessibleDescription(/Прокрутите таблицу/);
+          const edges = await labels.evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect()));
+          for (const [index, box] of edges.entries()) {
+            if (index) expect(box.top).toBeCloseTo(edges[index - 1].bottom, 1);
+          }
+          for (const label of await labels.all()) {
+            await expect(label).toHaveCSS("position", "sticky");
+            await expect(label).toHaveCSS("background-color", /^rgb\(/);
+            await expect(label).toHaveCSS("opacity", "1");
+            const box = await label.boundingBox();
+            expect(box!.x).toBeCloseTo((await region.boundingBox())!.x, 0);
+          }
+        }
+        await expect(region.locator(".compare-profile-name")).toHaveText(columns.map(column => column.name));
+        await expect(region.locator("tbody tr").first().locator("td")).toHaveText(columns.map(column => column.city));
+        await expect(region.locator("tbody tr").nth(1).locator("td")).toHaveText(columns.map(() => kind === "artist" ? "DJ" : "Площадка"));
+        await expect(region.locator("tbody tr").nth(2).locator("td")).toHaveText(columns.map(column => column.verified ? /✓Подтверждён/ : "Не подтверждён"));
+        if (kind === "venue") {
+          await expect(region.locator("tbody tr").nth(3).locator("td")).toHaveText(columns.map(column => `До ${column.capacity} гостей`));
+        } else {
+          await expect(region.getByText("Вместимость")).toHaveCount(0);
+        }
+        await expect(region.locator(".compare-price-cell")).toHaveText(columns.map(column => column.honorarium_hint ?? "Нет данных"));
+        const last = region.locator("thead th").last();
+        const favorite = last.getByRole("button", { name: "Добавить в избранное" });
+        await region.focus();
+        for (let i = 0; i < count; i++) {
+          await page.keyboard.press("Tab");
+          await expect(region.getByRole("link", { name: /Открыть профиль:/ }).nth(i)).toBeFocused();
+          if (i < count - 1) {
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+          }
+        }
+        await page.keyboard.press("Tab");
+        await expect(favorite).toBeFocused();
+        await favorite.click({ trial: true });
+        if (width !== 1440) {
+          const label = await labels.first().boundingBox();
+          expect((await favorite.boundingBox())!.x).toBeGreaterThanOrEqual(label!.x + label!.width);
+        }
+        await page.keyboard.press("Tab");
+        await expect(last.locator(".compare-profile-name")).toBeFocused();
+        const profile = region.locator("tfoot a").last();
+        await expect(profile).toHaveAttribute("href", `/${kind}s/${columns[count - 1].id}`);
+        await profile.click({ trial: true });
+      });
+    }
+  }
+}
+
+test("no scroll hint for invalid selection or unavailable comparison", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await openComparison(page, "artist", 2, true);
+  await expect(page.getByRole("heading", { name: "Кого сравним?" })).toBeVisible();
+  await expect(page.locator(".compare-scroll-hint")).toHaveCount(0);
+  await page.goto("/compare?type=artist&ids=sample-0,sample-1");
+  await expect(page.getByRole("button", { name: "Повторить загрузку сравнения" })).toBeVisible();
+  await expect(page.locator(".compare-scroll-hint")).toHaveCount(0);
+});
