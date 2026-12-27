@@ -4,14 +4,17 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError, getActiveOrg, getToken } from "@/lib/api";
 import { loginHref } from "@/lib/next";
+import { formatWhen } from "@/lib/format";
 
 type InboxItem = {
-  booking_id: string;
-  booking_status: string;
+  conversation_id: string;
+  booking_id: string | null;
+  booking_status: string | null;
   event_title: string;
   customer_org: string;
   supplier_org: string;
-  deal_path: string;
+  deal_path: string | null;
+  unread_count: number;
   last_message: { body: string; kind: string; created_at?: string | null } | null;
 };
 
@@ -97,22 +100,37 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
       {ready && !error && items.length === 0 ? (
         <article className="card empty" style={{ marginTop: 16 }}>
           <h2>Пока тихо</h2>
-          <p>Когда появится сделка с перепиской, она будет здесь.</p>
+          <p>Когда появится диалог по заявке или сделке, он будет здесь.</p>
         </article>
       ) : null}
       <div className="inbox-list" style={{ marginTop: 16 }}>
-        {items.map((it) => (
-          <article className="card inbox-row" key={it.booking_id}>
-            <h2>{it.event_title || "Сделка"}</h2>
-            <p className="timeline">
-              {it.customer_org} ↔ {it.supplier_org} · {it.booking_status}
-            </p>
-            {it.last_message ? <p>{it.last_message.body}</p> : <p>Нет сообщений</p>}
-            <Link className="btn" href={it.deal_path}>
-              Открыть переписку
-            </Link>
-          </article>
-        ))}
+        {items.map((it) => {
+          const dealPath = it.booking_id && it.deal_path === `/deals/${encodeURIComponent(it.booking_id)}`
+            ? it.deal_path : null;
+          return (
+            <article className="card inbox-row" key={it.conversation_id}>
+              <h2>{it.event_title || (it.booking_id ? "Сделка" : "Диалог по заявке")}</h2>
+              <p className="timeline">
+                {it.customer_org} ↔ {it.supplier_org}{it.booking_status ? ` · ${it.booking_status}` : ""}
+              </p>
+              {!it.booking_id && <p className="timeline">Диалог по заявке · сделка ещё не создана</p>}
+              {it.last_message ? <p>{it.last_message.body}</p> : <p>Нет сообщений</p>}
+              {!it.booking_id && (
+                <>
+                  {it.last_message?.created_at && (
+                    <p className="timeline"><time dateTime={it.last_message.created_at}>{formatWhen(it.last_message.created_at)}</time></p>
+                  )}
+                  <p className="timeline">Непрочитанных: {it.unread_count}</p>
+                </>
+              )}
+              {dealPath ? (
+                <Link className="btn" href={dealPath}>Открыть переписку</Link>
+              ) : (
+                <p className="timeline">{it.booking_id ? "Ссылка на переписку пока недоступна." : "Открыть переписку можно после создания сделки."}</p>
+              )}
+            </article>
+          );
+        })}
       </div>
     </main>
   );
