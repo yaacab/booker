@@ -751,6 +751,61 @@ def add_venue_tariff(
     return {"id": row.id}
 
 
+@router.patch("/venues/{venue_id}/tariffs/{tariff_id}")
+def patch_venue_tariff(
+    venue_id: str,
+    tariff_id: str,
+    body: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    venue = db.get(Venue, venue_id)
+    if not venue:
+        raise HTTPException(404, "Площадка не найдена")
+    require_org_writer(db, user, venue.organization_id)
+    row = db.get(VenueTariff, tariff_id)
+    if row is None or row.venue_id != venue_id:
+        raise HTTPException(404, "Тариф не найден")
+    if not body:
+        raise HTTPException(400, "Нет полей для обновления")
+    if body.keys() - {"title", "honorarium_rub"}:
+        raise HTTPException(422, "Допустимы только title и honorarium_rub")
+    if "title" in body:
+        title = body["title"]
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 255:
+            raise HTTPException(422, "Укажите название тарифа (до 255 символов)")
+    if "honorarium_rub" in body:
+        amount = body["honorarium_rub"]
+        # The tariff column is a signed PostgreSQL INTEGER; reject overflow on either backend.
+        if type(amount) is not int or not 1 <= amount <= 2_147_483_647:
+            raise HTTPException(422, "Стоимость должна быть положительным целым числом")
+    if "title" in body:
+        row.title = body["title"].strip()
+    if "honorarium_rub" in body:
+        row.honorarium_rub = body["honorarium_rub"]
+    db.commit()
+    return {"id": row.id, "title": row.title, "honorarium_rub": row.honorarium_rub}
+
+
+@router.delete("/venues/{venue_id}/tariffs/{tariff_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_venue_tariff(
+    venue_id: str,
+    tariff_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    venue = db.get(Venue, venue_id)
+    if not venue:
+        raise HTTPException(404, "Площадка не найдена")
+    require_org_writer(db, user, venue.organization_id)
+    row = db.get(VenueTariff, tariff_id)
+    if row is None or row.venue_id != venue_id:
+        raise HTTPException(404, "Тариф не найден")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/slots")
 def create_slot(body: SlotIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if body.resource_type == "artist":
