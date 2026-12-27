@@ -62,6 +62,7 @@ def test_postgres_compare_guest_count_same_hall():
                     VenueTariff(venue_id=venue.id, title="Synthetic tariff", honorarium_rub=5000),
                     VenuePhoto(
                         venue_id=venue.id, photo_url="https://example.invalid/photo",
+                        photo_source_url="https://example.invalid/photo-source",
                         photo_rights_status="owned", rights_attested_at=current,
                         rights_attested_by_user_id=owner.id,
                     ),
