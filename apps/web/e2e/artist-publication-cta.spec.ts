@@ -28,8 +28,18 @@ test.beforeAll(async ({ request }) => {
   profileUrl = `${API_BASE}/artists/${(await artist.json()).id}`;
 });
 
-for (const role of ["owner", "viewer"] as const) {
-  test(`К публикации opens the draft controls without writing (${role})`, async ({ page, request }) => {
+for (const role of ["owner", "viewer"] as const) for (const [width,height] of [[390,844],[320,720],[1440,900]] as const) {
+  test(`К публикации opens the draft controls without writing (${role}, ${width})`, async ({ page, request }) => {
+    await page.setViewportSize({width,height});
+    await page.emulateMedia({reducedMotion: width===320 ? "reduce" : "no-preference"});
+    const apiOrigin = new URL(API_BASE).origin;
+    const webOrigin = new URL(process.env.BOOKER_E2E_WEB_URL!).origin;
+    await page.route("**/*", route => {
+      const req = route.request(), url = new URL(req.url());
+      if (![apiOrigin, webOrigin].includes(url.origin) && url.protocol !== "data:") return route.abort();
+      if (!["GET","HEAD","OPTIONS"].includes(req.method())) return route.abort();
+      return route.continue();
+    });
     const user = role === "owner" ? owner : viewer;
     await injectSession(page, user.token, orgId);
     await page.goto("/cabinet/performer");
@@ -46,16 +56,55 @@ for (const role of ["owner", "viewer"] as const) {
         writes.push(`${req.method()} ${path}`);
       }
     });
-    await cta.click();
+    if (width===320) {
+      await cta.focus();
+      await cta.press("Enter");
+    } else await cta.click();
     await expect(status).toBeVisible();
     await expect(status).toContainText("Публичная карточка выключена");
-    await expect(page.getByRole("heading", { name: "Публикация в каталоге" })).toBeInViewport();
+    const heading = page.getByRole("heading", { name: "Публикация в каталоге" });
+    const geometry = () => heading.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+      return { x:r.x,y:r.y,bottom:r.bottom,headingVisible: r.top>=0&&r.bottom<=innerHeight&&!!hit&&el.contains(hit),
+        scrollY: window.scrollY, pageWidth: document.documentElement.scrollWidth };
+    });
+    console.log("PUBLICATION_SCROLL "+JSON.stringify({role,width,geometry:await geometry()}));
+    await expect(heading).toBeInViewport();
+    await expect.poll(async()=> {
+      const g=await geometry();
+      return g.headingVisible&&g.y>=height/2-100&&g.bottom<=height/2+110;
+    }).toBe(true);
+    // Wait for the real smooth scroll to finish before continuing keyboard
+    // navigation; a Tab during in-progress scrolling is a different scenario.
+    await page.evaluate(()=>new Promise<void>(resolve=>{
+      let last=window.scrollY, stableSince=performance.now();
+      const tick=()=>{
+        if(window.scrollY!==last){last=window.scrollY;stableSince=performance.now();}
+        if(performance.now()-stableSince>=120)resolve();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
+    await expect.poll(async()=> (await geometry()).headingVisible).toBe(true);
+    console.log("PUBLICATION_SCROLL_SETTLED "+JSON.stringify({role,width,geometry:await geometry()}));
+    await expect(heading).toBeFocused();
+    expect((await geometry()).pageWidth).toBe(width);
     const form = page.getByTestId("performer-publication-evidence-form");
     const publish = page.getByRole("button", { name: "Опубликовать в каталоге" });
     if (role === "owner") {
       await expect(form).toBeVisible();
       await expect(publish).toBeVisible();
       await expect(publish).toBeDisabled();
+      // Keyboard continuation starts at the publication controls, not the
+      // preceding long portfolio widget or an unrelated navigation element.
+      await page.keyboard.press("Tab");
+      const media = form.getByLabel("Медиа URL");
+      await expect(media).toBeFocused();
+      await expect.poll(()=>media.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return r.top>=0&&r.bottom<=innerHeight&&document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)===el;
+      })).toBe(true);
     } else {
       await expect(form).toHaveCount(0);
       await expect(page.getByTestId("performer-publication-toggle")).toHaveCount(0);
@@ -67,6 +116,7 @@ for (const role of ["owner", "viewer"] as const) {
       publication_enabled: false, publication_eligible: false, publication_state_version: 0,
     });
     expect((await request.get(profileUrl)).status()).toBe(404);
+    console.log("PUBLICATION_SCROLL_FINAL "+JSON.stringify({role,width,geometry:await geometry()}));
     expect(writes).toEqual([]);
   });
 }

@@ -4,6 +4,7 @@ import "../dashboard-details.css";
 
 import { useState } from "react";
 import { isWriteRole } from "@/lib/api";
+import { cabinetWidgetHeadingId } from "@/lib/cabinetA11y";
 import { CabinetPageShell } from "../CabinetPageShell";
 import { SupplyCabinetSection } from "../SupplyCabinetSection";
 import { ArtistOpportunities } from "../PlanningPriorities";
@@ -112,7 +113,16 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
               e.preventDefault();
               const target = document.getElementById("publication-controls");
               if (target instanceof HTMLDetailsElement) target.open = true;
-              target?.scrollIntoView({ behavior: "smooth", block: "start" });
+              const heading = document.getElementById(cabinetWidgetHeadingId("Публикация в каталоге"));
+              const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+              const behavior = reducedMotion ? "instant" : "smooth";
+              if (heading && target?.contains(heading)) {
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+                // The preceding portfolio can be several screens tall on mobile.
+                // Center the publication heading below the fixed navigation.
+                heading.scrollIntoView({ behavior, block: "center" });
+              } else target?.scrollIntoView({ behavior, block: "start" });
             }}
           >
             К публикации
