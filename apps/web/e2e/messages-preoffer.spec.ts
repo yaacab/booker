@@ -63,7 +63,11 @@ test("real pre-offer inbox threads remain readable and become the same authorize
         });
         const page=await context.newPage();
         const path=`/cabinet/${party.role}/messages`;
-        await page.goto(path);await expect(page.getByRole("link",{name:"Войти",exact:true})).toBeVisible();
+        await page.goto(path);
+        // The shared header also has a legitimate sign-in link; check this hub's own guest action.
+        const guestLogin=page.locator("#content").getByRole("link",{name:"Войти",exact:true});
+        await expect(guestLogin).toBeVisible();
+        await expect(guestLogin).toHaveAttribute("href",`/login?next=${encodeURIComponent(`/cabinet/${party.role}`)}`);
         await injectSession(page,party.token,party.orgId);
         let fail=true;
         const scopes:(string|undefined)[]=[];
