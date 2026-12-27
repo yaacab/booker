@@ -1,6 +1,7 @@
 "use client";
 
 import React, {useId,useRef,useState,type FormEvent} from "react";
+import type {TariffEditorCoordination} from "@/lib/tariffDraftCoordinator";
 import {readTariffPackage,type TariffPackageRead,type TariffPackageRole,type TariffPackageV1} from "@/lib/tariffPackage";
 import {createTariffCoreDraft} from "@/lib/tariffPackageCoreDraft";
 import {TariffPackageItemsEditor,tariffPackageItemDraft,validateTariffPackageItems,type TariffPackageItemDraft} from "./TariffPackageItemsEditor";
@@ -52,13 +53,14 @@ type Props={
   confirmedHalls?:readonly {id:string;name:string;capacity?:number}[];
   /** True only on acknowledgment of this exact save. Caller supplies refreshed state via props. */
   onSave:(value:TariffPackageV1)=>Promise<boolean>;
+  coordination?:TariffEditorCoordination;
 };
 
 export function TariffPackageListsPanel(props:Props) {
   return <ListsPanel key={JSON.stringify([props.role,props.tariffKey])} {...props}/>;
 }
 
-function ListsPanel({role,state,confirmedHalls,onSave}:Props) {
+function ListsPanel({role,state,confirmedHalls,onSave,coordination}:Props) {
   const id=useId();
   const [editing,setEditing]=useState<{source:string;draft:TariffListsDraft}|null>(null);
   const [busy,setBusy]=useState(false);
@@ -70,20 +72,26 @@ function ListsPanel({role,state,confirmedHalls,onSave}:Props) {
   const stale=editing!==null && editing.source!==source;
   const result=editing ? buildTariffListsPackage(state,role,editing.draft,hallIds) : null;
 
+  const locked=coordination?.locked===true;
+  function finish() {
+    setEditing(null);
+    setError("");
+    coordination?.finish();
+  }
   function change(section:Section,items:TariffPackageItemDraft[]) {
-    if (busyRef.current || stale || !initial) return;
+    if (locked || busyRef.current || stale || !initial) return;
     setEditing(current=>current ? {...current,draft:{...current.draft,[section]:items}} : current);
     setError("");
   }
 
   async function submit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busyRef.current || !editing || stale || !initial || result?.kind!=="ready") return;
+    if (locked || busyRef.current || !editing || stale || !initial || result?.kind!=="ready") return;
     busyRef.current=true;
     setBusy(true);
     setError("");
     try {
-      if (await onSave(result.value)) setEditing(null);
+      if (await onSave(result.value)) finish();
       else setError("Не удалось сохранить черновик. Повторите сохранение.");
     } catch {
       setError("Не удалось сохранить черновик. Повторите сохранение.");
@@ -100,17 +108,17 @@ function ListsPanel({role,state,confirmedHalls,onSave}:Props) {
     {stale && <p role="alert">Сохранённые сведения изменились. Отмените редактирование и откройте актуальные данные.</p>}
     {editing ? <form className="cabinet-inline-form" style={{minWidth:0,gridTemplateColumns:"minmax(0, 1fr)"}} onSubmit={submit}>
       {sections.map(([key,label])=><TariffPackageItemsEditor key={key} idPrefix={`${id}-${key}`} label={label}
-        items={editing.draft[key]} disabled={busy || stale || !initial} onChange={items=>change(key,items)}/>)}
+        items={editing.draft[key]} disabled={locked || busy || stale || !initial} onChange={items=>change(key,items)}/>)}
       {result?.kind==="error" && !stale && initial && <p role="status">{result.message}</p>}
       {result?.kind==="unchanged" && <p className="timeline">Нет изменений.</p>}
       {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={busy || stale || !initial || result?.kind!=="ready"}>{busy ? "Сохраняем…" : "Сохранить черновик"}</button>
-      <button type="button" className="secondary" disabled={busy} onClick={()=>{setEditing(null);setError("");}}>Отмена</button>
+      <button type="submit" disabled={locked || busy || stale || !initial || result?.kind!=="ready"}>{busy ? "Сохраняем…" : "Сохранить черновик"}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={finish}>Отмена</button>
     </form> : initial && <>
       <ul className="dashboard-list">
         {sections.map(([key,label])=><li key={key}>{label}: {initial[key].length ? `позиций указано: ${initial[key].length}` : "нет указанных позиций"}</li>)}
       </ul>
-      <button type="button" className="secondary" onClick={()=>{setEditing({source,draft:initial});setError("");}}>Изменить состав и райдер</button>
+      <button type="button" className="secondary" disabled={locked} onClick={()=>{if(!locked && (!coordination || coordination.start())) {setEditing({source,draft:initial});setError("");}}}>Изменить состав и райдер</button>
     </>}
   </div>;
 }

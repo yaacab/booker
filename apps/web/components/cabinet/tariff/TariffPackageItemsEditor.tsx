@@ -3,6 +3,9 @@
 import React from "react";
 import {readTariffPackage, type TariffPackageItem} from "@/lib/tariffPackage";
 
+const fieldStyle: React.CSSProperties={minWidth:0,gridTemplateColumns:"minmax(0, 1fr)"};
+const controlStyle: React.CSSProperties={minWidth:0,width:"100%",maxWidth:"100%"};
+
 const categories: readonly [TariffPackageItem["category"],string][] = [
   ["sound","Звук"],["light","Свет"],["equipment","Оборудование"],["setup","Монтаж"],
   ["travel","Выезд"],["catering","Питание"],["hospitality","Бытовые условия"],
@@ -102,36 +105,36 @@ export function TariffPackageItemsEditor({idPrefix,label,items,onChange,disabled
       const id=(key:keyof TariffPackageItemDraft)=>`${idPrefix}-${index}-${key}`;
       const prefix=`Позиция ${index+1}:`;
       const rowInvalid=validation.kind==="invalid" && validation.errors.some(e=>e.startsWith(prefix));
-      return <fieldset key={index} className="cabinet-inline-form" style={{minWidth:0,marginBlock:8}}
+      return <fieldset key={index} className="cabinet-inline-form" style={{minWidth:0,marginBlock:8,gridTemplateColumns:"minmax(0, 1fr)"}}
         aria-describedby={rowInvalid ? errorsId : undefined} aria-invalid={rowInvalid || undefined}>
         <legend>Позиция {index+1}</legend>
-        <label htmlFor={id("category")}>Категория
-          <select id={id("category")} value={item.category} onChange={e=>update(index,"category",e.target.value)}>
+        <label style={fieldStyle} htmlFor={id("category")}>Категория
+          <select style={controlStyle} id={id("category")} value={item.category} onChange={e=>update(index,"category",e.target.value)}>
             <option value="">Выберите категорию</option>
             {categories.map(([code,title])=><option key={code} value={code}>{title}</option>)}
           </select>
         </label>
-        <label htmlFor={id("label")}>Название
-          <input id={id("label")} value={item.label} onChange={e=>update(index,"label",e.target.value)} />
+        <label style={fieldStyle} htmlFor={id("label")}>Название
+          <input style={controlStyle} id={id("label")} value={item.label} onChange={e=>update(index,"label",e.target.value)} />
         </label>
-        <label htmlFor={id("fulfilment")}>Условие предоставления
-          <select id={id("fulfilment")} value={item.fulfilment} onChange={e=>update(index,"fulfilment",e.target.value)}>
+        <label style={fieldStyle} htmlFor={id("fulfilment")}>Условие предоставления
+          <select style={controlStyle} id={id("fulfilment")} value={item.fulfilment} onChange={e=>update(index,"fulfilment",e.target.value)}>
             <option value="">Выберите условие</option>
             {fulfilments.map(([code,title])=><option key={code} value={code}>{title}</option>)}
           </select>
         </label>
-        <label htmlFor={id("quantity")}>Количество (необязательно)
-          <input id={id("quantity")} inputMode="numeric" value={item.quantity} onChange={e=>update(index,"quantity",e.target.value)} />
+        <label style={fieldStyle} htmlFor={id("quantity")}>Количество (необязательно)
+          <input style={controlStyle} id={id("quantity")} inputMode="numeric" value={item.quantity} onChange={e=>update(index,"quantity",e.target.value)} />
         </label>
-        <label htmlFor={id("basis")}>Основание, например «за комплект» (необязательно)
-          <input id={id("basis")} value={item.basis} onChange={e=>update(index,"basis",e.target.value)} />
+        <label style={fieldStyle} htmlFor={id("basis")}>Основание, например «за комплект» (необязательно)
+          <input style={controlStyle} id={id("basis")} value={item.basis} onChange={e=>update(index,"basis",e.target.value)} />
         </label>
-        {(item.fulfilment==="paid_extra" || item.extra_amount_rub!=="") && <label htmlFor={id("extra_amount_rub")}>
+        {(item.fulfilment==="paid_extra" || item.extra_amount_rub!=="") && <label style={fieldStyle} htmlFor={id("extra_amount_rub")}>
           Сумма доплаты, ₽ (необязательно)
-          <input id={id("extra_amount_rub")} inputMode="numeric" value={item.extra_amount_rub} onChange={e=>update(index,"extra_amount_rub",e.target.value)} />
+          <input style={controlStyle} id={id("extra_amount_rub")} inputMode="numeric" value={item.extra_amount_rub} onChange={e=>update(index,"extra_amount_rub",e.target.value)} />
         </label>}
-        <label htmlFor={id("note")}>Примечание (необязательно)
-          <textarea id={id("note")} rows={2} value={item.note} onChange={e=>update(index,"note",e.target.value)} />
+        <label style={fieldStyle} htmlFor={id("note")}>Примечание (необязательно)
+          <textarea style={controlStyle} id={id("note")} rows={2} value={item.note} onChange={e=>update(index,"note",e.target.value)} />
         </label>
         <button type="button" className="linkish" onClick={()=>change(items.filter((_,i)=>i!==index))}
           aria-label={`Удалить позицию ${index+1}`}>Удалить позицию</button>
