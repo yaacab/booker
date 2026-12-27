@@ -38,6 +38,7 @@ from booker_api.models import (
     VenueTariff,
     Verification,
 )
+from booker_api.profile_completed_bookings import profile_completed_booking_counts
 from booker_api.publication_eligibility import (
     PUBLIC_MEDIA_RIGHTS,
     artist_publication_eligibility,
@@ -2051,6 +2052,11 @@ def get_venue(
     user: User | None = Depends(_optional_user),
     db: Session = Depends(get_db),
 ):
+    """Optional facts.completed_profile_booking_count is private to real org writers.
+
+    Counts exact current-profile bookings in platform Completed status only,
+    not independently verified experience or physical performance.
+    """
     venue = db.get(Venue, venue_id)
     if not venue:
         raise HTTPException(404, "Площадка не найдена")
@@ -2121,6 +2127,15 @@ def get_venue(
         "halls": [_hall_item(h) for h in halls],
         "slots": slots,
     }
+    if package_writer:
+        # Same real scoped writer gate and private/no-store policy as B3.
+        # This is the platform's Completed state, not independently verified
+        # experience, physical performance or a public reputation fact.
+        completed = profile_completed_booking_counts(
+            db, "venue", {venue.id: venue.organization_id}
+        )
+        if venue.id in completed:
+            payload["facts"]["completed_profile_booking_count"] = completed[venue.id]
     if can_view_private:
         eligibility = venue_publication_eligibility(db, venue)
         payload.update(
@@ -2147,6 +2162,11 @@ def get_artist(
     user: User | None = Depends(_optional_user),
     db: Session = Depends(get_db),
 ):
+    """Optional facts.completed_profile_booking_count is private to real org writers.
+
+    Counts exact current-profile bookings in platform Completed status only,
+    not independently verified experience or physical performance.
+    """
     artist = db.get(Artist, artist_id)
     if not artist:
         raise HTTPException(404, "Артист не найден")
@@ -2199,6 +2219,15 @@ def get_artist(
             if can_view_private or s.id in public_open_ids
         ],
     }
+    if package_writer:
+        # Same real scoped writer gate and private/no-store policy as B3.
+        # This is the platform's Completed state, not independently verified
+        # experience, physical performance or a public reputation fact.
+        completed = profile_completed_booking_counts(
+            db, "artist", {artist.id: artist.organization_id}
+        )
+        if artist.id in completed:
+            payload["facts"]["completed_profile_booking_count"] = completed[artist.id]
     if can_view_private:
         eligibility = artist_publication_eligibility(db, artist)
         queued = (
