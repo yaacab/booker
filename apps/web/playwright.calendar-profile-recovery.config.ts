@@ -70,5 +70,6 @@ export default defineConfig(isolated, {
     "request-inbox-truth-copy.spec.ts",
     "performer-requests-header.spec.ts",
     "artist-publication-ready-off.spec.ts",
+    "messages-preoffer.spec.ts",
   ],
 });

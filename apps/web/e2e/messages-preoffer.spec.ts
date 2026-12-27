@@ -9,6 +9,16 @@ test("real pre-offer inbox threads remain readable and become the same authorize
   const apiOrigin=new URL(API_BASE).origin, webOrigin=new URL(baseURL!).origin;
   expect(new URL(apiOrigin).hostname).toBe("127.0.0.1");
   expect(new URL(webOrigin).hostname).toBe("127.0.0.1");
+  const api=new URL(apiOrigin), web=new URL(webOrigin);
+  expect(api.protocol).toBe("http:"); expect(web.protocol).toBe("http:");
+  expect(api.port && api.port!=="8000" && web.port && web.port!=="3000" && apiOrigin!==webOrigin).toBe(true);
+  expect(process.env.BOOKER_UPLOAD_DIR?.startsWith("/tmp/")).toBe(true);
+  expect(process.env.BOOKER_E2E_TOKEN_CACHE?.startsWith("/tmp/")).toBe(true);
+  expect(process.env.BOOKER_PAYMENT_PROVIDER).toBe("stub");
+  expect(process.env.BOOKER_EMAIL_PROVIDER).toBe("disabled");
+  expect(process.env.BOOKER_SMS_PROVIDER || "disabled").toBe("disabled");
+  expect(process.env.BOOKER_PUSH_PROVIDER || "disabled").toBe("disabled");
+  expect(process.env.BOOKER_CORS_ORIGINS).toBe(webOrigin);
   const owner=await login(request,DEMO_ACCOUNTS.artist);
   const artistOrg=(await fetchMe(request,owner.token)).organizations.find(o=>o.kind==="artist")!;
   const outsider=await login(request,DEMO_ACCOUNTS.customer);
