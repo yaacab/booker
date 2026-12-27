@@ -15,7 +15,7 @@ import { ExpiringOffersWidget } from "./widgets/ExpiringOffersWidget";
 import { HoldsWidget } from "./widgets/HoldsWidget";
 import { NewRequestsWidget } from "./widgets/NewRequestsWidget";
 import { OpenSlotsWidget } from "./widgets/OpenSlotsWidget";
-import { PerformerOnboardingWidget } from "./widgets/PerformerOnboardingWidget";
+import { DashboardWidget } from "../DashboardWidget";
 import { PortfolioRiderWidget } from "./widgets/PortfolioRiderWidget";
 import { ProfileCompletenessWidget } from "./widgets/ProfileCompletenessWidget";
 import { PublicationWidget } from "./widgets/PublicationWidget";
@@ -37,7 +37,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
   const {
     ready, error, email, orgName, orgId, role, artistId, requests, bookings,
     newRequests, awaitingResponse, negotiations, expiringOffers, activeHolds, upcomingPerformances,
-    calendarConflicts, profileIncomplete, profileCompleteness, offerBusy, offerError, sendOffer, reload,
+    calendarConflicts, profileReadiness, summaryArtistName, profileCompleteness, offerBusy, offerError, sendOffer, reload,
     dealDetailsPartial, dealDetailsLoading, retryMissingDealRooms,
   } = usePerformerCabinetData();
   const [calendarRevision, setCalendarRevision] = useState(0);
@@ -72,7 +72,8 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
       { label: "Ждут заказчика",
         value: dealDetailsPartial ? (awaitingResponse.length ? `≥${awaitingResponse.length}` : "—") : awaitingResponse.length,
         hint: dealDetailsPartial ? "часть сделок не загружена" : "предложения отправлены" },
-      { label: "Профиль", value: completenessScore != null ? `${completenessScore}%` : "—", hint: "готовность к бронированию" },
+      { label: "Профиль", value: completenessScore != null ? `${completenessScore}%` : "—",
+        hint: `${profileReadiness === "unknown" ? "данные не подтверждены" : "готовность к бронированию"}${summaryArtistName ? ` · ${summaryArtistName}` : ""}` },
     ] : undefined}
     lead={section === "calendar" && orgId ? <>
       <CalendarOverviewWidget key={calendarRevision} orgId={orgId} artistId={artistId} bookings={bookings} role={role} />
@@ -99,10 +100,11 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
     </details> : null}
   >
     {section === "home" ? <>
+      {summaryArtistName ? <p className="timeline">Профиль в сводке: {summaryArtistName}</p> : null}
       {showDraftBanner ? (
         <div className="cabinet-draft-banner" role="status" data-testid="performer-draft-banner">
           <strong>Черновик</strong>
-          <p>Профиль ещё не в публичном каталоге. Откройте настройки публикации, когда витрина и слот готовы.</p>
+          <p>{summaryArtistName ? `Профиль «${summaryArtistName}»` : "Профиль"} ещё не в публичном каталоге. Откройте настройки публикации, когда витрина и слот готовы.</p>
           <a
             className="btn secondary"
             href="#publication-controls"
@@ -122,7 +124,13 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         {activeHolds.length>0||negotiations.length>0?<UpcomingPerformancesWidget bookings={upcomingPerformances} />:null}
         {orgId ? <CalendarOverviewWidget orgId={orgId} artistId={artistId} bookings={bookings} compact role={role} /> : null}
         {orgId ? <ReputationWidget orgId={orgId} accent="performer" /> : null}
-        {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : !dealDetailsPartial ? <PerformerOnboardingWidget profileComplete={!profileIncomplete} hasOpenSlots={upcomingPerformances.length > 0 || activeHolds.length > 0} hasRequests={newRequests.length + awaitingResponse.length > 0} /> : null}
+        {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> :
+          <DashboardWidget title="Профиль">
+            {profileReadiness === "loading" ? <p className="timeline" role="status">Проверяем готовность профиля…</p> : <>
+              <p className="timeline" role="alert">Не удалось подтвердить готовность профиля.</p>
+              <button type="button" className="secondary" onClick={() => void reload()}>Повторить загрузку профиля</button>
+            </>}
+          </DashboardWidget>}
       </section>
       {orgId ? <details className="workspace-disclosure" id="publication-controls">
         <summary>Витрина, услуги и свободные даты <span aria-hidden="true">＋</span></summary>

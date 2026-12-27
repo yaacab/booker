@@ -33,6 +33,8 @@ export function usePerformerCabinetData() {
   const [dealDetailsLoading, setDealDetailsLoading] = useState(false);
   const dealDetailsGeneration = useRef(0);
   const [completeness, setCompleteness] = useState<ProfileCompleteness | null>(null);
+  const [profileReadiness, setProfileReadiness] = useState<"loading" | "matched" | "absent" | "unknown">("loading");
+  const [summaryArtistName, setSummaryArtistName] = useState("");
   const [offerError, setOfferError] = useState<{ requestId: string; message: string } | null>(null);
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
   const [artistId, setArtistId] = useState("");
@@ -45,6 +47,8 @@ export function usePerformerCabinetData() {
     }
     const generation = ++dealDetailsGeneration.current;
     setDealDetailsLoading(true);
+    setCompleteness(null);
+    setProfileReadiness("loading");
     try {
       const me = await api<{
         email: string;
@@ -71,16 +75,30 @@ export function usePerformerCabinetData() {
       const [rq, bk, comp, targets] = await Promise.all([
         api<{ items: PerformerRequest[] }>(`/requests${q}`),
         api<{ items: PerformerBooking[] }>(`/bookings${q}`),
-        api<ProfileCompleteness>(`/organizations/${encodeURIComponent(org.id)}/supply-completeness`),
-        api<{ items: { resource_type: string; resource_id: string }[] }>(
+        api<ProfileCompleteness>(`/organizations/${encodeURIComponent(org.id)}/supply-completeness`).catch(() => null),
+        api<{ items: { resource_type: string; resource_id: string; label: string }[] }>(
           `/organizations/${encodeURIComponent(org.id)}/calendar-targets`,
         ),
       ]);
+      if (generation !== dealDetailsGeneration.current || getActiveOrg() !== org.id) return;
       setRequests(rq.items);
       setBookings(bk.items);
-      setCompleteness(comp);
-      const artist = targets.items.find((t) => t.resource_type === "artist");
+      const artists = targets.items.filter((t) => t.resource_type === "artist");
+      const artist = artists[0];
       setArtistId(artist?.resource_id || "");
+      setSummaryArtistName(artists.length > 1 ? artist?.label || "" : "");
+      // Readiness belongs to one profile, not the whole organization. A stale
+      // or differently scoped reply must not become the first target's score.
+      const valid = comp?.applicable === true && typeof comp.score === "number"
+        && Number.isFinite(comp.score) && comp.score >= 0 && comp.score <= 100
+        && Array.isArray(comp.items);
+      const matched = valid && artist && comp.resource_type === "artist"
+        && comp.resource_id === artist.resource_id;
+      const absent = valid && !artist && comp.resource_type === undefined
+        && comp.resource_id === undefined && comp.eligible === false && comp.score < 100
+        && comp.items.some(item => item.id === "catalog_profile" && item.done === false);
+      setCompleteness(matched || absent ? comp : null);
+      setProfileReadiness(matched ? "matched" : absent ? "absent" : "unknown");
       const activeBookings = bk.items.filter((b) => ACTIVE_DEAL_STATUSES.has(b.status));
       const rooms = await Promise.all(
         activeBookings.map((b) =>
@@ -94,7 +112,11 @@ export function usePerformerCabinetData() {
       trackClientEvent("cabinet.viewed", { kind: "performer" });
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка");
+      if (generation === dealDetailsGeneration.current) {
+        setCompleteness(null);
+        setProfileReadiness("unknown");
+        setError(err instanceof Error ? err.message : "Ошибка");
+      }
     } finally {
       if (generation === dealDetailsGeneration.current) setDealDetailsLoading(false);
       setReady(true);
@@ -216,6 +238,7 @@ export function usePerformerCabinetData() {
     activeHolds.length === 0 &&
     upcomingPerformances.length === 0 &&
     calendarConflicts.length === 0 &&
+    (profileReadiness === "matched" || profileReadiness === "absent") &&
     !profileIncomplete;
 
   async function sendOffer(item: PerformerRequest, amount?: number) {
@@ -265,6 +288,8 @@ export function usePerformerCabinetData() {
     upcomingPerformances,
     calendarConflicts,
     profileIncomplete,
+    profileReadiness,
+    summaryArtistName,
     profileCompleteness: completeness?.applicable ? completeness : null,
     empty,
     offerBusy,

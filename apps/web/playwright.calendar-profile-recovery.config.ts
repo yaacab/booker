@@ -63,5 +63,8 @@ export default defineConfig(isolated, {
     "compare-keyboard-focus.spec.ts",
     "public-profile-secondary-focus.spec.ts",
     "deal-room-keyboard-focus.spec.ts",
+    "performer-multi-artist-contract.spec.ts",
+    "performer-multi-artist-real.spec.ts",
+    "performer-readiness-scope.spec.ts",
   ],
 });
