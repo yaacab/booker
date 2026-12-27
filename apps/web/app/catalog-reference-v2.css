@@ -505,3 +505,10 @@
 html[data-edition="light"] .artist-profile-reference .profile-section-heading > span:not([aria-hidden="true"]) {
   color: #6d6358;
 }
+
+/* Leave keyboard focus and its outline above fixed mobile navigation. */
+@media (max-width: 767px) {
+  .catalog-reference :is(a[href],button,input,select,textarea,summary,[tabindex]) {
+    scroll-margin-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+}
