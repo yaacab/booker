@@ -26,6 +26,7 @@ export default defineConfig(isolated, {
     "performer-private-tariff-package.spec.ts",
     "performer-profile-read-recovery.spec.ts",
     "venue-halls-refresh.spec.ts",
+    "venue-package-wiring.spec.ts",
     "studio-stale-draft.spec.ts",
     "studio-partial-submit.spec.ts",
     "studio-hall-preference.spec.ts",
