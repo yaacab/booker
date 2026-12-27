@@ -199,6 +199,9 @@ export default async function SearchPage({
     ? services.length === 0 && !error
     : items.length === 0 && venues.length === 0 && !error && !nextCursor && !cursor;
   const total = serviceMode ? services.length : items.length + venues.length;
+  // Zero under artist filters is not evidence that the whole catalogue is empty.
+  const hasArtistFilters = Boolean(city || q.category || q.format || q.exclude || q.budget_max
+    || q.travel === "true" || q.travel === "false");
   return (
     <main className="page-enter catalog-page catalog-reference">
       <header className="catalog-heading">
@@ -286,16 +289,20 @@ export default async function SearchPage({
               <h2>
                 {serviceMode
                   ? "По этим условиям услуги не найдены"
-                  : q.date
-                    ? "На выбранную дату свободных вариантов нет"
-                    : "В публичном каталоге пока нет доступных артистов"}
+                  : hasArtistFilters
+                    ? q.date ? "По этим условиям на выбранную дату артисты не найдены" : "По этим условиям артисты не найдены"
+                    : q.date
+                      ? "На выбранную дату свободных вариантов нет"
+                      : "В публичном каталоге пока нет доступных артистов"}
               </h2>
               <p>
                 {serviceMode
                   ? "Попробуйте изменить город, категорию или бюджет."
-                  : q.date
-                    ? "Попробуйте соседнюю дату или отправьте заявку оператору. Если каталог пуст целиком — смена даты не поможет."
-                    : "Это не из‑за города или бюджета: в выдачу попадают только профили с аккаунтом участника (не QA). Можно создать заявку — подберём вручную."}
+                  : hasArtistFilters
+                    ? q.date ? "Попробуйте изменить фильтры или выбрать соседнюю дату. Можно отправить заявку оператору." : "Попробуйте изменить фильтры или отправьте заявку оператору."
+                    : q.date
+                      ? "Попробуйте соседнюю дату или отправьте заявку оператору. Если каталог пуст целиком — смена даты не поможет."
+                      : "Это не из‑за города или бюджета: в выдачу попадают только профили с аккаунтом участника (не QA). Можно создать заявку — подберём вручную."}
               </p>
               <p style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
                 <Link className="btn" href="/events/new">
