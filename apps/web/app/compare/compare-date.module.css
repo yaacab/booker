@@ -48,3 +48,28 @@
     flex-basis: 100%;
   }
 }
+
+.timeControls {
+  border-top: 1px solid #d8cbb9;
+  margin-top: 12px;
+  padding-top: 8px;
+}
+
+.timeControls .timeHeading {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.timeControls .dateControls label {
+  flex-basis: 175px;
+}
+
+@media (max-width: 430px) {
+  .timeControls .dateControls label:nth-child(-n+2) {
+    flex: 1 1 calc(50% - 6px);
+  }
+
+  .timeControls .dateControls label:nth-child(3) {
+    flex-basis: 100%;
+  }
+}

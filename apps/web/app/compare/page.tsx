@@ -27,21 +27,22 @@ type CompareColumn = {
   show_rating?: boolean;
   average_rating?: number;
   availability_on_date?: "published_open" | "unknown";
+  availability_on_interval?: "published_open" | "unknown";
   media_url?: string | null;
 };
 
 const fieldLabels: Record<string, string> = {
   city: "Город", category: "Категория", verified: "Проверка профиля", capacity: "Вместимость",
   honorarium_hint: "Стоимость", formats: "Форматы", travel_ok: "Выезд", district: "Район",
-  metro: "Метро", hall_count: "Залы", review_count: "Отзывы", availability_on_date: "Доступность на дату",
+  metro: "Метро", hall_count: "Залы", review_count: "Отзывы", availability_on_date: "Доступность на дату", availability_on_interval: "Доступность на время",
 };
 
-function comparisonFields(type: string, fields: string[], details?: string[], includeAvailability = false) {
+function comparisonFields(type: string, fields: string[], details?: string[], availabilityField: "availability_on_date" | "availability_on_interval" | null = null) {
   const legacy = ["city", "category", "verified", "honorarium_hint"];
   if (type === "venue") legacy.push("capacity");
   const allowed = type === "artist" ? ["formats", "travel_ok"] : ["district", "metro", "hall_count"];
   allowed.push("review_count");
-  if (includeAvailability) allowed.push("availability_on_date");
+  if (availabilityField) allowed.push(availabilityField);
   return [
     ...new Set(fields.filter(field => legacy.includes(field))),
     ...allowed.filter(field => Array.isArray(details) && details.includes(field)),
@@ -88,7 +89,7 @@ function comparisonValue(column: CompareColumn, field: string) {
     return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : null;
   }
   if (field === "review_count") return reviewLabel(column);
-  if (field === "availability_on_date") return column.availability_on_date === "published_open" ? "Есть опубликованное окно" : null;
+  if (field === "availability_on_date" || field === "availability_on_interval") return column[field] === "published_open" ? "Есть опубликованное окно" : null;
   if (field === "city" || field === "capacity" || field === "honorarium_hint") return column[field];
   return null;
 }
@@ -102,26 +103,83 @@ function isCalendarDate(value: string): boolean {
   return day >= 1 && day <= days[month - 1];
 }
 
+type Instant = { millisecond: number; micros: string; date: string; time: string };
+type Interval = { startsAt: string; endsAt: string; start: Instant; end: Instant };
+
+// Parse the API's explicit RFC3339 contract without Date's fractional truncation.
+// Future Moscow dates use UTC+03:00; the browser's local timezone is irrelevant.
+function parseInstant(value: string): Instant | null {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:[0-5]\d)$/.exec(value);
+  if (!match || !isCalendarDate(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4]) > 59
+      || match[6] === "-00:00" || (match[6] !== "Z" && Number(match[6].slice(1, 3)) > 23)) return null;
+  const millisecond = Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}${match[6]}`);
+  if (!Number.isFinite(millisecond)) return null;
+  const utc = new Date(millisecond).toISOString();
+  const msk = new Date(millisecond + 3 * 60 * 60 * 1000).toISOString();
+  const date = msk.slice(0, 10);
+  if (!isCalendarDate(date) || !isCalendarDate(utc.slice(0, 10))) return null;
+  const micros = (match[5] || "").padEnd(6, "0");
+  const fraction = micros.replace(/0+$/, "");
+  const clock = msk.slice(11, 19);
+  return { millisecond, micros, date, time: fraction ? `${clock}.${fraction}` : clock.endsWith(":00") ? clock.slice(0, 5) : clock };
+}
+
+function before(a: Instant, b: Instant): boolean {
+  return a.millisecond < b.millisecond || (a.millisecond === b.millisecond && a.micros < b.micros);
+}
+
+function future(instant: Instant): boolean {
+  return instant.millisecond + Number(instant.micros) / 1000 > Date.now();
+}
+
+function matchingUtc(echo: unknown, expected: Instant): boolean {
+  if (typeof echo !== "string" || !echo.endsWith("Z")) return false;
+  const actual = parseInstant(echo);
+  return actual !== null && actual.millisecond === expected.millisecond && actual.micros === expected.micros;
+}
+
+function timeStamp(date: string, time: string): string | null {
+  if (!isCalendarDate(date) || !/^\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/.test(time)) return null;
+  const timestamp = `${date}T${time.length === 5 ? time + ":00" : time}+03:00`;
+  return parseInstant(timestamp) ? timestamp : null;
+}
+
 function CompareInner() {
   const params = useSearchParams();
   const targetType = (params.get("type") || "artist").toLowerCase();
   const idsParam = params.get("ids") || "";
-  const dates = params.getAll("date");
+  const dates = params.getAll("date"), starts = params.getAll("starts_at"), ends = params.getAll("ends_at");
   const date = dates.length ? dates[0] : null;
   const invalidDate = dates.length > 1 || (date !== null && !isCalendarDate(date));
-  // Each exact selection has its own read state. A late or previously loaded
-  // response for another date must never be rendered under this selection.
-  return <CompareSelection key={JSON.stringify([targetType, idsParam, dates])} targetType={targetType} idsParam={idsParam} date={date} invalidDate={invalidDate} query={params.toString()} />;
+  const hasInterval = starts.length > 0 || ends.length > 0;
+  const start = starts.length === 1 ? parseInstant(starts[0]) : null;
+  const end = ends.length === 1 ? parseInstant(ends[0]) : null;
+  const interval = hasInterval && !invalidDate && date && start && end && start.date === date && future(start) && before(start, end)
+    ? { startsAt: starts[0], endsAt: ends[0], start, end } : null;
+  const invalidInterval = hasInterval && !interval;
+  // Each exact selection has its own read state; stale responses cannot cross date/time scopes.
+  return <CompareSelection key={JSON.stringify([targetType, idsParam, dates, starts, ends])}
+    targetType={targetType} idsParam={idsParam} date={date} invalidDate={invalidDate}
+    interval={interval} invalidInterval={invalidInterval} hasInterval={hasInterval} query={params.toString()} />;
 }
 
-function CompareSelection({ targetType, idsParam, date, invalidDate, query }: {
-  targetType: string; idsParam: string; date: string | null; invalidDate: boolean; query: string;
+function CompareSelection({ targetType, idsParam, date, invalidDate, interval, invalidInterval, hasInterval, query }: {
+  targetType: string; idsParam: string; date: string | null; invalidDate: boolean;
+  interval: Interval | null; invalidInterval: boolean; hasInterval: boolean; query: string;
 }) {
   const router = useRouter();
   const ids = idsParam.split(",").map((s) => s.trim()).filter(Boolean);
   const validSelection = ids.length >= 2 && ids.length <= 4 && new Set(ids).size === ids.length && ["artist", "venue"].includes(targetType);
   const [dateInput, setDateInput] = useState(invalidDate ? "" : date || "");
   const [dateInputError, setDateInputError] = useState("");
+  const [showTime, setShowTime] = useState(hasInterval);
+  const [startInput, setStartInput] = useState(interval?.start.time || "");
+  const [endInput, setEndInput] = useState(interval?.end.time || "");
+  const [endDateInput, setEndDateInput] = useState(interval && interval.end.date !== date ? interval.end.date : "");
+  const invalidSelection = invalidDate || invalidInterval;
+  const timeRequested = Boolean(startInput || endInput || endDateInput);
+  const inputChanged = dateInput !== (date || "") || startInput !== (interval?.start.time || "") ||
+    endInput !== (interval?.end.time || "") || endDateInput !== (interval && interval.end.date !== date ? interval.end.date : "");
   const [availabilityConfirmed, setAvailabilityConfirmed] = useState(false);
   const [error, setError] = useState("");
   const [fields, setFields] = useState<string[]>([]);
@@ -142,7 +200,7 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, query }: {
       setError("Выберите от 2 до 4 разных артистов или площадок в избранном.");
       return;
     }
-    if (invalidDate) {
+    if (invalidSelection) {
       setReady(true);
       setError("");
       return;
@@ -153,7 +211,11 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, query }: {
     setError("");
     const requested = new URLSearchParams({ target_type: targetType, ids: ids.join(",") });
     if (date !== null) requested.set("date", date);
-    api<{ fields: string[]; detail_fields?: string[]; columns: CompareColumn[]; note?: string; availability_date?: string }>(
+    if (interval) {
+      requested.set("starts_at", interval.startsAt);
+      requested.set("ends_at", interval.endsAt);
+    }
+    api<{ fields: string[]; detail_fields?: string[]; columns: CompareColumn[]; note?: string; availability_date?: string; availability_starts_at?: string; availability_ends_at?: string }>(
       `/compare?${requested.toString()}`, { signal: controller.signal },
     )
       .then(async (data) => {
@@ -165,10 +227,12 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, query }: {
           } catch { return column; }
         }));
         if (cancelled) return;
+        const availabilityField = interval ? "availability_on_interval" : "availability_on_date";
         const hasAvailability = date !== null && data.availability_date === date
-          && Array.isArray(data.detail_fields) && data.detail_fields.includes("availability_on_date");
+          && Array.isArray(data.detail_fields) && data.detail_fields.includes(availabilityField)
+          && (!interval || (matchingUtc(data.availability_starts_at, interval.start) && matchingUtc(data.availability_ends_at, interval.end)));
         setAvailabilityConfirmed(hasAvailability);
-        setFields(comparisonFields(targetType, data.fields || [], data.detail_fields, hasAvailability));
+        setFields(comparisonFields(targetType, data.fields || [], data.detail_fields, hasAvailability ? availabilityField : null));
         setColumns(enriched);
         setNote((data.note || "").replace("серверный ориентир", "предварительный ориентир"));
         setError("");
@@ -186,45 +250,87 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, query }: {
       cancelled = true;
       controller.abort();
     };
-  }, [targetType, idsParam, date, invalidDate, validSelection, retry]);
+  }, [targetType, idsParam, date, invalidSelection, interval, validSelection, retry]);
 
   const profileHref = (id: string) => `/${targetType === "venue" ? "venues" : "artists"}/${id}`;
-  function changeDate(next: string | null) {
-    if (next !== null && !isCalendarDate(next)) {
-      setDateInputError("Укажите корректную дату.");
-      return;
-    }
+  function changeDate(next: string | null, startsAt?: string, endsAt?: string) {
     const updated = new URLSearchParams(query);
     updated.delete("date");
+    updated.delete("starts_at");
+    updated.delete("ends_at");
     if (next !== null) updated.set("date", next);
+    if (startsAt && endsAt) {
+      updated.set("starts_at", startsAt);
+      updated.set("ends_at", endsAt);
+    }
     router.push(`/compare?${updated.toString()}`, { scroll: false });
+  }
+
+  function applySelection() {
+    if (!isCalendarDate(dateInput)) { setDateInputError("Укажите корректную дату."); return; }
+    if (!timeRequested) { changeDate(dateInput); return; }
+    const startsAt = timeStamp(dateInput, startInput), endsAt = timeStamp(endDateInput || dateInput, endInput);
+    const start = startsAt && parseInstant(startsAt), end = endsAt && parseInstant(endsAt);
+    if (!start || !end || !startsAt || !endsAt) {
+      setDateInputError("Укажите обе границы времени (ЧЧ:ММ, при необходимости секунды)."); return;
+    }
+    if (!future(start)) { setDateInputError("Начало должно быть в будущем."); return; }
+    if (!before(start, end)) {
+      setDateInputError("Окончание должно быть позже начала. Если мероприятие продолжается после полуночи, укажите дату окончания."); return;
+    }
+    changeDate(dateInput, startsAt, endsAt);
+  }
+
+  function clearTimes() {
+    setStartInput(""); setEndInput(""); setEndDateInput(""); setDateInputError("");
+    if (hasInterval) {
+      // Remove only interval parameters; an independently malformed date must
+      // not become a silently selected first date.
+      const updated = new URLSearchParams(query);
+      updated.delete("starts_at"); updated.delete("ends_at");
+      router.push(`/compare?${updated.toString()}`, { scroll: false });
+    }
   }
 
   return (
     <main className="compare-reference catalog-reference page-enter">
       <Link className="profile-back" href="/cabinet/customer/favorites">← К избранному</Link>
       <header className="compare-heading"><div><h1>Сравнение кандидатов</h1><p>Сравните профили и выберите тех, кто лучше всего подходит вашему событию.</p></div><p className="compare-heading-note">Разные таланты.<br />Одно большое событие.</p></header>
-      {validSelection ? <form className={styles.dateForm} onSubmit={event => { event.preventDefault(); changeDate(dateInput); }}>
+      {validSelection ? <form className={styles.dateForm} onSubmit={event => { event.preventDefault(); applySelection(); }}>
         <div className={styles.dateControls}>
           <label>Дата события (МСК)<input type="date" value={dateInput} onChange={event => { setDateInput(event.target.value); setDateInputError(""); }} /></label>
-          <button className="btn" type="submit" disabled={!dateInput || (!invalidDate && dateInput === date)}>Проверить дату</button>
+          {!timeRequested ? <button className="btn" type="submit" disabled={!dateInput || (!invalidSelection && !inputChanged)}>Проверить дату</button> : null}
           {date !== null ? <button type="button" className="btn secondary" onClick={() => changeDate(null)}>Сбросить дату</button> : null}
         </div>
-        {date !== null && !invalidDate ? <p><strong>Выбранная дата сравнения: {date.split("-").reverse().join(".")} (МСК).</strong>{dateInput !== date ? " Нажмите «Проверить дату», чтобы обновить сравнение." : ""}</p> : null}
-        <p>День по Москве. Опубликованное окно не гарантирует бронь; отсутствие данных не означает занятость.</p>
-        {invalidDate || dateInputError ? <p role="alert">{dateInputError || "Некорректная дата в ссылке. Укажите дату заново или сбросьте её."}</p> : null}
+        <div className={styles.timeControls}>
+          {!showTime ? <button className="btn secondary" type="button" onClick={() => setShowTime(true)}>Указать точное время</button> : <>
+          <p className={styles.timeHeading}>Точное время (необязательно)</p>
+          <div className={styles.dateControls}>
+            <label>Начало (МСК)<input type="text" placeholder="ЧЧ:ММ" value={startInput} onChange={e => { setStartInput(e.target.value); setDateInputError(""); }} /></label>
+            <label>Окончание (МСК)<input type="text" placeholder="ЧЧ:ММ" value={endInput} onChange={e => { setEndInput(e.target.value); setDateInputError(""); }} /></label>
+            <label>Дата окончания (если другая)<input type="date" value={endDateInput} onChange={e => { setEndDateInput(e.target.value); setDateInputError(""); }} /></label>
+            {timeRequested ? <button className="btn" type="submit" disabled={!dateInput || (!invalidSelection && !inputChanged)}>Проверить время</button> : null}
+            {hasInterval || timeRequested ? <button type="button" className="btn secondary" onClick={clearTimes}>Сбросить время</button> : <button type="button" className="btn secondary" onClick={() => setShowTime(false)}>Скрыть время</button>}
+          </div>
+          <p>Без времени сравнивается день. Если время окончания в другой день, выберите эту дату.</p>
+          </>}
+        </div>
+        {date !== null && !invalidDate ? <p><strong>Выбранная дата сравнения: {date.split("-").reverse().join(".")} (МСК).</strong>{inputChanged ? ` Нажмите «${timeRequested ? "Проверить время" : "Проверить дату"}», чтобы обновить сравнение.` : ""}</p> : null}
+        {interval ? <p><strong>Выбранное время: {interval.start.time} – {interval.end.date !== date ? interval.end.date.split("-").reverse().join(".") + " " : ""}{interval.end.time} (МСК).</strong></p> : null}
+        <p>День по Москве. {interval ? "Одно опубликованное окно должно охватывать всё указанное время. " : ""}Опубликованное окно не гарантирует бронь; отсутствие данных не означает занятость.</p>
+        {invalidDate || invalidInterval || dateInputError ? <p role="alert">{dateInputError || (invalidDate ? "Некорректная дата в ссылке. Укажите дату заново или сбросьте её." : "Некорректное время в ссылке. Укажите обе границы в будущем и дату заново или сбросьте время.")}</p> : null}
       </form> : null}
-      {!invalidDate && !ready ? <div className="saved-collection-grid" role="status" aria-label="Загрузка сравнения"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div> : null}
-      {!invalidDate && ready && !error && date !== null && !availabilityConfirmed && columns.length ? <p className={styles.dateNotice} role="status">Не удалось подтвердить доступность на выбранную дату. Остальные данные сравнения доступны ниже.</p> : null}
+      {!invalidSelection && !ready ? <div className="saved-collection-grid" role="status" aria-label="Загрузка сравнения"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div> : null}
+      {!invalidSelection && ready && !error && date !== null && !availabilityConfirmed && columns.length ? <p className={styles.dateNotice} role="status">Не удалось подтвердить доступность на выбранн{interval ? "ое время" : "ую дату"}. Остальные данные сравнения доступны ниже.</p> : null}
       {ready && error ? <article className="card saved-empty-state"><span className="saved-empty-icon" aria-hidden="true">⇄</span><h2>{readError ? "Не удалось загрузить сравнение" : "Кого сравним?"}</h2><p role="alert">{error}</p><div className="saved-empty-actions">{readError ? <button type="button" className="btn" onClick={() => setRetry((value) => value + 1)}>Повторить загрузку сравнения</button> : <><Link className="btn" href="/cabinet/customer/favorites">Выбрать из избранного</Link><Link className="btn secondary" href="/search">Открыть каталог</Link></>}</div></article> : null}
-      {!invalidDate && ready && !error && columns.length > 0 ? <div className="compare-layout">
+      {!invalidSelection && ready && !error && columns.length > 0 ? <div className="compare-layout">
         <aside className="compare-categories"><p>Подобрать ещё</p><nav aria-label="Найти кандидатов по категории">{Object.entries(CATEGORY).map(([code, label]) => <Link key={code} href={`/search?${new URLSearchParams({ category: code, kind: code === "venue" ? "venue" : "artist" }).toString()}`} className={columns.some((column) => column.category === code) ? "is-active" : undefined}><span aria-hidden="true">{code === "venue" ? "⌂" : code === "dj" ? "♫" : code === "photo" ? "◎" : "◇"}</span>{label}</Link>)}</nav></aside>
         <div className="compare-results">
           <p className="compare-scroll-hint" id="compare-scroll-hint">Прокрутите таблицу по горизонтали, чтобы увидеть всех кандидатов.</p>
           <div className="compare-table-scroll" aria-describedby="compare-scroll-hint" tabIndex={0} role="region" aria-label="Таблица сравнения кандидатов"><table className="compare-table" style={{ minWidth: `var(--compare-min-width, ${135 + columns.length * 210}px)` }}><caption className="catalog-sr-only">Публичные сведения о выбранных кандидатах</caption><thead><tr><th scope="col" className="compare-row-label">{columns.length} кандидата</th>{columns.map((column) => <th scope="col" key={column.id}><div className="compare-profile-heading"><div className="compare-profile-media"><Link href={profileHref(column.id)} aria-label={`Открыть профиль: ${column.name}`}><ProfileMedia src={column.media_url} name={column.name} compact /></Link><FavoriteToggle compact className="catalog-card-favorite" targetType={targetType === "venue" ? "venue" : "artist"} targetId={column.id} /></div><Link className="compare-profile-name" href={profileHref(column.id)}>{column.name}</Link><span className="compare-profile-category">{categoryLabel(column.category)}</span></div></th>)}</tr></thead><tbody>{fields.map((field) => <tr key={field}><th scope="row">{fieldLabels[field]}</th>{columns.map((column) => {
           const raw = comparisonValue(column, field);
           const unknown = raw === null || raw === undefined || raw === "" || raw === "неизвестно";
-          const placeholder = field === "availability_on_date" ? "Нет подтверждённых данных" : ["formats", "travel_ok", "district", "metro"].includes(field) ? "Не указано" : "Нет данных";
+          const placeholder = (field === "availability_on_date" || field === "availability_on_interval") ? "Нет подтверждённых данных" : ["formats", "travel_ok", "district", "metro"].includes(field) ? "Не указано" : "Нет данных";
           const value = unknown ? placeholder : String(raw);
           return <td key={`${column.id}-${field}`} className={`${unknown ? "is-unknown" : ""}${field === "honorarium_hint" ? " compare-price-cell" : ""}`}>{field === "verified" && column.verified === true ? <span className="compare-verified"><span aria-hidden="true">✓</span>{value}</span> : value}</td>;
         })}</tr>)}</tbody><tfoot><tr><th scope="row"><span className="catalog-sr-only">Выбрать кандидата</span></th>{columns.map((column) => <td key={column.id}><Link className="btn" href={profileHref(column.id)}>Открыть профиль <span aria-hidden="true">↗</span></Link></td>)}</tr></tfoot></table></div>{note ? <p className="compare-note">{note}</p> : null}</div>
