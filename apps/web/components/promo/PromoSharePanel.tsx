@@ -34,9 +34,10 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
-  const [qrFailed, setQrFailed] = useState(false);
+  const [failedQrSrc, setFailedQrSrc] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const linkInput = useRef<HTMLInputElement>(null);
+  const qrImage = useRef<HTMLImageElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
@@ -46,6 +47,7 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
     [kind, profileId, medium, hallId, tariffId],
   );
   const qrSrc = useMemo(() => qrCodeImageUrl(shareUrl, 260), [shareUrl]);
+  const qrFailed = failedQrSrc === qrSrc;
   const publicPath = profilePath(kind, profileId);
 
   useEffect(() => {
@@ -84,7 +86,13 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
     return () => controller.abort();
   }, [kind, profileId, retry]);
 
-  useEffect(() => { setCopied(false); setCopyError(""); setQrFailed(false); }, [shareUrl]);
+  useEffect(() => {
+    setCopied(false);
+    setCopyError("");
+    if (medium !== "qr") setFailedQrSrc(null);
+    // An image rendered by SSR may have already failed before hydration attaches onError.
+    else if (qrImage.current?.complete && qrImage.current.naturalWidth === 0) setFailedQrSrc(qrSrc);
+  }, [shareUrl, medium, qrSrc]);
 
   async function copyLink() {
     try {
@@ -116,11 +124,6 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
         <header className="promo-intro">
           <h1>{title}</h1>
           <p>Отправьте профиль тем, с кем собираете событие. Посмотреть его можно без регистрации.</p>
-          <dl className="promo-benefits">
-            <div><dt>Открывается у всех</dt><dd>Даже без аккаунта в Букере</dd></div>
-            <div><dt>Актуальный профиль</dt><dd>Информация обновляется вместе с профилем</dd></div>
-            <div><dt>Удобно делиться</dt><dd>Ссылка для переписки и QR-код для встречи</dd></div>
-          </dl>
         </header>
         <section className="promo-card" aria-label="Карточка для отправки">
           {error ? <div className="promo-load-error" role="alert"><h2>Профиль пока недоступен</h2><p>{error}</p><button type="button" className="btn secondary" onClick={() => setRetry(v => v + 1)}>Повторить загрузку</button></div>
@@ -131,18 +134,18 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
                 {preview.facts?.note && <p className="promo-note">{preview.facts.note}</p>}
                 <dl className="promo-facts">
                   {kind === "venue" && preview.capacity != null && preview.capacity > 0 && <div><dt>Вместимость</dt><dd>До {preview.capacity} гостей</dd></div>}
-                  {preview.facts?.deals != null && <div><dt>Завершённых сделок</dt><dd>{preview.facts.deals}</dd></div>}
+                  {preview.facts?.deals != null && <div><dt>Сделок на платформе</dt><dd>{preview.facts.deals}</dd></div>}
                   {preview.facts?.response && <div><dt>Время ответа</dt><dd>{preview.facts.response}</dd></div>}
                 </dl>
               </div>
             </div> : <p role="status" className="promo-loading">Загружаем профиль…</p>}
           <div className="promo-mediums" role="group" aria-label="Способ отправки">
-            {MEDIUMS.map(item => <button key={item.id} type="button" aria-pressed={medium === item.id} onClick={() => setMedium(item.id)}>{item.label}</button>)}
+            {MEDIUMS.map(item => <button key={item.id} type="button" className={medium === item.id ? undefined : "secondary"} aria-pressed={medium === item.id} onClick={() => setMedium(item.id)}>{item.label}</button>)}
           </div>
           <div className={`promo-share-tools${medium === "qr" ? " has-qr" : ""}`}>
             {medium === "qr" && <figure className="promo-qr">
-              {qrFailed ? <p role="status">QR-код не загрузился. Воспользуйтесь ссылкой.</p> : <img key={qrSrc} src={qrSrc} width={180} height={180} alt="QR-код публичного профиля" onError={() => setQrFailed(true)} />}
-              <figcaption>Откройте камеру телефона и наведите на код</figcaption>
+              {qrFailed ? <p role="status">QR-код не загрузился. Воспользуйтесь ссылкой.</p> : <img key={qrSrc} ref={qrImage} src={qrSrc} width={180} height={180} alt="QR-код публичного профиля" onError={() => setFailedQrSrc(qrSrc)} />}
+              {!qrFailed && <figcaption>Откройте камеру телефона и наведите на код</figcaption>}
             </figure>}
             <div className="promo-copy">
               <label htmlFor="promo-link">Ссылка на профиль</label>
@@ -153,6 +156,11 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
             </div>
           </div>
         </section>
+        <dl className="promo-benefits">
+          <div><dt>Открывается у всех</dt><dd>Даже без аккаунта в Букере</dd></div>
+          <div><dt>Актуальный профиль</dt><dd>Информация обновляется вместе с профилем</dd></div>
+          <div><dt>Удобно делиться</dt><dd>Ссылка для переписки и QR-код для встречи</dd></div>
+        </dl>
       </div>
     </main>
   );
