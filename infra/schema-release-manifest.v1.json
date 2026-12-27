@@ -4,7 +4,7 @@
   "expected_before_states": [
     "c8d9e0f1a2b3"
   ],
-  "target_head": "f46d78ea9fb2",
+  "target_head": "a57e89fb0ac3",
   "revisions": [
     {
       "revision": "ad7ec0cd0ee2",
@@ -687,6 +687,17 @@
       "down_revision": "e35c67d89ea1",
       "file": "f46d78ea9fb2_tariff_package_disclosure.py",
       "sha256": "8042994588596229ddebe5fc11cc28d058e4ea77a188dbff4ac4071b49239dd1",
+      "classification": "manual_block",
+      "reasons": [
+        "inspect"
+      ],
+      "reversible": false
+    },
+    {
+      "revision": "a57e89fb0ac3",
+      "down_revision": "f46d78ea9fb2",
+      "file": "a57e89fb0ac3_tariff_disclosure_revision.py",
+      "sha256": "a56dd8e49bb0d4b09ab0f8a91bca41384d692e4d556a8ab8b549c9bf1b7c8ec1",
       "classification": "manual_block",
       "reasons": [
         "inspect"

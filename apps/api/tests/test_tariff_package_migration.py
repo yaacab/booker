@@ -131,7 +131,7 @@ def test_predecessor_copy_upgrade_preserves_rows_and_foreign_keys(tmp_path):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == DISCLOSURE_HEAD
+            == REVISION_HEAD
         )
         assert connection.execute(text("PRAGMA integrity_check")).scalar_one() == "ok"
         assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
@@ -163,7 +163,7 @@ def test_legacy_sqlite_startup_adopted_idempotently_by_alembic(tmp_path):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == DISCLOSURE_HEAD
+            == REVISION_HEAD
         )
     engine.dispose()
 
@@ -230,7 +230,7 @@ def test_postgres_predecessor_adds_nullable_package_without_data_rewrite():
         with engine.connect() as connection:
             assert (
                 connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == DISCLOSURE_HEAD
+                == REVISION_HEAD
             )
 
 
@@ -291,7 +291,7 @@ def test_disclosure_copy_upgrade_preserves_existing_drafts_and_price(tmp_path):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == DISCLOSURE_HEAD
+            == REVISION_HEAD
         )
         assert connection.execute(text("PRAGMA integrity_check")).scalar_one() == "ok"
         assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
@@ -322,7 +322,7 @@ def test_disclosure_sqlite_helper_and_later_alembic_adoption_preserve_data(tmp_p
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == DISCLOSURE_HEAD
+            == REVISION_HEAD
         )
     engine.dispose()
 
@@ -396,5 +396,159 @@ def test_postgres_disclosure_predecessor_keeps_existing_drafts_opted_out():
         with engine.connect() as connection:
             assert (
                 connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == DISCLOSURE_HEAD
+                == REVISION_HEAD
+            )
+
+
+REVISION_HEAD = "a57e89fb0ac3"
+REVISION_MARKER = "11111111-1111-4111-8111-111111111111"
+
+
+def _seed_disclosure_predecessor(engine):
+    _seed_package_predecessor(engine)
+    with engine.begin() as connection:
+        for table in TABLES:
+            connection.execute(
+                text(f"UPDATE {table} SET package_disclosure_sha256=:marker"),
+                {"marker": STORAGE_SENTINEL},
+            )
+
+
+def _assert_revision_storage(engine, value=None):
+    _assert_disclosure_storage(engine, STORAGE_SENTINEL)
+    inspector = inspect(engine)
+    for table in TABLES:
+        columns = {column["name"]: column for column in inspector.get_columns(table)}
+        assert "package_disclosure_revision" in columns
+        column = columns["package_disclosure_revision"]
+        assert isinstance(column["type"], VARCHAR) and column["type"].length == 36
+        assert column["nullable"] is True and column["default"] is None
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text(f"SELECT package_disclosure_revision FROM {table}")
+                ).scalar_one()
+                == value
+            )
+    with Session(engine) as db:
+        assert db.get(ArtistTariff, ARTIST_ORIGINAL[0]).package_disclosure_revision == value
+        assert db.get(VenueTariff, VENUE_ORIGINAL[0]).package_disclosure_revision == value
+
+
+def test_disclosure_revision_copy_upgrade_preserves_hash_and_draft(tmp_path):
+    original, copy = tmp_path / "before-revision.db", tmp_path / "copy.db"
+    command.upgrade(_config(original), DISCLOSURE_HEAD)
+    source = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{original}"))
+    _seed_disclosure_predecessor(source)
+    source.dispose()
+    previous_bytes = original.read_bytes()
+    with sqlite3.connect(original) as source_db, sqlite3.connect(copy) as target_db:
+        source_db.backup(target_db)
+    config = _config(copy)
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    engine = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{copy}"))
+    _assert_revision_storage(engine)
+    _assert_fk_enforced(engine)
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == REVISION_HEAD
+        )
+        assert connection.execute(text("PRAGMA integrity_check")).scalar_one() == "ok"
+        assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
+    assert original.read_bytes() == previous_bytes
+    engine.dispose()
+
+
+def test_disclosure_revision_sqlite_startup_and_alembic_adoption(tmp_path):
+    path = tmp_path / "revision-adoption.db"
+    config = _config(path)
+    command.upgrade(config, DISCLOSURE_HEAD)
+    engine = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{path}"))
+    _seed_disclosure_predecessor(engine)
+    ensure_sqlite_columns(engine)
+    ensure_sqlite_columns(engine)
+    _assert_revision_storage(engine)
+    with engine.begin() as connection:
+        for table in TABLES:
+            connection.execute(
+                text(f"UPDATE {table} SET package_disclosure_revision=:marker"),
+                {"marker": REVISION_MARKER},
+            )
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    ensure_sqlite_columns(engine)
+    _assert_revision_storage(engine, REVISION_MARKER)
+    engine.dispose()
+
+
+def test_disclosure_revision_fresh_model_has_no_default():
+    engine = enable_sqlite_foreign_keys(create_engine("sqlite://"))
+    Base.metadata.create_all(engine)
+    ensure_sqlite_columns(engine)
+    ensure_sqlite_columns(engine)
+    _seed_disclosure_predecessor(engine)
+    _assert_revision_storage(engine)
+    _assert_fk_enforced(engine)
+    engine.dispose()
+
+
+@pytest.mark.parametrize("startup", [False, True])
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "INTEGER",
+        "TEXT",
+        "VARCHAR(64)",
+        "VARCHAR(36) DEFAULT 'legacy'",
+        "VARCHAR(36) NOT NULL DEFAULT ''",
+    ],
+)
+def test_disclosure_revision_incompatible_column_preflights_both_tables(tmp_path, startup, ddl):
+    path = tmp_path / "bad-revision.db"
+    config = _config(path)
+    command.upgrade(config, DISCLOSURE_HEAD)
+    engine = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{path}"))
+    _seed_disclosure_predecessor(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            text(f"ALTER TABLE venue_tariffs ADD COLUMN package_disclosure_revision {ddl}")
+        )
+    with pytest.raises(RuntimeError, match="incompatible .*package_disclosure_revision"):
+        if startup:
+            ensure_sqlite_columns(engine)
+        else:
+            command.upgrade(config, "head")
+    assert "package_disclosure_revision" not in {
+        c["name"] for c in inspect(engine).get_columns("artist_tariffs")
+    }
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == DISCLOSURE_HEAD
+        )
+        for table in TABLES:
+            assert connection.execute(
+                text(f"SELECT public_package_json,package_disclosure_sha256 FROM {table}")
+            ).one() == (DRAFT_TEXT, STORAGE_SENTINEL)
+    engine.dispose()
+
+
+@pytest.mark.postgres_integration
+def test_postgres_disclosure_revision_keeps_existing_hash_and_draft():
+    dsn = os.environ.get("TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Dedicated PostgreSQL fixture required")
+    with isolated_postgres_schema(dsn) as (engine, config, _):
+        command.upgrade(config, DISCLOSURE_HEAD)
+        _seed_disclosure_predecessor(engine)
+        command.upgrade(config, "head")
+        command.upgrade(config, "head")
+        _assert_revision_storage(engine)
+        _assert_fk_enforced(engine)
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                == REVISION_HEAD
             )

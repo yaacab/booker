@@ -48,9 +48,10 @@ def _ensure_sqlite_tariff_package_columns(bind) -> None:
         if table not in tables:
             continue
         columns = {column["name"]: column for column in inspector.get_columns(table)}
-        for name, ddl in (
-            ("public_package_json", "public_package_json TEXT"),
-            ("package_disclosure_sha256", "package_disclosure_sha256 VARCHAR(64)"),
+        for name, ddl, length in (
+            ("public_package_json", "public_package_json TEXT", None),
+            ("package_disclosure_sha256", "package_disclosure_sha256 VARCHAR(64)", 64),
+            ("package_disclosure_revision", "package_disclosure_revision VARCHAR(36)", 36),
         ):
             column = columns.get(name)
             if column is None:
@@ -59,8 +60,8 @@ def _ensure_sqlite_tariff_package_columns(bind) -> None:
             column_type = column["type"]
             expected_type = (
                 isinstance(column_type, Text)
-                if name == "public_package_json"
-                else isinstance(column_type, VARCHAR) and column_type.length == 64
+                if length is None
+                else isinstance(column_type, VARCHAR) and column_type.length == length
             )
             if not expected_type or column["nullable"] is not True or column["default"] is not None:
                 raise RuntimeError(f"incompatible {table}.{name}")
