@@ -1,5 +1,7 @@
 "use client";
 
+import "../dashboard-details.css";
+
 import Link from "next/link";
 import { formatWhen } from "@/lib/format";
 import { STATUS_LABEL } from "@/lib/status";
@@ -21,7 +23,7 @@ export function CustomerCabinetDashboard() {
 
   return <CabinetPageShell mode="customer" title={name ? `Привет, ${name}!` : "Мой кабинет"} ready={ready} error={error} email={email} orgName={orgName} empty={false} emptyState={null}
     subtitle={nextEvent ? "Ваше следующее событие скоро. Всё под контролем." : "Ваши события, предложения и договорённости — в одном месте."}
-    actions={[{ href: "/search?kind=artist", label: "Найти артиста", primary: true }, {href:"/briefs",label:"Заказы и отклики"}]}
+    actions={[{ href: "/events/new", label: "Создать событие", primary: true }, { href: "/search?kind=artist", label: "Найти артиста" }]}
     leadBeforeMetrics
     lead={<>
       {dealRoomsPartial && <div className="cabinet-alert" role="alert">

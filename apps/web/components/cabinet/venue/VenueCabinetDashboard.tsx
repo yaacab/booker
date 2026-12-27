@@ -1,5 +1,7 @@
 "use client";
 
+import "../dashboard-details.css";
+
 import { useState } from "react";
 import { CabinetPageShell } from "../CabinetPageShell";
 import { SupplyCabinetSection } from "../SupplyCabinetSection";
@@ -46,7 +48,7 @@ export function VenueCabinetDashboard({ section = "home" }: { section?: VenueCab
   ) : null;
 
   return <CabinetPageShell mode="venue" section={section} title={title} subtitle={subtitle} ready={ready} error={error} email={email} orgName={orgName} empty={false} emptyState={null}
-    actions={section === "calendar" ? [{ href: "#calendar-manage", label: "Открыть свободные даты", primary: true }] : section === "requests" ? [{ href: "/cabinet/venue/calendar", label: "Открыть календарь" }] : [{ href: "/cabinet/venue/halls", label: "Управлять залами", primary: true }, { href: "/cabinet/venue/calendar", label: "Открыть календарь" }]}
+    actions={section === "calendar" ? [{ href: "#calendar-manage", label: "Открыть свободные даты", primary: true }] : section === "requests" ? [{ href: "/cabinet/venue/calendar", label: "Открыть календарь" }] : section === "home" ? [{ href: "/cabinet/venue/requests", label: "Открыть заявки", primary: true }, { href: "/cabinet/venue/halls", label: "Управлять залами" }] : [{ href: "/cabinet/venue/halls", label: "Управлять залами", primary: true }, { href: "/cabinet/venue/calendar", label: "Открыть календарь" }]}
     metrics={section === "home" ? [
       { label: "Новые заявки", value: newRequests.length, hint: "требуют ответа" },
       { label: "Активные удержания", value: dealRoomsPartial ? `≥${activeHolds.length}` : activeHolds.length, hint: dealRoomsPartial ? "по загруженным сделкам" : "даты закреплены за заказчиком" },

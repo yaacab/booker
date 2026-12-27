@@ -1,5 +1,7 @@
 "use client";
 
+import "../dashboard-details.css";
+
 import { useState } from "react";
 import { isWriteRole } from "@/lib/api";
 import { CabinetPageShell } from "../CabinetPageShell";
@@ -51,7 +53,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
       ? [{ href: "/cabinet/performer/calendar", label: "Открыть календарь" }]
       : section === "services"
         ? isWriteRole(role) ? [{ href: "#performer-service-form", label: "Добавить услугу", primary: true }] : []
-        : [{ href: "/briefs", label: "Подобрать выступления", primary: true }, { href: artistId ? `/artists/${artistId}` : "/cabinet/performer/services", label: "Смотреть профиль" }];
+        : [{ href: "/cabinet/performer/requests", label: "Открыть заявки", primary: true }, { href: "/cabinet/performer/calendar", label: "Календарь" }, { href: artistId ? `/artists/${artistId}` : "/cabinet/performer/services", label: "Смотреть профиль" }];
 
   const partialDealsAlert = dealDetailsPartial ? <div className="cabinet-alert">
     <p role="alert">Не удалось загрузить данные некоторых сделок. Проверьте сделки или повторите загрузку.</p>
