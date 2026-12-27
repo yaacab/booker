@@ -4,13 +4,16 @@ import hashlib
 import json
 from collections import defaultdict
 from datetime import datetime, timedelta
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi import Request as FastAPIRequest
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from booker_api.calendar import MSK, calendar_day_bounds, open_slots_unmasked, overlapping_slots
 from booker_api.composition import seed_categories
@@ -49,6 +52,7 @@ from booker_api.schemas import (
     IcalImportIn,
     PublicationStateIn,
     SlotIn,
+    TariffDisclosureIn,
     TariffIn,
     TariffPatchIn,
     VacationClearIn,
@@ -72,6 +76,10 @@ from booker_api.security import (
     require_org_writer,
 )
 from booker_api.tariff_package import PackageRole, read_public_package, serialize_public_package
+from booker_api.tariff_package_disclosure import (
+    matches_tariff_package_disclosure,
+    tariff_package_disclosure_digest,
+)
 from booker_api.vacation import clear_vacation, set_vacation, vacation_status
 from booker_api.venue_catalog import public_disclosure
 
@@ -716,6 +724,210 @@ def _profile_tariff_item(
     return item
 
 
+def _valid_disclosure_revision(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        token = UUID(value)
+    except ValueError:
+        return False
+    return token.version == 4 and str(token) == value
+
+
+def _disclosure_target(
+    db: Session, user: User, role: PackageRole, profile_id: str, tariff_id: str,
+):
+    model = ArtistTariff if role == "artist" else VenueTariff
+    parent = Artist if role == "artist" else Venue
+    profile = db.get(parent, profile_id)
+    if not profile:
+        raise HTTPException(404, "Профиль не найден")
+    require_org_owner_or_admin_member(db, user, profile.organization_id)
+    tariff = db.get(model, tariff_id)
+    if tariff is None or (
+        tariff.artist_id if role == "artist" else tariff.venue_id
+    ) != profile_id:
+        raise HTTPException(404, "Тариф не найден")
+    return profile, tariff
+
+
+def _tariff_disclosure_preview(
+    db: Session, tariff: ArtistTariff | VenueTariff, role: PackageRole, profile_id: str,
+) -> dict:
+    revision = tariff.package_disclosure_revision
+    unavailable = {"enabled": False, "preview": None, "preview_digest": None, "revision": revision}
+    # An incompatible stored revision is unknown, not an eligible legacy NULL.
+    if revision is not None and not _valid_disclosure_revision(revision):
+        return {**unavailable, "revision": None}
+    digest = tariff_package_disclosure_digest(
+        tariff.public_package_json, role=role, profile_id=profile_id, tariff_id=tariff.id,
+        title=tariff.title, honorarium_rub=tariff.honorarium_rub,
+        artist_hours=tariff.hours if role == "artist" else None,
+    )
+    if digest is None:
+        return unavailable
+    package = read_public_package(tariff.public_package_json, role=role)
+    if package is None:
+        return unavailable
+    hall_id = package.get("venue", {}).get("hall_id")
+    if hall_id is not None and not db.query(VenueHall.id).filter(
+        VenueHall.id == hall_id, VenueHall.venue_id == profile_id
+    ).first():
+        return unavailable
+    return {
+        # This is private consent state, not a claim of public visibility.
+        "enabled": revision is not None and matches_tariff_package_disclosure(
+            tariff.package_disclosure_sha256, digest,
+        ),
+        "preview": {
+            "id": tariff.id, "title": tariff.title, "honorarium_rub": tariff.honorarium_rub,
+            "public_package": package,
+        },
+        "preview_digest": digest,
+        "revision": revision,
+    }
+
+
+def _disclosure_conflict() -> HTTPException:
+    return HTTPException(409, "Пакет тарифа изменился или недоступен")
+
+
+def _set_tariff_package_disclosure(
+    db: Session, user: User, role: PackageRole, profile: Artist | Venue,
+    tariff: ArtistTariff | VenueTariff, body: TariffDisclosureIn,
+) -> dict:
+    model = ArtistTariff if role == "artist" else VenueTariff
+    parent = Artist if role == "artist" else Venue
+    parent_key = model.artist_id if role == "artist" else model.venue_id
+    # Re-check row binding and real membership within the UPDATE, not only at read time.
+    query = db.query(model).filter(
+        model.id == tariff.id,
+        parent_key == profile.id,
+        db.query(parent.id).filter(
+            parent.id == profile.id, parent.organization_id == profile.organization_id,
+        ).exists(),
+        db.query(TeamMember.id).filter(
+            TeamMember.organization_id == profile.organization_id,
+            TeamMember.user_id == user.id,
+            TeamMember.role.in_(("owner", "admin")),
+        ).exists(),
+    )
+    digest = None
+    if body.enabled:
+        preview = _tariff_disclosure_preview(db, tariff, role, profile.id)
+        digest = preview["preview_digest"]
+        revision = tariff.package_disclosure_revision
+        if (
+            "expected_revision" not in body.model_fields_set
+            or (revision is not None and not _valid_disclosure_revision(revision))
+            or body.expected_revision != revision
+            or not matches_tariff_package_disclosure(body.expected_preview_digest, digest)
+        ):
+            raise _disclosure_conflict()
+        # Exact persisted bytes/data and opaque revision: catches stale previews
+        # even when a concurrent opt-out or edit→revert returns identical content.
+        query = query.filter(
+            model.public_package_json == tariff.public_package_json,
+            model.title == tariff.title,
+            model.honorarium_rub == tariff.honorarium_rub,
+            model.package_disclosure_sha256 == tariff.package_disclosure_sha256,
+            model.package_disclosure_revision == revision,
+        )
+        if role == "artist":
+            query = query.filter(model.hours == tariff.hours)
+        hall_id = preview["preview"]["public_package"].get("venue", {}).get("hall_id")
+        if hall_id is not None:
+            query = query.filter(db.query(VenueHall.id).filter(
+                VenueHall.id == hall_id, VenueHall.venue_id == profile.id,
+            ).exists())
+    try:
+        # Opt-out also rotates the token when already NULL, cancelling all older previews.
+        updated = query.update({
+            model.package_disclosure_sha256: digest,
+            model.package_disclosure_revision: str(uuid4()),
+        }, synchronize_session=False)
+        if updated != 1:
+            db.rollback()
+            raise _disclosure_conflict()
+        audit(
+            db, actor_user_id=user.id,
+            action="tariff.package_disclosure_enabled" if body.enabled else "tariff.package_disclosure_disabled",
+            entity_type=f"{role}_tariff", entity_id=tariff.id,
+            payload={"sha256": digest} if body.enabled else {},
+        )
+        db.commit()
+    except DBAPIError as exc:
+        db.rollback()
+        code = getattr(exc.orig, "sqlite_errorcode", None)
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        if (isinstance(code, int) and (code & 0xFF) in (5, 6)) or sqlstate in {
+            "40001", "40P01", "55P03",
+        }:
+            raise _disclosure_conflict() from None
+        raise
+    return {"enabled": body.enabled}
+
+
+def _invalidate_changed_package_disclosure(
+    db: Session, user: User, role: PackageRole, tariff: ArtistTariff | VenueTariff,
+) -> None:
+    if not db.is_modified(tariff, include_collections=False):
+        return
+    previous_digest = tariff.package_disclosure_sha256
+    tariff.package_disclosure_sha256 = None
+    # Even a stale ORM instance that saw NULL must clear a concurrent opt-in.
+    flag_modified(tariff, "package_disclosure_sha256")
+    tariff.package_disclosure_revision = str(uuid4())
+    if previous_digest is not None:
+        audit(
+            db, actor_user_id=user.id, action="tariff.package_disclosure_invalidated",
+            entity_type=f"{role}_tariff", entity_id=tariff.id,
+            payload={"sha256": previous_digest} if matches_tariff_package_disclosure(
+                previous_digest, previous_digest,
+            ) else {},
+        )
+
+
+@router.get("/artists/{artist_id}/tariffs/{tariff_id}/package-disclosure")
+def get_artist_package_disclosure(
+    artist_id: str, tariff_id: str, response: Response,
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    _, tariff = _disclosure_target(db, user, "artist", artist_id, tariff_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _tariff_disclosure_preview(db, tariff, "artist", artist_id)
+
+
+@router.put("/artists/{artist_id}/tariffs/{tariff_id}/package-disclosure")
+def put_artist_package_disclosure(
+    artist_id: str, tariff_id: str, body: TariffDisclosureIn, response: Response,
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    profile, tariff = _disclosure_target(db, user, "artist", artist_id, tariff_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _set_tariff_package_disclosure(db, user, "artist", profile, tariff, body)
+
+
+@router.get("/venues/{venue_id}/tariffs/{tariff_id}/package-disclosure")
+def get_venue_package_disclosure(
+    venue_id: str, tariff_id: str, response: Response,
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    _, tariff = _disclosure_target(db, user, "venue", venue_id, tariff_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _tariff_disclosure_preview(db, tariff, "venue", venue_id)
+
+
+@router.put("/venues/{venue_id}/tariffs/{tariff_id}/package-disclosure")
+def put_venue_package_disclosure(
+    venue_id: str, tariff_id: str, body: TariffDisclosureIn, response: Response,
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    profile, tariff = _disclosure_target(db, user, "venue", venue_id, tariff_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _set_tariff_package_disclosure(db, user, "venue", profile, tariff, body)
+
+
 @router.post("/artists/{artist_id}/tariffs")
 def add_tariff(
     artist_id: str,
@@ -775,6 +987,7 @@ def patch_artist_tariff(
         row.hours = patch["hours"]
     if "public_package" in patch:
         row.public_package_json = package
+    _invalidate_changed_package_disclosure(db, user, "artist", row)
     db.commit()
     return {
         "id": row.id,
@@ -867,6 +1080,7 @@ def patch_venue_tariff(
         row.honorarium_rub = body["honorarium_rub"]
     if "public_package" in body:
         row.public_package_json = package
+    _invalidate_changed_package_disclosure(db, user, "venue", row)
     db.commit()
     return {"id": row.id, "title": row.title, "honorarium_rub": row.honorarium_rub}
 

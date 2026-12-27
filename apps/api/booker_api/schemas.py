@@ -250,6 +250,15 @@ class TariffPatchIn(BaseModel):
     public_package: JsonValue = None
 
 
+class TariffDisclosureIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+    # Malformed/stale bindings are checked after authorization and return one generic 409.
+    expected_preview_digest: JsonValue = None
+    expected_revision: JsonValue = None
+
+
 class SlotIn(BaseModel):
     resource_type: str
     resource_id: str
