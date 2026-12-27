@@ -12,6 +12,7 @@ export default defineConfig(isolated, {
     "venue-calendar-hall-id.spec.ts",
     "venue-calendar-hall-id-real.spec.ts",
     "compare-read-error.spec.ts",
+    "compare-mobile.spec.ts",
     "studio-stale-draft.spec.ts",
     "studio-partial-submit.spec.ts",
     "studio-hall-preference.spec.ts",
