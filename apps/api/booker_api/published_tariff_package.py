@@ -31,6 +31,7 @@ def project_published_tariff_package(
     stored_revision: str | None,
     public_eligible: bool,
     artist_hours: int | None = None,
+    venue_source_type: str | None = None,
     venue_listing_origin: str | None = None,
     venue_availability_mode: str | None = None,
     venue_is_claimed: bool = False,
@@ -51,7 +52,8 @@ def project_published_tariff_package(
     if token.version != 4 or str(token) != stored_revision:
         return None
     if role == "venue" and (
-        venue_listing_origin != "owner"
+        venue_source_type != "owner_submission"
+        or venue_listing_origin != "owner"
         or venue_availability_mode != "owner"
         or venue_is_claimed is not True
         or not isinstance(venue_public_hall_ids, (set, frozenset))

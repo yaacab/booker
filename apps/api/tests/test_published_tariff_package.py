@@ -40,6 +40,7 @@ def _context(role, *, package=None):
         "stored_digest": tariff_package_disclosure_digest(raw, **facts),
         "stored_revision": str(uuid4()),
         "public_eligible": True,
+        "venue_source_type": "owner_submission" if role == "venue" else None,
         "venue_listing_origin": "owner" if role == "venue" else None,
         "venue_availability_mode": "owner" if role == "venue" else None,
         "venue_is_claimed": role == "venue",
@@ -103,6 +104,7 @@ def test_artist_role_and_hours_are_bound_but_not_inferred():
     assert project_published_tariff_package(**{**context, "role": "other"}) is None
     assert project_published_tariff_package(**{
         **context, "role": "venue", "artist_hours": None,
+        "venue_source_type": "owner_submission",
         "venue_listing_origin": "owner", "venue_availability_mode": "owner",
         "venue_is_claimed": True, "venue_public_hall_ids": set(),
     }) is None
@@ -138,3 +140,19 @@ def test_empty_declaration_is_not_publishable_even_with_revision(role, package):
     context = _context(role, package=package)
     assert context["stored_digest"] is None
     assert project_published_tariff_package(**context) is None
+
+@pytest.mark.parametrize("source_type", [None, "", "automated_import", "research", "synthetic", "unknown"])
+def test_owner_mode_alone_cannot_substitute_for_owner_submitted_provenance(source_type):
+    context = _context("venue")
+    assert context["venue_listing_origin"] == context["venue_availability_mode"] == "owner"
+    assert context["venue_is_claimed"] is True
+    assert project_published_tariff_package(**{**context, "venue_source_type": source_type}) is None
+
+
+def test_venue_source_provenance_is_not_inferred_and_artist_is_unaffected():
+    context = _context("venue")
+    del context["venue_source_type"]
+    assert project_published_tariff_package(**context) is None
+    assert project_published_tariff_package(**{
+        **_context("artist"), "venue_source_type": "automated_import",
+    }) == PACKAGE
