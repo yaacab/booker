@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { categoryLabel } from "@/lib/copy";
 import { money } from "@/lib/format";
+import { TariffPackageDraftPanel } from "../../tariff/TariffPackageDraftPanel";
 import { DashboardWidget } from "../../DashboardWidget";
 import { usePerformerProfile } from "../usePerformerProfile";
 
@@ -27,6 +28,9 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
     addTariff,
     updateTariff,
     deleteTariff,
+    packageSnapshot,
+    updateTariffPackage,
+    refreshTariffPackage,
     updateRider,
     requestVerification,
   } = usePerformerProfile(orgId, role);
@@ -204,6 +208,27 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
                 </li>
               ))}
             </ul>
+          ) : null}
+
+          {canManage && profile.tariffs.length > 0 ? (
+            <section style={{ marginTop: 12, minWidth: 0 }} aria-label="Дополнительные сведения тарифов">
+              <p className="cabinet-eyebrow">Дополнительные сведения тарифов</p>
+              <p className="timeline">Необязательный частный черновик для каждого тарифа. Заполнение не включает показ заказчикам.</p>
+              {profile.tariffs.map(t => {
+                const snapshot = packageSnapshot(t.id);
+                return snapshot ? (
+                  <details key={snapshot.tariffKey} className="workspace-disclosure" style={{ minWidth: 0 }} data-testid={`performer-tariff-package-${t.id}`}>
+                    <summary style={{ overflowWrap: "anywhere" }}>Черновик пакета: {t.title} <span aria-hidden="true">＋</span></summary>
+                    <div style={{ minWidth: 0, margin: "8px 4px" }}>
+                      <TariffPackageDraftPanel snapshot={snapshot}
+                        onSave={(value, basis) => updateTariffPackage(t.id, value, basis)}
+                        onClear={basis => updateTariffPackage(t.id, null, basis)}
+                        onRefresh={scope => refreshTariffPackage(t.id, scope)} />
+                    </div>
+                  </details>
+                ) : null;
+              })}
+            </section>
           ) : null}
 
           {publicHref ? (
