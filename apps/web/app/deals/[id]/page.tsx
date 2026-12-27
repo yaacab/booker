@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import styles from "./deal-room-clarity.module.css";
 import { useParams } from "next/navigation";
 import { DealRoomSummary } from "@/components/deal-room/DealRoomSummary";
 import { DealReviewPanel, type DealReviewsState } from "@/components/deal-room/DealReviewPanel";
@@ -169,6 +170,7 @@ export default function DealPage() {
   const alreadyAgreed=side==="customer"?current.quote.customer_ack:current.quote.supplier_ack;
   const action = current.status==="Negotiation"&&bothAgreed?{kind:"hold",label:"Удержать дату"}:current.status==="Negotiation"&&alreadyAgreed?{kind:"wait",label:"Открыть переписку"}:nextAction(current.status);
   const actionLabel = action.kind === "ack" ? "Подтвердить условия" : action.kind === "contract" ? (current.contract ? "Подписать договор" : "Подготовить договор") : action.kind === "receive" ? "День события" : action.kind === "operator" ? "Связаться с оператором" : action.label;
+  const nextStepText = action.kind === "hold" ? "Обе стороны подтвердили текущую версию. Можно удержать дату." : action.kind === "wait" ? "Вы подтвердили текущую версию. Ожидается подтверждение другой стороны." : current.next_step;
   const idx = STAGE_ORDER.indexOf(current.status);
   const inPipeline = idx >= 0;
   const journal = STAGE_ORDER.map((s: string, i: number) => {
@@ -250,9 +252,9 @@ export default function DealPage() {
   }
 
   function iLabel(cls: string) {
-    if (cls === "done") return "зафиксировано";
-    if (cls === "now") return "ждёт действия";
-    return "не начато";
+    if (cls === "done") return "Завершён";
+    if (cls === "now") return "Текущий этап";
+    return "Не начат";
   }
 
   const quoteBlock = (
@@ -264,7 +266,7 @@ export default function DealPage() {
         <div className="deal-quote-total"><dt>Итого</dt><dd>{money(current.quote.total_rub)}</dd></div>
       </dl>
       <p className="deal-ack-note"><span aria-hidden="true">{current.quote.customer_ack && current.quote.supplier_ack ? "✓" : "◷"}</span>{ackLabel(current.quote)}</p>
-      {current.hold ? <HoldCountdown expiresAt={current.hold.expires_at} /> : null}
+      {current.hold?.expires_at ? current.hold.status === "active" ? <HoldCountdown expiresAt={current.hold.expires_at} /> : <p className="mono">Срок удержания (неактивно): {formatWhen(current.hold.expires_at)} · МСК</p> : null}
       <details className="deal-quote-source"><summary>Версия предложения</summary><p className="mono">quote_id: {current.quote.quote_id}</p><p>{current.quote.source || "Стоимость зафиксирована в этой версии предложения."}</p></details>
     </div>
   );
@@ -278,7 +280,7 @@ export default function DealPage() {
       ) : null}
       <ul className="journal">
         {journal.map((row: { s: string; cls: string; who: string; result: string; state: string }) => (
-          <li key={row.s} className={row.cls}>
+          <li key={row.s} className={row.cls} aria-current={row.cls === "now" ? "step" : undefined}>
             <strong>{row.result}</strong>
             <div className="timeline">
               {row.who} · результат: {row.state}
@@ -290,15 +292,19 @@ export default function DealPage() {
   );
 
   return (
-    <main className="deal-reference-page">
+    <main className={`deal-reference-page ${styles.room}`}>
       <div ref={bodyRef} className="deal-page-body">
       <header className="deal-head">
         <Link className="deal-back" href="/cabinet">← К списку сделок</Link>
         <div className="deal-title-row"><h1 title={room.booking_id}>{room.event_title || "Договорённости"}</h1><span className={`chip ${room.status === "Confirmed" || room.status === "Completed" ? "ok" : room.status === "Cancelled" || room.status === "Dispute" ? "bad" : "wait"}`}>{STATUS_LABEL[room.status] || room.status}</span></div>
         <p className="deal-event-title">{room.event_date?`${formatWhen(room.event_date)} · МСК`:"Детали вашего события"}</p>
         <div className="deal-head-meta"><span>Вы — {accentKind === "customer" ? "заказчик" : accentKind === "venue" ? "площадка" : "исполнитель"}</span>{room.event_id ? <Link href={`/events/${room.event_id}`}>К событию <span aria-hidden="true">↗</span></Link> : null}</div>
+        <div className={styles.facts} role="group" aria-label="Текущее предложение">
+          <div><span>Итого по текущей версии</span><strong>{money(room.quote.total_rub)}</strong></div>
+          {room.hold?.expires_at ? <div><span>{room.hold.status === "active" ? "Удержание до" : "Срок удержания (неактивно)"}</span><time dateTime={room.hold.expires_at}>{formatWhen(room.hold.expires_at)} · МСК</time></div> : null}
+        </div>
       </header>
-      <ol className="deal-progress" aria-label="Этапы сделки">
+      <ol className="deal-progress" aria-label="Этапы сделки" tabIndex={0}>
         {journal.map((row, index) => <li key={row.s} className={row.cls} aria-current={row.cls === "now" ? "step" : undefined}><span className="deal-progress-dot" aria-hidden="true">{row.cls === "done" ? "✓" : index + 1}</span><strong>{row.result}</strong><small>{row.state}</small></li>)}
       </ol>
       {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
@@ -410,13 +416,13 @@ export default function DealPage() {
           </div>
           {tab === "summary" && (
             <div role="tabpanel" id="deal-panel-summary" aria-labelledby="deal-tab-summary">
-              <DealRoomSummary accentKind={accentKind} room={room} actionKind={action.kind} />
+              <DealRoomSummary accentKind={accentKind} room={room} actionKind={action.kind} nextStepText={nextStepText} />
               <DealReviewPanel
                 bookingId={room.booking_id}
                 reviews={room.reviews ?? null}
                 onChanged={() => void load()}
               />
-              <section className="deal-recent-messages card"><div className="deal-content-heading"><h2>Последние сообщения</h2><button type="button" className="deal-text-link" onClick={() => { setTab("chat"); requestAnimationFrame(() => document.getElementById("deal-tab-chat")?.focus()); }}>Открыть чат ↗</button></div>{room.messages.length ? room.messages.slice(-2).map((item) => <div className={`msg ${item.kind === "system" ? "system" : "chat"}`} key={item.id}><strong>{item.kind === "system" ? "Система" : item.kind === "operator" ? "Оператор" : "Участник"}</strong><p>{item.body}</p></div>) : <p className="timeline">Обсудите с участниками детали события. Переписка останется в сделке.</p>}</section>
+              <section className="deal-recent-messages card"><div className="deal-content-heading"><h2>Последние сообщения</h2><button type="button" className="deal-text-link" onClick={() => { setTab("chat"); requestAnimationFrame(() => document.getElementById("deal-tab-chat")?.focus()); }}>Открыть чат ↗</button></div>{room.messages.length ? room.messages.slice(-2).map((item) => <div className={`msg ${item.kind === "system" ? "system" : item.kind === "operator" ? "operator" : "chat"}`} key={item.id}><strong>{item.kind === "system" ? "Система" : item.kind === "operator" ? "Оператор" : "Участник"}</strong><p>{item.body}</p></div>) : <p className="timeline">Обсудите с участниками детали события. Переписка останется в сделке.</p>}</section>
             </div>
           )}
           {tab === "chat" && (
@@ -427,7 +433,7 @@ export default function DealPage() {
               {room.messages.map((m) => (
                 <div key={m.id} className={`msg ${m.kind === "system" ? "system" : m.kind === "operator" ? "operator" : "chat"}`}>
                   <strong>
-                    {m.kind === "system" ? "Система" : m.kind === "operator" ? "Оператор" : "Сторона"}:
+                    {m.kind === "system" ? "Система" : m.kind === "operator" ? "Оператор" : "Участник"}:
                   </strong>{" "}
                   {m.body}
                 </div>
@@ -493,32 +499,28 @@ export default function DealPage() {
           )}
           {tab === "terms" && (
             <section className="card" role="tabpanel" id="deal-panel-terms" aria-labelledby="deal-tab-terms">
-              <p>
-                Заказчик: {room.quote.customer_ack ? "подтвердил" : "ожидается подтверждение"}. Исполнитель:{" "}
-                {room.quote.supplier_ack ? "подтвердил" : "ожидается подтверждение"}.
-              </p>
+              <div className={styles.currentTerms}>
+                <h2>Подтверждения текущей версии</h2>
+                <p>Заказчик: {room.quote.customer_ack ? "подтвердил" : "ожидается подтверждение"}. Исполнитель: {room.quote.supplier_ack ? "подтвердил" : "ожидается подтверждение"}.</p>
+              </div>
               <p>{ackLabel(room.quote)}. Сообщение в чате не заменяет подтверждение актуальной версии.</p>
               {room.renegotiation_pending ? (
                 <p role="status">Идёт пересогласование: нужна повторная фиксация активной версии.</p>
               ) : null}
               {room.offer_versions?.length ? (
-                <ul className="timeline" aria-label="История версий условий">
-                  {room.offer_versions.map((version) => (
-                    <li key={version.id}>
-                      <span className="mono">{version.quote_id}</span>
-                      {" · "}
-                      {money(version.total_rub)}
-                      {version.is_active ? " · активная" : null}
-                      {version.is_accepted ? " · принятая" : null}
-                      {" · "}
-                      {version.customer_ack && version.supplier_ack
-                        ? "обе стороны подтвердили"
-                        : version.customer_ack || version.supplier_ack
-                          ? "частично подтверждена"
-                          : "без подтверждений"}
-                      {version.terms ? <div className="timeline">{version.terms}</div> : null}
-                    </li>
-                  ))}
+                <ul className={`timeline ${styles.versions}`} aria-label="История версий условий">
+                  {room.offer_versions.map((version) => {
+                    const active = room.active_offer_version_id ? room.active_offer_version_id === version.id : version.is_active ?? version.quote_id === room.quote.quote_id;
+                    const accepted = room.accepted_offer_version_id ? room.accepted_offer_version_id === version.id : version.is_accepted === true;
+                    return (
+                      <li key={version.id} aria-current={active ? "true" : undefined}>
+                        <div className={styles.versionHeader}><strong>{active ? "Текущая версия" : "Прежняя версия"}</strong>{accepted ? <span>{active ? "Принята" : "Принята ранее"}</span> : null}<strong>{money(version.total_rub)}</strong></div>
+                        <span className="mono">{version.quote_id}</span>
+                        <p>Заказчик: {version.customer_ack ? "подтвердил" : "ожидается подтверждение"}. Исполнитель: {version.supplier_ack ? "подтвердил" : "ожидается подтверждение"}.</p>
+                        {version.terms ? <div className="timeline">{version.terms}</div> : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="mono">quote_id: {room.quote.quote_id}</p>
@@ -624,7 +626,7 @@ export default function DealPage() {
         </section>
         <aside className="deal-aside surface-glass">
           <p className="kicker">Следующий шаг</p>
-          <p>{room.next_step}</p>
+          <p>{nextStepText}</p>
           <button type="button" aria-busy={busy} disabled={busy} onClick={() => void runNext()}>
             {actionLabel}
           </button>
@@ -645,7 +647,7 @@ export default function DealPage() {
       <div className="sticky-cta">
         <p className="sticky-next">
           <span className="kicker">Следующее действие</span>
-          <span className="timeline">{room.next_step}</span>
+          <span className="timeline">{nextStepText}</span>
         </p>
         <div className="sticky-cta-row">
           <button type="button" className="secondary" onClick={() => setQuoteOpen(true)}>
