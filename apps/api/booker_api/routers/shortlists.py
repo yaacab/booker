@@ -7,17 +7,20 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from booker_api.db import get_db
 from booker_api.models import (
     Artist,
+    ArtistTariff,
     Favorite,
     SharedShortlist,
     SharedShortlistItem,
     User,
     Venue,
     VenueHall,
+    VenueTariff,
     utcnow,
 )
 from booker_api.publication_eligibility import target_is_public
@@ -249,7 +252,6 @@ def compare_candidates(
                     "category": getattr(artist, "category", None) or "неизвестно",
                     "verified": bool(artist.verified),
                     "capacity": None,
-                    "honorarium_hint": "по запросу",
                 }
             )
     else:
@@ -267,14 +269,32 @@ def compare_candidates(
                     "category": "venue",
                     "verified": bool(venue.verified),
                     "capacity": max_cap if max_cap else "неизвестно",
-                    "honorarium_hint": "по запросу",
                 }
             )
+
+    if normalized == "artist":
+        owner_id, amount = ArtistTariff.artist_id, ArtistTariff.honorarium_rub
+    else:
+        owner_id, amount = VenueTariff.venue_id, VenueTariff.honorarium_rub
+    minimums = dict(
+        db.query(owner_id, func.min(amount))
+        .filter(owner_id.in_(id_list), amount > 0)
+        .group_by(owner_id)
+        .all()
+    )
+    for column in columns:
+        minimum = minimums.get(column["id"])
+        column["honorarium_hint"] = (
+            f"от {minimum:,} ₽".replace(",", " ") if minimum is not None else "по запросу"
+        )
 
     fields = ["name", "city", "category", "verified", "capacity", "honorarium_hint"]
     return {
         "target_type": normalized,
         "fields": fields,
         "columns": columns,
-        "note": "Поля без данных помечены как «неизвестно»; цены — только серверный ориентир.",
+        "note": (
+            "Поля без данных помечены как «неизвестно». Цена — предварительный ориентир "
+            "по минимальному тарифу. Итоговая стоимость зависит от условий события."
+        ),
     }

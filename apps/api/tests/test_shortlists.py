@@ -2,7 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
-from tests.conftest import auth_header, publish_artist, register
+from booker_api.models import Artist, ArtistTariff, VenueTariff
+from tests.conftest import auth_header, publish_artist, publish_venue, register
 
 
 def _seed(client):
@@ -181,12 +182,86 @@ def test_viewer_cannot_publish_organization_shortlist(client):
     assert denied.status_code == 403
 
 
-def test_compare_artists(client):
+def test_compare_artists(client, SessionLocal):
     ctx = _seed(client)
-    ids = ",".join(a["id"] for a in ctx["artists"][:3])
+    first, second, third = [a["id"] for a in ctx["artists"]]
+    with SessionLocal() as db:
+        for amount in (90000, 45000, 0, -1):
+            db.add(ArtistTariff(artist_id=first, title="Private marker", honorarium_rub=amount))
+        db.add(ArtistTariff(artist_id=third, title="Boundary", honorarium_rub=1))
+        db.commit()
+    ids = f"{third},{first},{second}"
     res = client.get(f"/compare?target_type=artist&ids={ids}")
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["target_type"] == "artist"
-    assert len(data["columns"]) == 3
-    assert "неизвестно" in str(data) or all("name" in c for c in data["columns"])
+    assert data["fields"] == ["name", "city", "category", "verified", "capacity", "honorarium_hint"]
+    assert all(set(c) == {"id", *data["fields"]} for c in data["columns"])
+    assert [c["id"] for c in data["columns"]] == [third, first, second]
+    assert [c["honorarium_hint"] for c in data["columns"]] == ["от 1 ₽", "от 45 000 ₽", "от 100 000 ₽"]
+    assert all(c["capacity"] is None for c in data["columns"])
+    assert "Private marker" not in res.text
+    assert "предварительный ориентир" in data["note"]
+    for invalid in (first, f"{first},{first}", "a,b,c,d,e"):
+        assert client.get("/compare", params={"target_type": "artist", "ids": invalid}).status_code == 400
+    assert client.get("/compare", params={"target_type": "other", "ids": ids}).status_code == 400
+    missing = client.get("/compare", params={"target_type": "artist", "ids": f"{first},missing"})
+    assert missing.status_code == 404 and "45 000" not in missing.text
+
+    with SessionLocal() as db:
+        db.get(Artist, first).publication_enabled = False
+        db.commit()
+    hidden = client.get("/compare", params={"target_type": "artist", "ids": ids})
+    assert hidden.status_code == 404
+    assert "columns" not in hidden.json()
+    assert "DJ Alpha" not in hidden.text and "45 000" not in hidden.text
+
+
+def test_compare_venue_public_tariffs_and_eligibility(client, SessionLocal):
+    owner = register(client, "compare-venue@booker.test", "Площадки")
+    headers = auth_header(owner["token"])
+    org = client.post("/orgs", json={"name": "Залы", "kind": "venue"}, headers=headers).json()
+    ids = []
+    start = datetime.now(timezone.utc) + timedelta(days=12)
+    for capacity in (120, 250):
+        venue = client.post(
+            "/venues",
+            json={"organization_id": org["id"], "name": f"Зал {capacity}", "city": "Москва", "capacity": capacity},
+            headers=headers,
+        ).json()
+        slot = client.post(
+            "/slots",
+            json={
+                "resource_type": "hall",
+                "resource_id": venue["hall_id"],
+                "starts_at": start.isoformat(),
+                "ends_at": (start + timedelta(hours=4)).isoformat(),
+            },
+            headers=headers,
+        )
+        assert slot.status_code == 200, slot.text
+        publish_venue(client, owner, venue["id"])
+        ids.append(venue["id"])
+    with SessionLocal() as db:
+        for amount in (150000, 72450, 0, -5):
+            db.add(VenueTariff(venue_id=ids[0], title="Hidden package marker", honorarium_rub=amount))
+        db.commit()
+    params = {"target_type": "venue", "ids": ",".join(reversed(ids))}
+    response = client.get("/compare", params=params)
+    assert response.status_code == 200, response.text
+    columns = response.json()["columns"]
+    assert [c["id"] for c in columns] == ids[::-1]
+    assert [c["capacity"] for c in columns] == [250, 120]
+    assert [c["honorarium_hint"] for c in columns] == ["от 200 000 ₽", "от 72 450 ₽"]
+    assert "Hidden package marker" not in response.text
+    artist_id = _seed(client)["artists"][0]["id"]
+    mixed = client.get("/compare", params={"target_type": "venue", "ids": f"{ids[0]},{artist_id}"})
+    assert mixed.status_code == 404
+    assert "columns" not in mixed.json() and "72 450" not in mixed.text
+    with SessionLocal() as db:
+        db.query(VenueTariff).filter(VenueTariff.venue_id == ids[0]).update({"honorarium_rub": 0})
+        db.commit()
+    unavailable = client.get("/compare", params=params)
+    assert unavailable.status_code == 404
+    assert "columns" not in unavailable.json() and "Зал 120" not in unavailable.text
+    assert "200 000" not in unavailable.text

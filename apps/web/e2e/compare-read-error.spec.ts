@@ -22,9 +22,11 @@ test("valid compare selection survives read failure and retries without changing
     headers, data: { resource_type: "artist", resource_id: second,
       starts_at: new Date(start).toISOString(), ends_at: new Date(start + 4 * 3_600_000).toISOString() },
   })).ok()).toBe(true);
-  expect((await request.post(`${API_BASE}/artists/${second}/tariffs`, {
-    headers, data: { title: "Synthetic tariff", honorarium_rub: 45000 },
-  })).ok()).toBe(true);
+  for (const amount of [65000, 45000]) {
+    expect((await request.post(`${API_BASE}/artists/${second}/tariffs`, {
+      headers, data: { title: `Synthetic tariff ${amount}`, honorarium_rub: amount },
+    })).ok()).toBe(true);
+  }
   const admin = await login(request, DEMO_ACCOUNTS.admin);
   expect((await request.post(`${API_BASE}/admin/verifications`, {
     headers: { Authorization: `Bearer ${admin.token}` },
@@ -41,7 +43,9 @@ test("valid compare selection survives read failure and retries without changing
   const ids = [artist.artist_id, second].join(",");
   const initial = await request.get(`${API_BASE}/compare?${new URLSearchParams({ target_type: "artist", ids })}`);
   expect(initial.status()).toBe(200);
-  expect((await initial.json()).columns.map((column: { id: string }) => column.id)).toEqual(ids.split(","));
+  const { columns } = await initial.json();
+  expect(columns.map((column: { id: string }) => column.id)).toEqual(ids.split(","));
+  expect(columns[1].honorarium_hint).toBe("от 45 000 ₽");
   const selection = new URLSearchParams({ type: "artist", ids });
   let allowRead = false;
   let forceInvalid = false;
@@ -73,6 +77,8 @@ test("valid compare selection survives read failure and retries without changing
   const table = page.getByRole("table");
   await expect(table.getByRole("columnheader").filter({ hasText: "DJ Nova" })).toBeVisible();
   await expect(table.getByRole("columnheader").filter({ hasText: "Synthetic Compare Retry" })).toBeVisible();
+  await expect(table.locator(".compare-price-cell").nth(1)).toHaveText("от 45 000 ₽");
+  await expect(page.getByText(/Цена — предварительный ориентир/)).toBeVisible();
   await expect(page).toHaveURL((url) => url.searchParams.get("ids") === ids && url.searchParams.get("type") === "artist");
   expect(new Set(observed)).toEqual(new Set([ids]));
 
