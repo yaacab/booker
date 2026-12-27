@@ -62,5 +62,6 @@ export default defineConfig(isolated, {
     "catalog-focus-bottom-nav.spec.ts",
     "compare-keyboard-focus.spec.ts",
     "public-profile-secondary-focus.spec.ts",
+    "deal-room-keyboard-focus.spec.ts",
   ],
 });
