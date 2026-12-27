@@ -250,9 +250,9 @@ export function ArtistProfileClient() {
           </header>
 
           <dl className="profile-facts-strip">
-            <div><dt>Завершённых сделок</dt><dd>{data.facts.deals ?? 0}</dd></div>
+            <div><dt>Сделок организации на платформе</dt><dd>{typeof data.facts.deals === "number" && Number.isInteger(data.facts.deals) && data.facts.deals >= 0 ? data.facts.deals : "Нет данных"}</dd></div>
             <div><dt>Отзывов</dt><dd>{data.facts.reviews ?? 0}</dd></div>
-            <div className="profile-fact-response"><dt>Обычно отвечает</dt><dd>{data.facts.response || "Пока нет данных"}</dd></div>
+            <div className="profile-fact-response"><dt>Ориентир ответа</dt><dd>{data.facts.response || "Пока нет данных"}</dd></div>
           </dl>
 
           <section className="public-profile-section">
