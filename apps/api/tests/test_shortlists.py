@@ -1,12 +1,21 @@
 """W3-SHARE / W3-COMPARE / E22: shared shortlist revoke + compare."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import event
 
-from booker_api.models import Artist, ArtistTariff, Venue, VenueTariff
+from booker_api.models import (
+    Artist,
+    ArtistTariff,
+    AvailabilitySlot,
+    Booking,
+    BookingHold,
+    Venue,
+    VenueTariff,
+)
 from tests.conftest import auth_header, publish_artist, publish_venue, register
 
 
@@ -371,3 +380,341 @@ def test_compare_venue_public_tariffs_and_eligibility(client, SessionLocal):
     assert unavailable.status_code == 404
     assert "columns" not in unavailable.json() and "Зал 120" not in unavailable.text
     assert "200 000" not in unavailable.text
+
+
+def _compare_msk_day(day):
+    msk = ZoneInfo("Europe/Moscow")
+    start = datetime.combine(day, time.min, tzinfo=msk).astimezone(timezone.utc)
+    return start, start + timedelta(days=1)
+
+
+def test_compare_date_is_optional_strict_and_keeps_legacy_response(client, SessionLocal):
+    artists = _seed(client, ("DJ Date One", "DJ Date Two"))["artists"]
+    ids = ",".join(row["id"] for row in artists)
+    legacy = client.get("/compare", params={"target_type": "artist", "ids": ids})
+    assert legacy.status_code == 200
+    assert "availability_date" not in legacy.json()
+    assert "availability_on_date" not in legacy.json()["detail_fields"]
+    assert all("availability_on_date" not in row for row in legacy.json()["columns"])
+
+    msk_today = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date()
+    invalid_dates = (
+        "2026-2-03",
+        "2026-02-30",
+        "not-a-date",
+        (msk_today - timedelta(days=1)).isoformat(),
+    )
+    for selected in invalid_dates:
+        response = client.get(
+            "/compare", params={"target_type": "artist", "ids": ids, "date": selected}
+        )
+        assert response.status_code == 400, (selected, response.text)
+
+
+def test_compare_date_uses_moscow_day_and_masks_busy_held_and_confirmed(client, SessionLocal):
+    artists = _seed(client, ("DJ Date One", "DJ Date Two"))["artists"]
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=40
+    )
+    day_start, day_end = _compare_msk_day(selected)
+    with SessionLocal() as db:
+        first = db.get(Artist, artists[0]["id"])
+        first.calendar_confirmed_through = day_end + timedelta(days=90)
+        db.add_all(
+            [
+                AvailabilitySlot(
+                    resource_type="artist",
+                    resource_id=first.id,
+                    starts_at=day_start,
+                    ends_at=day_start + timedelta(hours=4),
+                    status="open",
+                ),
+                # Touching the right boundary is half-open and must not mask the open slot.
+                AvailabilitySlot(
+                    resource_type="artist",
+                    resource_id=first.id,
+                    starts_at=day_start + timedelta(hours=4),
+                    ends_at=day_start + timedelta(hours=5),
+                    status="busy",
+                ),
+            ]
+        )
+        second = db.get(Artist, artists[1]["id"])
+        second.calendar_confirmed_through = datetime.now(timezone.utc) + timedelta(days=31)
+        db.add(
+            AvailabilitySlot(
+                resource_type="artist",
+                resource_id=second.id,
+                starts_at=day_start,
+                ends_at=day_start + timedelta(hours=4),
+                status="open",
+            )
+        )
+        db.commit()
+
+    params = {
+        "target_type": "artist",
+        "ids": ",".join(row["id"] for row in artists),
+        "date": selected.isoformat(),
+    }
+    response = client.get("/compare", params=params)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["availability_date"] == selected.isoformat()
+    assert data["detail_fields"][-1] == "availability_on_date"
+    assert [row["availability_on_date"] for row in data["columns"]] == ["published_open", "unknown"]
+
+    with SessionLocal() as db:
+        busy = AvailabilitySlot(
+            resource_type="artist",
+            resource_id=artists[0]["id"],
+            starts_at=day_start + timedelta(hours=1),
+            ends_at=day_start + timedelta(hours=2),
+            status="busy",
+            external_uid="synthetic-ical-block",
+        )
+        db.add(busy)
+        db.commit()
+        busy_id = busy.id
+    busy_masked = client.get("/compare", params=params)
+    assert busy_masked.status_code == 200
+    assert [row["availability_on_date"] for row in busy_masked.json()["columns"]] == [
+        "unknown",
+        "unknown",
+    ]
+
+    with SessionLocal() as db:
+        db.delete(db.get(AvailabilitySlot, busy_id))
+        db.add(
+            AvailabilitySlot(
+                resource_type="artist",
+                resource_id=artists[0]["id"],
+                starts_at=day_start + timedelta(hours=1),
+                ends_at=day_start + timedelta(hours=2),
+                status="held",
+            )
+        )
+        db.commit()
+    masked = client.get("/compare", params=params)
+    assert masked.status_code == 200
+    assert [row["availability_on_date"] for row in masked.json()["columns"]] == [
+        "unknown",
+        "unknown",
+    ]
+    with SessionLocal() as db:
+        held = (
+            db.query(AvailabilitySlot)
+            .filter(
+                AvailabilitySlot.resource_id == artists[0]["id"], AvailabilitySlot.status == "held"
+            )
+            .one()
+        )
+        assert held.status == "held"  # Read-only: do not expire or release holds.
+        held.status = "confirmed"
+        db.commit()
+    confirmed = client.get("/compare", params=params)
+    assert confirmed.status_code == 200
+    assert [row["availability_on_date"] for row in confirmed.json()["columns"]] == [
+        "unknown",
+        "unknown",
+    ]
+
+
+def test_compare_date_ignores_open_slot_that_started_earlier_today(client, SessionLocal):
+    artists = _seed(client, ("DJ Past Slot", "DJ No Slot"))["artists"]
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date()
+    current = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.add(
+            AvailabilitySlot(
+                resource_type="artist",
+                resource_id=artists[0]["id"],
+                starts_at=current - timedelta(minutes=1),
+                ends_at=current + timedelta(hours=1),
+                status="open",
+            )
+        )
+        db.commit()
+    response = client.get(
+        "/compare",
+        params={
+            "target_type": "artist",
+            "ids": ",".join(row["id"] for row in artists),
+            "date": selected.isoformat(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert [row["availability_on_date"] for row in response.json()["columns"]] == [
+        "unknown",
+        "unknown",
+    ]
+
+
+def test_compare_date_is_unknown_for_non_owner_venue_availability(client, SessionLocal):
+    owner = register(client, "compare-date-venue@booker.test", "Площадки")
+    headers = auth_header(owner["token"])
+    org = client.post(
+        "/orgs", json={"name": "Дата площадки", "kind": "venue"}, headers=headers
+    ).json()
+    venue = client.post(
+        "/venues",
+        json={"organization_id": org["id"], "name": "Зал даты", "city": "Москва"},
+        headers=headers,
+    ).json()
+    publication_slot_start = datetime.now(timezone.utc) + timedelta(days=12)
+    assert (
+        client.post(
+            "/slots",
+            json={
+                "resource_type": "hall",
+                "resource_id": venue["hall_id"],
+                "starts_at": publication_slot_start.isoformat(),
+                "ends_at": (publication_slot_start + timedelta(hours=3)).isoformat(),
+            },
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    publish_venue(client, owner, venue["id"])
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=5
+    )
+    day_start, day_end = _compare_msk_day(selected)
+    with SessionLocal() as db:
+        row = db.get(Venue, venue["id"])
+        row.calendar_confirmed_through = day_end + timedelta(days=90)
+        db.add(
+            AvailabilitySlot(
+                resource_type="hall",
+                resource_id=venue["hall_id"],
+                starts_at=day_start,
+                ends_at=day_start + timedelta(hours=3),
+                status="open",
+            )
+        )
+        db.commit()
+
+    params = {"target_type": "venue", "ids": f"{venue['id']},missing", "date": selected.isoformat()}
+    # Missing or hidden entries still fail closed as a whole; no date facts leak.
+    missing = client.get("/compare", params=params)
+    assert missing.status_code == 404
+    assert set(missing.json()) == {"detail"}
+    params["ids"] = (
+        f"{venue['id']},{_seed(client, ('DJ Date Other', 'DJ Date Final'))['artists'][0]['id']}"
+    )
+    mixed = client.get("/compare", params=params)
+    assert mixed.status_code == 404 and set(mixed.json()) == {"detail"}
+
+    # Compare is same-kind; use a second published venue for the actual venue result.
+    second = client.post(
+        "/venues",
+        json={"organization_id": org["id"], "name": "Зал даты 2", "city": "Москва"},
+        headers=headers,
+    ).json()
+    assert (
+        client.post(
+            "/slots",
+            json={
+                "resource_type": "hall",
+                "resource_id": second["hall_id"],
+                "starts_at": publication_slot_start.isoformat(),
+                "ends_at": (publication_slot_start + timedelta(hours=3)).isoformat(),
+            },
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    publish_venue(client, owner, second["id"])
+    params["ids"] = f"{venue['id']},{second['id']}"
+    with SessionLocal() as db:
+        second_row = db.get(Venue, second["id"])
+        second_row.calendar_confirmed_through = day_end + timedelta(days=90)
+        db.add(
+            AvailabilitySlot(
+                resource_type="hall",
+                resource_id=second["hall_id"],
+                starts_at=day_start,
+                ends_at=day_start + timedelta(hours=3),
+                status="open",
+            )
+        )
+        db.commit()
+    owner_result = client.get("/compare", params=params)
+    assert owner_result.status_code == 200, owner_result.text
+    assert [row["availability_on_date"] for row in owner_result.json()["columns"]] == [
+        "published_open",
+        "published_open",
+    ]
+
+    with SessionLocal() as db:
+        db.get(Venue, venue["id"]).listing_origin = "open_data"
+        db.get(Venue, venue["id"]).availability_mode = "research"
+        db.commit()
+    result = client.get("/compare", params=params)
+    assert result.status_code == 200, result.text
+    assert [row["availability_on_date"] for row in result.json()["columns"]] == [
+        "unknown",
+        "published_open",
+    ]
+    with SessionLocal() as db:
+        db.get(Venue, second["id"]).publication_enabled = False
+        db.commit()
+    hidden = client.get("/compare", params=params)
+    assert hidden.status_code == 404
+    assert set(hidden.json()) == {"detail"}
+    assert "availability_on_date" not in hidden.text and "published_open" not in hidden.text
+
+
+def test_compare_date_does_not_expire_or_expose_expired_hold(client, SessionLocal):
+    from tests.test_offers import ack_both, setup_negotiation
+
+    ctx = setup_negotiation(client)
+    ack_both(client, ctx)
+    held = client.post(
+        f"/bookings/{ctx['booking_id']}/hold",
+        headers=auth_header(ctx["customer"]["token"]),
+    )
+    assert held.status_code == 200, held.text
+    held_slot_id = ctx["slot"]["id"]
+    with SessionLocal() as db:
+        selected = (
+            db.get(AvailabilitySlot, held_slot_id)
+            .starts_at.astimezone(ZoneInfo("Europe/Moscow"))
+            .date()
+        )
+    extra = _seed(client, ("DJ Date Open One", "DJ Date Open Two"))["artists"]
+    day_start, _ = _compare_msk_day(selected)
+    with SessionLocal() as db:
+        active_hold = db.query(BookingHold).filter_by(booking_id=ctx["booking_id"]).one()
+        active_hold.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        for artist in extra:
+            db.add(
+                AvailabilitySlot(
+                    resource_type="artist",
+                    resource_id=artist["id"],
+                    starts_at=day_start + timedelta(hours=8),
+                    ends_at=day_start + timedelta(hours=10),
+                    status="open",
+                )
+            )
+        db.commit()
+
+    response = client.get(
+        "/compare",
+        params={
+            "target_type": "artist",
+            "ids": ",".join([ctx["artist"]["id"], *(row["id"] for row in extra)]),
+            "date": selected.isoformat(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    states = {row["id"]: row["availability_on_date"] for row in response.json()["columns"]}
+    assert states[ctx["artist"]["id"]] == "unknown"
+    assert all(states[row["id"]] == "published_open" for row in extra)
+    with SessionLocal() as db:
+        hold = db.query(BookingHold).filter_by(booking_id=ctx["booking_id"]).one()
+        booking = db.get(Booking, ctx["booking_id"])
+        assert hold.status == "active"
+        assert hold.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)
+        assert db.get(AvailabilitySlot, held_slot_id).status == "held"
+        assert booking.status != "Cancelled"

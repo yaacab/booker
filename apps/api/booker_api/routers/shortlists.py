@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
+from datetime import date as calendar_date
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from booker_api.calendar import open_slots_unmasked, ranges_overlap
 from booker_api.db import get_db
 from booker_api.models import (
     Artist,
     ArtistTariff,
+    AvailabilitySlot,
     Favorite,
     SharedShortlist,
     SharedShortlistItem,
@@ -26,11 +30,12 @@ from booker_api.models import (
 from booker_api.publication_eligibility import target_is_public
 from booker_api.review_facts import org_reputation
 from booker_api.routers.catalog import _parse_rider, _rider_formats, _rider_travel_ok
-from booker_api.security import audit, aware, current_user, require_org_writer
+from booker_api.security import audit, aware, current_user, now, require_org_writer
 
 router = APIRouter(tags=["shortlists"])
 
 ALLOWED_TYPES = frozenset({"artist", "venue"})
+MSK = ZoneInfo("Europe/Moscow")
 
 
 class ShortlistCreateIn(BaseModel):
@@ -238,10 +243,90 @@ def _artist_compare_details(raw: str | None) -> dict:
     return {"formats": _rider_formats(rider), "travel_ok": _rider_travel_ok(travel)}
 
 
+def _compare_day(
+    value: str | None,
+) -> tuple[calendar_date | None, datetime | None, datetime | None]:
+    if value is None:
+        return None, None, None
+    try:
+        selected = calendar_date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(400, "date: ожидается дата YYYY-MM-DD") from exc
+    if selected.isoformat() != value:
+        raise HTTPException(400, "date: ожидается дата YYYY-MM-DD")
+    if selected < now().astimezone(MSK).date():
+        raise HTTPException(400, "date: нельзя выбрать прошедший день")
+    start = datetime.combine(selected, time.min, tzinfo=MSK).astimezone(timezone.utc)
+    return selected, start, start + timedelta(days=1)
+
+
+def _compare_date_availability(
+    db: Session,
+    target_type: str,
+    entities: list[Artist | Venue],
+    resources_by_entity: dict[str, list[str]],
+    day_start: datetime,
+    day_end: datetime,
+) -> dict[str, str]:
+    """Return only a conservative public signal; never expose slots or blocking reasons."""
+    current = now()
+    available_resources: dict[str, str] = {}
+    unknown = {entity.id: "unknown" for entity in entities}
+    for entity in entities:
+        through = getattr(entity, "calendar_confirmed_through", None)
+        if not through or aware(through) < day_end:
+            continue
+        if target_type == "venue" and (
+            getattr(entity, "listing_origin", None) != "owner"
+            or getattr(entity, "availability_mode", None) != "owner"
+        ):
+            continue
+        for resource_id in resources_by_entity.get(entity.id, []):
+            available_resources[resource_id] = entity.id
+    if not available_resources:
+        return unknown
+
+    resource_type = "artist" if target_type == "artist" else "hall"
+    slots = (
+        db.query(AvailabilitySlot)
+        .filter(
+            AvailabilitySlot.resource_type == resource_type,
+            AvailabilitySlot.resource_id.in_(available_resources),
+            AvailabilitySlot.status.in_(("open", "busy", "held", "confirmed")),
+        )
+        .all()
+    )
+    grouped: dict[str, list[AvailabilitySlot]] = {}
+    for slot in slots:
+        grouped.setdefault(slot.resource_id, []).append(slot)
+
+    result = dict(unknown)
+    for resource_id, entity_id in available_resources.items():
+        peers = grouped.get(resource_id, [])
+        candidates = [
+            slot
+            for slot in open_slots_unmasked(peers, day_start=day_start, day_end=day_end)
+            if aware(slot.starts_at) > current
+        ]
+        if any(
+            not any(
+                ranges_overlap(
+                    candidate.starts_at, candidate.ends_at, blocker.starts_at, blocker.ends_at
+                )
+                for blocker in peers
+                if blocker.status in {"held", "confirmed"}
+            )
+            for candidate in candidates
+        ):
+            result[entity_id] = "published_open"
+    return result
+
+
 @router.get("/compare")
 def compare_candidates(
     target_type: str = Query(...),
     ids: str = Query(..., description="Comma-separated 2–4 ids"),
+    date: str | None = Query(default=None, description="Explicit Moscow calendar date, YYYY-MM-DD"),
     db: Session = Depends(get_db),
 ):
     normalized = target_type.strip().lower()
@@ -252,15 +337,20 @@ def compare_candidates(
         raise HTTPException(400, "Нужно 2–4 id")
     if len(set(id_list)) != len(id_list):
         raise HTTPException(400, "Дубликаты id")
+    selected_date, day_start, day_end = _compare_day(date)
 
     columns: list[dict] = []
     organizations: dict[str, str] = {}
+    entities: list[Artist | Venue] = []
+    resources_by_entity: dict[str, list[str]] = {}
     if normalized == "artist":
         detail_fields = ["formats", "travel_ok", "review_count"]
         for aid in id_list:
             artist = db.get(Artist, aid)
             if not artist or not target_is_public(db, "artist", aid):
                 raise HTTPException(404, f"Артист {aid} не найден")
+            entities.append(artist)
+            resources_by_entity[aid] = [artist.id]
             organizations[aid] = artist.organization_id
             columns.append(
                 {
@@ -280,6 +370,8 @@ def compare_candidates(
             if not venue or not target_is_public(db, "venue", vid):
                 raise HTTPException(404, f"Площадка {vid} не найдена")
             halls = db.query(VenueHall).filter(VenueHall.venue_id == venue.id).all()
+            entities.append(venue)
+            resources_by_entity[vid] = [hall.id for hall in halls]
             max_cap = max([h.capacity for h in halls], default=venue.capacity)
             organizations[vid] = venue.organization_id
             columns.append(
@@ -319,7 +411,7 @@ def compare_candidates(
         )
 
     fields = ["name", "city", "category", "verified", "capacity", "honorarium_hint"]
-    return {
+    result = {
         "target_type": normalized,
         "fields": fields,
         "detail_fields": detail_fields,
@@ -329,3 +421,12 @@ def compare_candidates(
             "по минимальному тарифу. Итоговая стоимость зависит от условий события."
         ),
     }
+    if selected_date is not None:
+        availability = _compare_date_availability(
+            db, normalized, entities, resources_by_entity, day_start, day_end
+        )
+        for column in columns:
+            column["availability_on_date"] = availability[column["id"]]
+        result["detail_fields"].append("availability_on_date")
+        result["availability_date"] = selected_date.isoformat()
+    return result
