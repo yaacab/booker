@@ -51,12 +51,12 @@ export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onS
           <header><h2>{selected.event_title}</h2><span className={`chip ${requestGroup(selected) === "new" ? "live" : requestGroup(selected) === "archive" ? "bad" : "ok"}`}>{requestGroup(selected) === "new" ? "Новая" : STATUS_LABEL[selected.status] || selected.status}</span></header>
           <p className="request-detail-date"><CabinetIcon name="calendar" />{formatWhen(selected.event_date)}</p>
           <dl className="request-detail-facts">
-            <div><dt>Заказчик</dt><dd>{selected.customer_name || "—"}</dd></div>
-            <div><dt>Город</dt><dd>{selected.event_city || "—"}</dd></div>
-            <div><dt>Гостей</dt><dd>{selected.guest_count ?? "—"}</dd></div>
-            <div><dt>Бюджет заказчика</dt><dd>{selected.budget_rub ? `до ${money(selected.budget_rub)}` : "не указан"}</dd></div>
+            <div><dt>Заказчик</dt><dd>{selected.customer_name || "Не передано"}</dd></div>
+            <div><dt>Город</dt><dd>{selected.event_city || "Не передано"}</dd></div>
+            <div><dt>Гостей</dt><dd>{selected.guest_count ?? "Не передано"}</dd></div>
+            <div><dt>Общий бюджет события (ориентир)</dt><dd>{selected.budget_rub === undefined ? "Не передано" : selected.budget_rub === null ? "Не указан" : `до ${money(selected.budget_rub)}`}</dd></div>
             {selected.brief?.hall ? <div><dt>Зал</dt><dd>{selected.brief.hall}</dd></div> : null}
-            <div><dt>Райдер</dt><dd>{selected.brief?.rider?.length ? selected.brief.rider.join(", ") : "без особых требований"}</dd></div>
+            <div><dt>Райдер</dt><dd>{selected.brief?.rider ? (selected.brief.rider.length ? selected.brief.rider.join(", ") : "Требования не указаны") : "Сведения о райдере не переданы"}</dd></div>
             {selected.brief?.wishes ? <div><dt>Пожелания</dt><dd>{selected.brief.wishes}</dd></div> : null}
             <div><dt>Ваш тариф в каталоге</dt><dd>{selected.honorarium_rub ? money(selected.honorarium_rub) : "не задан"}</dd></div>
             <div><dt>Статус заявки</dt><dd>{STATUS_LABEL[selected.status] || selected.status}</dd></div>
@@ -71,7 +71,7 @@ export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onS
                 const overBudget = valid && !!selected.budget_rub && amount > selected.budget_rub;
                 return <form className="request-offer-form" onSubmit={(e) => { e.preventDefault(); if (valid) onSendOffer(selected, amount); }}>
                   <label>Сумма вашего предложения, ₽<input inputMode="numeric" type="number" min={1} step={1} required value={raw} onChange={(e) => setAmounts((m) => ({ ...m, [selected.id]: e.target.value }))} aria-describedby={`${detailId}-offer-hint`} /></label>
-                  <p id={`${detailId}-offer-hint`} className="timeline">{!valid && raw !== "" ? "Сумма должна быть больше нуля." : overBudget ? `Выше бюджета заказчика (до ${money(selected.budget_rub!)}) — объясните в сообщении, что входит в цену.` : "Комиссию платформы и итог для заказчика посчитает сервер: первая сделка заказчика — без комиссии."}</p>
+                  <p id={`${detailId}-offer-hint`} className="timeline">{!valid && raw !== "" ? "Сумма должна быть больше нуля." : overBudget ? `Выше общего бюджета события (до ${money(selected.budget_rub!)}) — объясните в сообщении, что входит в цену.` : "Комиссию платформы и итог для заказчика посчитает сервер: первая сделка заказчика — без комиссии."}</p>
                   {offerError?.requestId === selected.id && <p role="alert">{offerError.message}</p>}
                   <button type="submit" disabled={!valid || offerBusy === selected.id}>{offerBusy === selected.id ? "Отправляем…" : "Создать предложение"}<CabinetIcon name="arrow" /></button>
                 </form>;
