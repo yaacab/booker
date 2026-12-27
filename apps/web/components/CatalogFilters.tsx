@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { MOSCOW_DISTRICTS, MOSCOW_METRO } from "@/lib/moscowDistricts";
 import { CATEGORY, categoryLabel } from "@/lib/copy";
 import { apiBase, trackClientEvent } from "@/lib/api";
@@ -176,7 +175,8 @@ export function CatalogFilters(props: CatalogFilterValues) {
             </fieldset>
           </>}
           <button type="submit" className="catalog-apply-filters">Показать варианты</button>
-          <Link className="catalog-reset-filters" href={`/search?${reset.toString()}`}><span aria-hidden="true">↺</span> Сбросить фильтры</Link>
+          {/* Use a document navigation, as the GET filter form does, so stale router state cannot retain old filters. */}
+          <a className="catalog-reset-filters" href={`/search?${reset.toString()}`}><span aria-hidden="true">↺</span> Сбросить фильтры</a>
           <p className="timeline catalog-filter-note">Доступность и условия подтверждаются перед бронированием.</p>
         </form>
       </div>

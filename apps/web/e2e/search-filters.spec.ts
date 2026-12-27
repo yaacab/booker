@@ -72,6 +72,39 @@ test.describe("Public search", () => {
     }
   });
 
+  test("service reset from a deep link is a document navigation with event context", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const date = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+    await page.goto(`/search?kind=service&city=Москва&category=dj&date=${date}&budget_max=75000&event=synthetic-event&requirement=synthetic-requirement`);
+    await expect(page.locator(".catalog-count")).toContainText("0 вариантов");
+    const toggle = page.locator(".catalog-filters .filter-toggle");
+    // Confirm the client is hydrated, so an unhydrated Link cannot accidentally
+    // satisfy the native navigation guarantee.
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const reset = page.getByRole("link", { name: "Сбросить фильтры" });
+    const target = (url: URL) => url.pathname === "/search"
+      && url.searchParams.get("kind") === "service"
+      && url.searchParams.get("city") === "Москва"
+      && url.searchParams.get("date") === date
+      && url.searchParams.get("event") === "synthetic-event"
+      && url.searchParams.get("requirement") === "synthetic-requirement"
+      && !url.searchParams.has("category") && !url.searchParams.has("budget_max");
+    expect(target(new URL((await reset.getAttribute("href"))!, page.url()))).toBe(true);
+    await reset.focus();
+    await Promise.all([
+      page.waitForRequest(request => request.isNavigationRequest() && target(new URL(request.url())), { timeout: 5000 }),
+      reset.press("Enter"),
+    ]);
+    await expect(page).toHaveURL(target);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("spinbutton", { name: "Бюджет до, ₽" })).toHaveValue("");
+    await expect(page.getByRole("radio", { name: "Все категории" })).toBeChecked();
+    await expect(page.getByTestId("public-services-grid").getByRole("link", { name: "Открыть профиль: DJ Nova" })).toBeVisible();
+  });
+
   test("E03: synthetic venue slots never claim confirmed availability", async ({ page }) => {
     await page.goto("/search?city=Москва&kind=venue");
     await expect(page.getByRole("heading", { name: "Площадки подключаются" })).toBeVisible();
