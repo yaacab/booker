@@ -132,12 +132,15 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   }, [path]);
 
   useEffect(() => {
-    let title = tabTitle(path);
-    if (path.startsWith("/search")) {
-      const city = new URLSearchParams(window.location.search).get("city");
-      title = city ? `Каталог — ${city} · Букер` : title;
+    // Message routes have exact role-specific server metadata; let Next own their title.
+    if (!/^\/cabinet\/(customer|performer|venue)\/messages\/?$/.test(path)) {
+      let title = tabTitle(path);
+      if (path.startsWith("/search")) {
+        const city = new URLSearchParams(window.location.search).get("city");
+        title = city ? `Каталог — ${city} · Букер` : title;
+      }
+      document.title = title;
     }
-    document.title = title;
     if (getToken()) {
       trackClientEvent("page.view", { path });
     }

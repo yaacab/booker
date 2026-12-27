@@ -9,7 +9,8 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
   expect(new URL(baseURL!).hostname).toBe("127.0.0.1");
   for (const [role, account, width] of [
     ["performer", "artist", 1440], ["performer", "artist", 390],
-    ["customer", "customer", 390], ["venue", "venue", 390],
+    ["customer", "customer", 1440], ["customer", "customer", 390],
+    ["venue", "venue", 1440], ["venue", "venue", 390],
   ] as const) {
     const session = await login(request, DEMO_ACCOUNTS[account]);
     const org = (await fetchMe(request, session.token)).organizations.find(o => o.kind === account)!;
@@ -17,6 +18,7 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
     const expected = await getJson<{ items: { event_title: string; deal_path: string }[] }>(request, "/messages/inbox", session.token, org.id);
     const backHref = `/cabinet/${role}`;
     const path = backHref + "/messages";
+    const expectedTitle = role === "performer" ? "Сообщения исполнителя" : role === "venue" ? "Сообщения площадки" : "Сообщения";
     const context = await browser.newContext({ baseURL, viewport: { width, height: width === 390 ? 844 : 900 },
       serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
     try {
@@ -24,7 +26,26 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
         const u = new URL(route.request().url());
         return u.origin === new URL(API_BASE).origin || u.origin === new URL(baseURL!).origin ? route.continue() : route.abort();
       });
+      // Record actual title mutations from the first parsed document, before client effects.
+      await context.addInitScript(() => {
+        const titles: string[] = [];
+        (window as Window & { messageTitleHistory?: string[] }).messageTitleHistory = titles;
+        const record = () => {
+          const title = document.title;
+          if (title && titles[titles.length - 1] !== title) titles.push(title);
+        };
+        new MutationObserver(record).observe(document, { subtree: true, childList: true, characterData: true });
+        record();
+      });
       const page = await context.newPage();
+      const expectStableTitle = async (phase: string) => {
+        await expect(page).toHaveTitle(expectedTitle);
+        const history = await page.evaluate(() => (window as Window & { messageTitleHistory?: string[] }).messageTitleHistory ?? []);
+        console.log(JSON.stringify({ role, width, phase, titleHistory: history }));
+        expect.soft(history, `${role} ${width} ${phase} title transitions`).toContain(expectedTitle);
+        expect.soft(history, `${role} ${width} ${phase} incorrect cabinet title`).not.toContain("Сделки · Букер");
+        expect.soft(history.slice(history.indexOf(expectedTitle)), `${role} ${width} ${phase} title must stay stable`).toEqual([expectedTitle]);
+      };
       const pageErrors: string[] = [], hydrationErrors: string[] = [], inboxReads: (string | undefined)[] = [];
       page.on("pageerror", error => pageErrors.push(error.message));
       page.on("console", msg => {
@@ -38,6 +59,7 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
         if (reload) await page.reload(); else await page.goto(path);
         await expect(main.getByRole("link", { name: "Войти", exact: true })).toHaveAttribute("href", `/login?next=${encodeURIComponent(backHref)}`);
         await page.waitForTimeout(350);
+        await expectStableTitle(`guest reload=${reload}`);
         expect.soft(pageErrors, `${role} ${width} guest reload=${reload}`).toEqual([]);
         expect.soft(hydrationErrors, `${role} ${width} guest reload=${reload}`).toEqual([]);
       }
@@ -58,6 +80,7 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
         await page.waitForTimeout(350);
         const messages = { role, width, reload, items: expected.items.length, pageErrors, hydrationErrors, inboxReads: inboxReads.length };
         console.log(JSON.stringify(messages));
+        await expectStableTitle(`authenticated reload=${reload}`);
         expect.soft(pageErrors, `${role} ${width} authenticated reload=${reload}`).toEqual([]);
         expect.soft(hydrationErrors, `${role} ${width} authenticated reload=${reload}`).toEqual([]);
       }
@@ -70,6 +93,7 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
       await page.reload();
       await expect(main.getByRole("link", { name: "Войти", exact: true })).toHaveAttribute("href", `/login?next=${encodeURIComponent(backHref)}`);
       await page.waitForTimeout(350);
+      await expectStableTitle("signed-out reload");
       expect(inboxReads.length).toBe(lastReadCount);
       expect.soft(pageErrors).toEqual([]);
       expect.soft(hydrationErrors).toEqual([]);
