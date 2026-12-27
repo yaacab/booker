@@ -1,0 +1,77 @@
+import { expect, test } from "@playwright/test";
+import { injectSession, seedRequestAwaitingOffer } from "./helpers";
+
+test("performer requests header leaves scrolled headings and offer controls readable on mobile", async ({ browser, request, baseURL }, info) => {
+  test.setTimeout(180_000);
+  const seed = await seedRequestAwaitingOffer(request);
+  for (const viewport of [{width:390,height:844}, {width:320,height:568}, {width:720,height:450}, {width:1440,height:900}]) {
+    const context = await browser.newContext({baseURL, viewport, reducedMotion:"reduce"});
+    try {
+      const page = await context.newPage();
+      let mutations = 0;
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (!["127.0.0.1", "localhost"].includes(url.hostname) && url.protocol !== "data:") return route.abort();
+        if (!["GET","OPTIONS"].includes(route.request().method()) && /^\/(events|bookings|requests|slots)(\/|$)/.test(url.pathname)) {
+          mutations++;
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await injectSession(page,seed.ownerToken,seed.artistOrgId);
+      await page.goto("/cabinet/performer/requests");
+      const main = page.locator('main[data-cabinet="performer"][data-cabinet-section="requests"]');
+      const detail = main.getByTestId("performer-requests-inbox");
+      const heading = detail.getByRole("heading",{name:seed.eventTitle});
+      await expect(heading).toBeVisible({timeout:20000});
+      await page.evaluate(() => document.fonts.ready);
+      const selected = main.getByRole("list",{name:"Выбор заявки"}).getByRole("button",{name:new RegExp(seed.eventTitle)});
+      await expect(selected).toHaveAttribute("aria-pressed","true");
+      const mobile = viewport.width <= 767;
+      // Place real first heading text beneath the transparent header's former band.
+      await heading.evaluate(el => window.scrollTo({top:scrollY+el.getBoundingClientRect().top-24,behavior:"instant"}));
+      const geometry = await heading.evaluate(el => {
+        const header = document.querySelector("header.top")!;
+        const rr = document.createRange(); rr.selectNodeContents(el);
+        const first = [...rr.getClientRects()].find(r => r.width > 0 && r.height > 0)!;
+        const x=first.left+Math.min(8,first.width/2), y=first.top+first.height/2;
+        const hit=document.elementFromPoint(x,y);
+        return {position:getComputedStyle(header).position,headerBottom:header.getBoundingClientRect().bottom,
+          textTop:first.top,x,y,scrollY,scrollWidth:document.documentElement.scrollWidth,
+          headingHit:hit===el||el.contains(hit),headerHit:header.contains(hit),hit:hit?.className};
+      });
+      console.log(JSON.stringify({viewport,geometry}));
+      await page.screenshot({path:info.outputPath(`heading-${viewport.width}.png`)});
+      expect.soft(geometry.scrollWidth).toBe(viewport.width);
+      if (mobile) {
+        expect.soft(geometry.scrollY).toBeGreaterThan(0);
+        expect.soft(geometry.headerBottom).toBeLessThanOrEqual(0);
+        expect.soft(geometry.position).toBe("relative");
+        expect.soft(geometry.y).toBeGreaterThan(0);
+        expect.soft(geometry.y).toBeLessThan(64);
+        expect.soft(geometry.headingHit).toBe(true);
+        expect.soft(geometry.headerHit).toBe(false);
+        await expect(page.getByRole("navigation",{name:"Мобильная навигация"}).locator("a.on")).toHaveText("Заявки");
+      } else {
+        expect.soft(geometry.position).toBe("sticky");
+      }
+
+      const amount=detail.getByRole("spinbutton",{name:/Сумма вашего предложения/});
+      const submit=detail.getByRole("button",{name:"Создать предложение"});
+      await amount.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      await amount.click();
+      await amount.fill("43210");
+      await expect(amount).toBeFocused();
+      await expect(amount).toHaveValue("43210");
+      await expect(submit).toBeEnabled();
+      await page.keyboard.press("Tab");
+      await expect(submit).toBeFocused();
+      await submit.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      await submit.click({trial:true});
+      await page.screenshot({path:info.outputPath(`offer-${viewport.width}.png`)});
+      expect(mutations).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }
+});

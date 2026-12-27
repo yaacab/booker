@@ -95,3 +95,8 @@ body:has(.public-profile-reference) header.top { position: relative; top: auto; 
   body:has(.compare-reference) header.top { position: relative; top: auto; }
   .site-content .public-profile-reference .sticky-cta { bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* Incoming offers: keep the transparent mobile header out of the scrolled request details. */
+@media (max-width: 767px) {
+  body:has(main[data-cabinet="performer"][data-cabinet-section="requests"]) header.top { position: relative; top: auto; }
+}
