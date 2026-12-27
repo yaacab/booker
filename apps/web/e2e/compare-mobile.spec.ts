@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 type Kind = "artist" | "venue";
 
+// Match the isolated local geometry harness; animation timing must not shift scroll coordinates.
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+});
+
 async function openComparison(page: Page, kind: Kind, count: number, unavailable = false) {
   const columns = Array.from({ length: count }, (_, i) => ({
     id: `sample-${i}`,
