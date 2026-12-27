@@ -71,5 +71,6 @@ export default defineConfig(isolated, {
     "performer-requests-header.spec.ts",
     "artist-publication-ready-off.spec.ts",
     "messages-preoffer.spec.ts",
+    "search-nojs-fallback.spec.ts",
   ],
 });
