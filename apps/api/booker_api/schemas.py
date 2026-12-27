@@ -5,6 +5,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StrictBool,
     StrictInt,
     field_validator,
@@ -237,12 +238,16 @@ class TariffIn(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     honorarium_rub: int = Field(ge=1)
     hours: int = Field(default=2, ge=1, le=24)
+    # Validate the versioned object only after scoped writer authorization,
+    # so malformed nested/free-text data never appears in a validation response.
+    public_package: JsonValue = None
 
 
 class TariffPatchIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     honorarium_rub: int | None = Field(default=None, ge=1)
     hours: int | None = Field(default=None, ge=1, le=24)
+    public_package: JsonValue = None
 
 
 class SlotIn(BaseModel):

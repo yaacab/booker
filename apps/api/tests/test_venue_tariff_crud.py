@@ -73,7 +73,7 @@ def test_venue_tariff_patch_delete_maintains_publication_and_existing_offer_snap
     expected = {"id": tariff_id, "title": "Вечер до 23:00", "honorarium_rub": 190000}
     assert patched.json() == expected
     assert expected in _profile(client, venue)["tariffs"]
-    assert expected in _profile(client, venue, owner)["tariffs"]
+    assert {**expected, "public_package": None} in _profile(client, venue, owner)["tariffs"]
 
     deleted = client.delete(path, headers=headers)
     assert deleted.status_code == 204, deleted.text
@@ -121,7 +121,7 @@ def test_venue_tariff_patch_validation_is_atomic(client):
     assert client.patch(path, json={"title": "День"}, headers=headers).status_code == 200
     assert client.patch(path, json={"honorarium_rub": 100000}, headers=headers).status_code == 200
     assert _profile(client, venue, owner)["tariffs"] == [
-        {"id": tariff_id, "title": "День", "honorarium_rub": 100000},
+        {"id": tariff_id, "title": "День", "honorarium_rub": 100000, "public_package": None},
     ]
 
 

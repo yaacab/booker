@@ -71,6 +71,7 @@ from booker_api.security import (
     require_org_owner_or_admin_member,
     require_org_writer,
 )
+from booker_api.tariff_package import PackageRole, read_public_package, serialize_public_package
 from booker_api.vacation import clear_vacation, set_vacation, vacation_status
 from booker_api.venue_catalog import public_disclosure
 
@@ -660,6 +661,61 @@ def create_hall(
     return _hall_item(hall)
 
 
+def _has_tariff_package_writer(db: Session, user: User | None, org_id: str) -> bool:
+    if user is None:
+        return False
+    member = membership(db, user.id, org_id)
+    return member is not None and member.role in {"owner", "admin", "manager"}
+
+
+def _checked_tariff_package(
+    db: Session,
+    user: User,
+    org_id: str,
+    value,
+    *,
+    role: PackageRole,
+    venue_id: str | None = None,
+) -> str | None:
+    # New draft package data does not inherit the legacy platform-admin bypass.
+    if not _has_tariff_package_writer(db, user, org_id):
+        raise HTTPException(403, "Нет права редактировать пакет тарифа")
+    error = "Некорректные данные пакета тарифа"
+    try:
+        encoded = serialize_public_package(value, role=role)
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(422, error) from None
+    if encoded is not None and role == "venue":
+        hall_id = json.loads(encoded).get("venue", {}).get("hall_id")
+        if hall_id is not None and not db.query(VenueHall.id).filter(
+            VenueHall.id == hall_id, VenueHall.venue_id == venue_id
+        ).first():
+            raise HTTPException(422, error)
+    return encoded
+
+
+def _profile_tariff_item(
+    tariff: ArtistTariff | VenueTariff,
+    *,
+    role: PackageRole,
+    package_writer: bool,
+    venue_hall_ids: set[str] | None = None,
+) -> dict:
+    item = {"id": tariff.id, "title": tariff.title, "honorarium_rub": tariff.honorarium_rub}
+    if not package_writer:
+        return item
+    if tariff.public_package_json is None:
+        item["public_package"] = None
+        return item
+    package = read_public_package(tariff.public_package_json, role=role)
+    if package is not None:
+        hall_id = package.get("venue", {}).get("hall_id")
+        if hall_id is None or (venue_hall_ids is not None and hall_id in venue_hall_ids):
+            item["public_package"] = package
+    # Non-null but invalid or stale means unknown. Omit the whole field, not null.
+    return item
+
+
 @router.post("/artists/{artist_id}/tariffs")
 def add_tariff(
     artist_id: str,
@@ -671,11 +727,16 @@ def add_tariff(
     if not artist:
         raise HTTPException(404, "Артист не найден")
     require_org_writer(db, user, artist.organization_id)
+    package = (
+        _checked_tariff_package(db, user, artist.organization_id, body.public_package, role="artist")
+        if "public_package" in body.model_fields_set else None
+    )
     row = ArtistTariff(
         artist_id=artist_id,
         title=body.title.strip(),
         honorarium_rub=body.honorarium_rub,
         hours=body.hours,
+        public_package_json=package,
     )
     db.add(row)
     db.commit()
@@ -700,12 +761,20 @@ def patch_artist_tariff(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Нет полей для обновления")
+    if "public_package" in patch:
+        package = _checked_tariff_package(
+            db, user, artist.organization_id, patch["public_package"], role="artist"
+        )
+        if any(key in patch and patch[key] is None for key in ("title", "honorarium_rub", "hours")):
+            raise HTTPException(422, "Некорректные данные тарифа")
     if "title" in patch:
         row.title = patch["title"].strip()
     if "honorarium_rub" in patch:
         row.honorarium_rub = patch["honorarium_rub"]
     if "hours" in patch:
         row.hours = patch["hours"]
+    if "public_package" in patch:
+        row.public_package_json = package
     db.commit()
     return {
         "id": row.id,
@@ -745,7 +814,16 @@ def add_venue_tariff(
     if not venue:
         raise HTTPException(404, "Площадка не найдена")
     require_org_writer(db, user, venue.organization_id)
-    row = VenueTariff(venue_id=venue_id, title=body.title.strip(), honorarium_rub=body.honorarium_rub)
+    package = (
+        _checked_tariff_package(
+            db, user, venue.organization_id, body.public_package, role="venue", venue_id=venue_id,
+        )
+        if "public_package" in body.model_fields_set else None
+    )
+    row = VenueTariff(
+        venue_id=venue_id, title=body.title.strip(), honorarium_rub=body.honorarium_rub,
+        public_package_json=package,
+    )
     db.add(row)
     db.commit()
     return {"id": row.id}
@@ -768,8 +846,12 @@ def patch_venue_tariff(
         raise HTTPException(404, "Тариф не найден")
     if not body:
         raise HTTPException(400, "Нет полей для обновления")
-    if body.keys() - {"title", "honorarium_rub"}:
-        raise HTTPException(422, "Допустимы только title и honorarium_rub")
+    if body.keys() - {"title", "honorarium_rub", "public_package"}:
+        raise HTTPException(422, "Допустимы только title, honorarium_rub и public_package")
+    if "public_package" in body:
+        package = _checked_tariff_package(
+            db, user, venue.organization_id, body["public_package"], role="venue", venue_id=venue_id,
+        )
     if "title" in body:
         title = body["title"]
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > 255:
@@ -783,6 +865,8 @@ def patch_venue_tariff(
         row.title = body["title"].strip()
     if "honorarium_rub" in body:
         row.honorarium_rub = body["honorarium_rub"]
+    if "public_package" in body:
+        row.public_package_json = package
     db.commit()
     return {"id": row.id, "title": row.title, "honorarium_rub": row.honorarium_rub}
 
@@ -1749,6 +1833,7 @@ def list_investor_demo_venues(
 def get_venue(
     venue_id: str,
     request: FastAPIRequest,
+    response: Response,
     user: User | None = Depends(_optional_user),
     db: Session = Depends(get_db),
 ):
@@ -1760,6 +1845,11 @@ def get_venue(
         raise HTTPException(404, "Площадка не найдена")
     halls = db.query(VenueHall).filter(VenueHall.venue_id == venue.id).all()
     tariffs = db.query(VenueTariff).filter(VenueTariff.venue_id == venue.id).all()
+    package_writer = can_view_private and _has_tariff_package_writer(db, user, venue.organization_id)
+    response.headers["Vary"] = "Authorization"
+    if package_writer:
+        response.headers["Cache-Control"] = "private, no-store"
+    hall_ids = {hall.id for hall in halls}
     photos = (
         _private_venue_photos(db, venue.id)
         if can_view_private
@@ -1807,7 +1897,12 @@ def get_venue(
                 else None
             ),
         ),
-        "tariffs": [{"id": t.id, "title": t.title, "honorarium_rub": t.honorarium_rub} for t in tariffs],
+        "tariffs": [
+            _profile_tariff_item(
+                t, role="venue", package_writer=package_writer, venue_hall_ids=hall_ids,
+            )
+            for t in tariffs
+        ],
         "photos": photos,
         "halls": [_hall_item(h) for h in halls],
         "slots": slots,
@@ -1834,6 +1929,7 @@ def get_venue(
 def get_artist(
     artist_id: str,
     request: FastAPIRequest,
+    response: Response,
     user: User | None = Depends(_optional_user),
     db: Session = Depends(get_db),
 ):
@@ -1855,6 +1951,10 @@ def get_artist(
         .all()
     )
     tariffs = db.query(ArtistTariff).filter(ArtistTariff.artist_id == artist.id).all()
+    package_writer = can_view_private and _has_tariff_package_writer(db, user, artist.organization_id)
+    response.headers["Vary"] = "Authorization"
+    if package_writer:
+        response.headers["Cache-Control"] = "private, no-store"
     try:
         rider = json.loads(artist.rider_json or "{}")
         if not isinstance(rider, dict):
@@ -1876,7 +1976,9 @@ def get_artist(
             "response": "в пилоте обычно за пару часов",
             **_reputation_facts(db, artist.organization_id),
         },
-        "tariffs": [{"id": t.id, "title": t.title, "honorarium_rub": t.honorarium_rub} for t in tariffs],
+        "tariffs": [
+            _profile_tariff_item(t, role="artist", package_writer=package_writer) for t in tariffs
+        ],
         "slots": [
             _slot_item(s)
             for s in slots
