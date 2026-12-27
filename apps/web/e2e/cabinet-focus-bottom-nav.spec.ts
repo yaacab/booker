@@ -4,9 +4,9 @@ import {DEMO_ACCOUNTS,login,fetchMe,injectSession} from "./helpers";
 test("keyboard focus stays above mobile navigation across all three cabinets",async({browser,request,baseURL},info)=>{
   test.setTimeout(180_000);
   const roles=[
-    {kind:"venue",route:"/cabinet/venue",email:DEMO_ACCOUNTS.venue,primary:"Управлять залами",href:"/cabinet/venue/halls"},
-    {kind:"customer",route:"/cabinet/customer",email:DEMO_ACCOUNTS.customer,primary:"Найти артиста",href:"/search?kind=artist"},
-    {kind:"artist",route:"/cabinet/performer",email:DEMO_ACCOUNTS.artist,primary:"Подобрать выступления",href:"/briefs"},
+    {kind:"venue",route:"/cabinet/venue",email:DEMO_ACCOUNTS.venue,primary:"Открыть заявки",href:"/cabinet/venue/requests"},
+    {kind:"customer",route:"/cabinet/customer",email:DEMO_ACCOUNTS.customer,primary:"Создать событие",href:"/events/new"},
+    {kind:"artist",route:"/cabinet/performer",email:DEMO_ACCOUNTS.artist,primary:"Открыть заявки",href:"/cabinet/performer/requests"},
   ];
   for(const role of roles){
     const auth=await login(request,role.email),me=await fetchMe(request,auth.token);
