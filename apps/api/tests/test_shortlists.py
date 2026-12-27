@@ -1122,3 +1122,172 @@ def test_compare_interval_requires_confirmed_whole_candidate_horizon(client, Ses
     assert [c["availability_on_interval"] for c in response.json()["columns"]] == [
         "published_open", "unknown",
     ]
+
+
+def test_compare_guest_count_same_hall_context_and_legacy(client, SessionLocal):
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.orm import Session
+
+    owner = register(client, "compare-guest-venue@booker.test", "Guest test")
+    headers = auth_header(owner["token"])
+    org = client.post("/orgs", json={"name": "Guest test", "kind": "venue"}, headers=headers).json()
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=5
+    )
+    start, _ = _compare_msk_day(selected)
+    start += timedelta(hours=2)
+    end = start + timedelta(hours=2)
+    venues = []
+    hall_ids = []
+    for first_capacity, second_capacity in ((120, 50), (90, 90), (120, 50)):
+        venue = client.post("/venues", headers=headers, json={
+            "organization_id": org["id"], "name": f"Guest venue {len(venues)}",
+            "capacity": first_capacity,
+        }).json()
+        extra = client.post(f"/venues/{venue['id']}/halls", headers=headers, json={
+            "name": "Second hall", "capacity": second_capacity,
+        })
+        assert extra.status_code == 200, extra.text
+        both = [venue["hall_id"], extra.json()["id"]]
+        for hall in both:
+            slot = client.post("/slots", headers=headers, json={
+                "resource_type": "hall", "resource_id": hall,
+                "starts_at": (start + timedelta(days=7)).isoformat(),
+                "ends_at": (end + timedelta(days=7)).isoformat(),
+            })
+            assert slot.status_code == 200, slot.text
+        publish_venue(client, owner, venue["id"])
+        venues.append(venue["id"])
+        hall_ids.append(both)
+
+    expected_loaded = set()
+    with SessionLocal() as db:
+        # Legacy venue total must never be used as guest capacity evidence.
+        db.get(Venue, venues[1]).capacity = 1000
+        for index, pair in enumerate(hall_ids):
+            for hall in pair:
+                slot = AvailabilitySlot(
+                    resource_type="hall", resource_id=hall,
+                    starts_at=start, ends_at=end, status="open",
+                )
+                db.add(slot)
+                db.flush()
+                if index in (0, 2) and hall == pair[0]:
+                    expected_loaded.add(slot.id)
+                for day in range(30):
+                    old = start - timedelta(days=100 + day)
+                    db.add(AvailabilitySlot(
+                        resource_type="hall", resource_id=hall,
+                        starts_at=old, ends_at=old + timedelta(hours=1), status="busy",
+                    ))
+        for hall in (hall_ids[0][0], hall_ids[2][1]):
+            blocker = AvailabilitySlot(
+                resource_type="hall", resource_id=hall,
+                starts_at=start, ends_at=end, status="held",
+            )
+            db.add(blocker)
+            db.flush()
+            if hall == hall_ids[0][0]:
+                expected_loaded.add(blocker.id)
+        db.commit()
+
+    params = {"target_type": "venue", "ids": ",".join(venues)}
+    legacy = client.get("/compare", params=params).json()
+    assert "guest_count" not in legacy and "guest_fit" not in legacy["detail_fields"]
+    assert [c["capacity"] for c in legacy["columns"]] == [120, 90, 120]
+    loaded = []
+
+    def on_load(row, _context):
+        loaded.append(row.id)
+
+    event.listen(AvailabilitySlot, "load", on_load)
+    try:
+        count = client.get("/compare", params={**params, "guest_count": "120"})
+    finally:
+        event.remove(AvailabilitySlot, "load", on_load)
+    assert loaded == []
+    assert count.status_code == 200, count.text
+    body = count.json()
+    assert body["guest_count"] == 120 and body["detail_fields"][-1] == "guest_fit"
+    assert [c["guest_fit"] for c in body["columns"]] == ["recorded_fit", "unknown", "recorded_fit"]
+    assert "availability_date" not in body
+    assert [{k: v for k, v in c.items() if k != "guest_fit"} for c in body["columns"]] == legacy["columns"]
+
+    day_params = {**params, "date": selected.isoformat()}
+    interval_params = {**day_params, "starts_at": start.isoformat(), "ends_at": end.isoformat()}
+    day = client.get("/compare", params=day_params).json()
+    assert [c["availability_on_date"] for c in day["columns"]] == ["published_open"] * 3
+    interval = client.get("/compare", params=interval_params).json()
+    assert [c["availability_on_interval"] for c in interval["columns"]] == ["published_open"] * 3
+    pg_sql = []
+
+    def on_query(state):
+        if state.is_select and "compare_open_candidates" in str(state.statement):
+            pg_sql.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    for context in (day_params, interval_params):
+        loaded.clear()
+        pg_sql.clear()
+        event.listen(AvailabilitySlot, "load", on_load)
+        event.listen(Session, "do_orm_execute", on_query)
+        try:
+            combined = client.get("/compare", params={**context, "guest_count": "120"})
+        finally:
+            event.remove(AvailabilitySlot, "load", on_load)
+            event.remove(Session, "do_orm_execute", on_query)
+        assert combined.status_code == 200, combined.text
+        data = combined.json()
+        assert data["guest_count"] == 120 and data["availability_date"] == selected.isoformat()
+        assert data["detail_fields"][-1] == "guest_fit"
+        assert "availability_on_date" not in data["detail_fields"]
+        assert "availability_on_interval" not in data["detail_fields"]
+        assert [c["guest_fit"] for c in data["columns"]] == ["unknown", "unknown", "published_fit"]
+        assert all("availability_on_date" not in c and "availability_on_interval" not in c for c in data["columns"])
+        assert set(loaded) == expected_loaded and len(loaded) == 3
+        assert len(pg_sql) == 1
+        print(f"guest context {'interval' if context == interval_params else 'day'}: "
+              f"loaded {len(loaded)} rows; PostgreSQL compiled")
+        assert all(hall not in combined.text for pair in hall_ids for hall in pair)
+        assert all(slot not in combined.text for slot in expected_loaded)
+        if context == interval_params:
+            assert data["availability_starts_at"] == start.isoformat().replace("+00:00", "Z")
+            assert data["availability_ends_at"] == end.isoformat().replace("+00:00", "Z")
+
+    # Source tags must not elevate research/synthetic/imported public profiles.
+    for field, value in (
+        ("listing_origin", "seed"), ("availability_mode", "research"),
+        ("availability_mode", "synthetic"), ("source_type", "automated_import"),
+    ):
+        with SessionLocal() as db:
+            venue = db.get(Venue, venues[2])
+            original = getattr(venue, field)
+            setattr(venue, field, value)
+            db.commit()
+        for context in (params, day_params, interval_params):
+            response = client.get("/compare", params={**context, "guest_count": "120"})
+            assert response.status_code == 200, response.text
+            assert response.json()["columns"][2]["guest_fit"] == "unknown"
+        with SessionLocal() as db:
+            setattr(db.get(Venue, venues[2]), field, original)
+            db.commit()
+
+    with SessionLocal() as db:
+        db.get(Venue, venues[2]).is_claimed = False
+        db.commit()
+    hidden = client.get("/compare", params={**params, "guest_count": "120"})
+    assert hidden.status_code == 404 and set(hidden.json()) == {"detail"}
+
+
+def test_compare_guest_count_strict_validation_and_artist_rejected(client):
+    params = {"target_type": "venue", "ids": "unknown,missing"}
+    for value in ("", "0", "-1", "+1", "01", "1.5", "1e2", " 1", "1 ",
+                  "2147483648", "9" * 5000, ["120", "120"]):
+        response = client.get("/compare", params={**params, "guest_count": value})
+        assert response.status_code == 400, (value, response.text)
+    for valid in ("1", "2147483647"):
+        response = client.get("/compare", params={**params, "guest_count": valid})
+        assert response.status_code == 404
+    response = client.get("/compare", params={
+        "target_type": "artist", "ids": "unknown,missing", "guest_count": "120",
+    })
+    assert response.status_code == 400

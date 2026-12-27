@@ -424,6 +424,37 @@ def _compare_date_availability(
     return result
 
 
+def _compare_guest_count(
+    target_type: str, value: str | None, request: Request | None
+) -> int | None:
+    if value is None:
+        return None
+    if target_type != "venue":
+        raise HTTPException(400, "guest_count: только для площадок")
+    if request is not None and len(request.query_params.getlist("guest_count")) != 1:
+        raise HTTPException(400, "guest_count: укажите число один раз")
+    # PostgreSQL Integer is signed 32-bit; no coercion or invented product limit.
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", value) or int(value) > 2147483647:
+        raise HTTPException(400, "guest_count: ожидается положительное целое число")
+    return int(value)
+
+
+def _guest_fit_halls(venue: Venue, halls: list[VenueHall], count: int) -> list[str]:
+    # Owner records can include a default capacity; this is a recorded figure,
+    # never an attestation of capacity or actual suitability.
+    if (
+        venue.listing_origin != "owner"
+        or venue.availability_mode != "owner"
+        or venue.is_claimed is not True
+        or venue.source_type != "owner_submission"
+    ):
+        return []
+    return [
+        hall.id for hall in halls
+        if type(hall.capacity) is int and hall.capacity >= count
+    ]
+
+
 @router.get("/compare")
 def compare_candidates(
     target_type: str = Query(...),
@@ -432,6 +463,7 @@ def compare_candidates(
     db: Session = Depends(get_db),
     starts_at: Annotated[str | None, Query(description="Explicit interval start RFC3339")] = None,
     ends_at: Annotated[str | None, Query(description="Explicit interval end RFC3339")] = None,
+    guest_count: Annotated[str | None, Query(description="Explicit positive venue guest count")] = None,
     request: Request = None,
 ):
     normalized = target_type.strip().lower()
@@ -442,6 +474,7 @@ def compare_candidates(
         raise HTTPException(400, "Нужно 2–4 id")
     if len(set(id_list)) != len(id_list):
         raise HTTPException(400, "Дубликаты id")
+    requested_guests = _compare_guest_count(normalized, guest_count, request)
     current = now() if starts_at is not None or ends_at is not None else None
     selected_date, day_start, day_end = _compare_day(date, current=current)
     interval = None
@@ -485,7 +518,11 @@ def compare_candidates(
                 raise HTTPException(404, f"Площадка {vid} не найдена")
             halls = db.query(VenueHall).filter(VenueHall.venue_id == venue.id).all()
             entities.append(venue)
-            resources_by_entity[vid] = [hall.id for hall in halls]
+            resources_by_entity[vid] = (
+                _guest_fit_halls(venue, halls, requested_guests)
+                if requested_guests is not None
+                else [hall.id for hall in halls]
+            )
             max_cap = max([h.capacity for h in halls], default=venue.capacity)
             organizations[vid] = venue.organization_id
             columns.append(
@@ -535,15 +572,34 @@ def compare_candidates(
             "по минимальному тарифу. Итоговая стоимость зависит от условий события."
         ),
     }
+    if requested_guests is not None:
+        result["guest_count"] = requested_guests
+        result["detail_fields"].append("guest_fit")
+        result["note"] += (
+            " Вместимость взята из карточки отдельного зала и не гарантирует "
+            "фактическую рассадку или бронирование."
+        )
+        # Date/interval context below replaces this recorded capacity signal
+        # with the joint fit + availability result for the same hall.
+        for column in columns:
+            column["guest_fit"] = (
+                "recorded_fit" if resources_by_entity[column["id"]] else "unknown"
+            )
     if selected_date is not None:
         availability = _compare_date_availability(
             db, normalized, entities, resources_by_entity, day_start, day_end,
             interval=interval, current=current,
         )
-        field = "availability_on_interval" if interval else "availability_on_date"
-        for column in columns:
-            column[field] = availability[column["id"]]
-        result["detail_fields"].append(field)
+        if requested_guests is not None:
+            for column in columns:
+                column["guest_fit"] = (
+                    "published_fit" if availability[column["id"]] == "published_open" else "unknown"
+                )
+        else:
+            field = "availability_on_interval" if interval else "availability_on_date"
+            for column in columns:
+                column[field] = availability[column["id"]]
+            result["detail_fields"].append(field)
         result["availability_date"] = selected_date.isoformat()
         if interval:
             result["availability_starts_at"], result["availability_ends_at"] = (
