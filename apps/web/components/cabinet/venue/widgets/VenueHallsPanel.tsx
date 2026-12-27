@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api, isWriteRole, trackClientEvent } from "@/lib/api";
+import { api, getActiveOrg, getToken, isWriteRole, trackClientEvent } from "@/lib/api";
 import { money } from "@/lib/format";
+import { readTariffPackage, type TariffPackageV1 } from "@/lib/tariffPackage";
+import { confirmedTariffSnapshot, tariffSnapshotSignature, type TariffDraftScope, type TariffDraftSnapshot } from "@/lib/tariffDraftCoordinator";
+import { TariffPackageDraftPanel, type TariffDraftMutationReceipt, type TariffDraftWriteBasis } from "../../tariff/TariffPackageDraftPanel";
 import { DashboardWidget } from "../../DashboardWidget";
 import type { VenueHall } from "../types";
 
@@ -13,9 +16,22 @@ type Props = {
   role: string;
 };
 
+type VenueTariff = { id: string; title: string; honorarium_rub: number; public_package?: unknown };
+type VenueTariffRead = { id?: string; tariffs?: VenueTariff[] };
+
+function confirmedHallList(value: unknown): value is VenueHall[] {
+  return Array.isArray(value) && value.every(hall => hall && typeof hall.id === "string" && !!hall.id && typeof hall.name === "string" && typeof hall.capacity === "number" && Number.isFinite(hall.capacity))
+    && new Set(value.map(hall => hall.id)).size === value.length;
+}
+function confirmedTariffList(value: VenueTariffRead, venueId: string): value is VenueTariffRead & { tariffs: VenueTariff[] } {
+  return value.id === venueId && Array.isArray(value.tariffs)
+    && value.tariffs.every(t => t && typeof t.id === "string" && !!t.id && typeof t.title === "string" && typeof t.honorarium_rub === "number" && Number.isFinite(t.honorarium_rub))
+    && new Set(value.tariffs.map(t => t.id)).size === value.tariffs.length;
+}
+
 export function VenueHallsPanel(props: Props) {
   // A new venue must never inherit the previous venue's lists or edit drafts.
-  return <VenueHallsPanelForVenue key={props.venueId} {...props} />;
+  return <VenueHallsPanelForVenue key={JSON.stringify([getActiveOrg(), props.venueId, props.role])} {...props} />;
 }
 
 function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
@@ -28,7 +44,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const [error, setError] = useState("");
   const canManage = isWriteRole(role);
   const [editing, setEditing] = useState<string | null>(null);
-  const [tariffs, setTariffs] = useState<{ id: string; title: string; honorarium_rub: number }[]>([]);
+  const [tariffs, setTariffs] = useState<VenueTariff[]>([]);
   const [tariffsLoading, setTariffsLoading] = useState(true);
   const [tariffsError, setTariffsError] = useState(false);
   const [tariffEditing, setTariffEditing] = useState<string | null>(null);
@@ -38,6 +54,15 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const tariffRead = useRef(0);
   const mounted = useRef(false);
   const mutationInFlight = useRef(false);
+  const [identity] = useState(() => ({ org: getActiveOrg(), token: getToken() }));
+  const confirmedHalls = useRef<VenueHall[] | undefined>(undefined);
+  const confirmedTariffs = useRef<VenueTariff[] | undefined>(undefined);
+  // Keep the acknowledged package panel mounted through a failed refresh. The same
+  // synchronous lock also excludes legacy CRUD and siblings until that GET succeeds.
+  const packagePending = useRef<string | null>(null);
+  const [pendingPackage, setPendingPackage] = useState<string | null>(null);
+  const legacyBusy = busy || pendingPackage !== null;
+  const contextMatches = useCallback(() => mounted.current && identity.org === getActiveOrg() && identity.token === getToken(), [identity]);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -46,11 +71,13 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const loadTariffs = useCallback(async () => {
     if (!venueId) return false;
     const version = ++tariffRead.current;
+    confirmedTariffs.current = undefined;
     setTariffsLoading(true);
     setTariffsError(false);
     try {
-      const v = await api<{ tariffs?: { id: string; title: string; honorarium_rub: number }[] }>(`/venues/${encodeURIComponent(venueId)}`);
-      if (version !== tariffRead.current) return false;
+      const v = await api<VenueTariffRead>(`/venues/${encodeURIComponent(venueId)}`);
+      if (version !== tariffRead.current || !contextMatches()) return false;
+      confirmedTariffs.current = confirmedTariffList(v, venueId) ? v.tariffs : undefined;
       setTariffs(v.tariffs || []);
       setTariffsRefreshWarning(false);
       return true;
@@ -64,14 +91,14 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
     } finally {
       if (version === tariffRead.current) setTariffsLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, contextMatches]);
   useEffect(() => {
     void loadTariffs();
     return () => { tariffRead.current++; };
   }, [loadTariffs]);
 
   async function run(action: () => Promise<unknown>, after: () => Promise<boolean>, resource: "halls" | "tariffs") {
-    if (!mounted.current || !canManage || !venueId || mutationInFlight.current || busy || (resource === "halls" ? loading || hallsError : tariffsLoading || tariffsError)) return { saved: false, refreshed: false };
+    if (!mounted.current || !canManage || !venueId || mutationInFlight.current || packagePending.current !== null || busy || (resource === "halls" ? loading || hallsError : tariffsLoading || tariffsError)) return { saved: false, refreshed: false };
     mutationInFlight.current = true;
     setBusy(true);
     setError("");
@@ -100,11 +127,13 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const loadHalls = useCallback(async () => {
     if (!venueId) return false;
     const version = ++hallRead.current;
+    confirmedHalls.current = undefined;
     setLoading(true);
     setHallsError(false);
     try {
       const res = await api<{ items: VenueHall[] }>(`/venues/${encodeURIComponent(venueId)}/halls`);
-      if (version !== hallRead.current) return false;
+      if (version !== hallRead.current || !contextMatches()) return false;
+      confirmedHalls.current = confirmedHallList(res.items) ? res.items : undefined;
       setHalls(res.items || []);
       setHallsRefreshWarning(false);
       return true;
@@ -118,16 +147,93 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
     } finally {
       if (version === hallRead.current) setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, contextMatches]);
 
   useEffect(() => {
     void loadHalls();
     return () => { hallRead.current++; };
   }, [loadHalls]);
 
+  const packageContext = () => canManage && !!identity.org && !!identity.token && contextMatches();
+  const tariffScope = (id: string): TariffDraftScope => ({ tariffKey: JSON.stringify([identity.org, venueId, id]), role: "venue" });
+  function packageSnapshot(id: string): TariffDraftSnapshot {
+    const tariff = packageContext() ? confirmedTariffs.current?.find(item => item.id === id) : undefined;
+    return { ...tariffScope(id), state: readTariffPackage(tariff?.public_package, "venue"), confirmedHalls: packageContext() ? confirmedHalls.current : undefined };
+  }
+  function markPackagePending(id: string | null) {
+    packagePending.current = id;
+    if (mounted.current) setPendingPackage(id);
+  }
+
+  async function refreshPackage(id: string, scope: TariffDraftScope): Promise<TariffDraftSnapshot | null> {
+    if (!packageContext() || packagePending.current !== id || scope.tariffKey !== tariffScope(id).tariffKey || scope.role !== "venue") return null;
+    const hallGeneration = ++hallRead.current, tariffGeneration = ++tariffRead.current;
+    const [venueRead, hallReadResult] = await Promise.allSettled([
+      api<VenueTariffRead>(base),
+      api<{ items: VenueHall[] }>(`${base}/halls`),
+    ]);
+    if (!packageContext() || packagePending.current !== id || hallRead.current !== hallGeneration || tariffRead.current !== tariffGeneration) return null;
+    const nextHalls = hallReadResult.status === "fulfilled" && confirmedHallList(hallReadResult.value.items) ? hallReadResult.value.items : undefined;
+    confirmedHalls.current = nextHalls;
+    setHalls(nextHalls || []);
+    setHallsError(nextHalls === undefined);
+    setLoading(false);
+    if (nextHalls !== undefined) setHallsRefreshWarning(false);
+    const nextTariffs = venueRead.status === "fulfilled" && confirmedTariffList(venueRead.value, venueId) ? venueRead.value.tariffs : undefined;
+    const nextTariff = nextTariffs?.find(item => item.id === id);
+    const next: TariffDraftSnapshot = { ...scope, state: readTariffPackage(nextTariff?.public_package, "venue"), confirmedHalls: nextHalls };
+    // A missing tariff or unknown/malformed response never replaces the active
+    // panel with a false empty state. Keep its explicit acknowledged GET retry.
+    confirmedTariffs.current = undefined;
+    if (!nextTariffs || !nextTariff || nextHalls === undefined || !confirmedTariffSnapshot(next, scope)) return null;
+    confirmedTariffs.current = nextTariffs;
+    setTariffs(nextTariffs);
+    setTariffsError(false);
+    setTariffsLoading(false);
+    setTariffsRefreshWarning(false);
+    markPackagePending(null);
+    return next;
+  }
+
+  async function writePackage(id: string, value: TariffPackageV1 | null, basis: TariffDraftWriteBasis): Promise<TariffDraftMutationReceipt> {
+    const scope = tariffScope(id), current = packageSnapshot(id);
+    if (!packageContext() || mutationInFlight.current || packagePending.current !== null || editing !== null || tariffEditing !== null
+      || basis.tariffKey !== scope.tariffKey || basis.role !== scope.role || basis.snapshotSignature !== tariffSnapshotSignature(current)
+      || basis.savedSignature !== JSON.stringify(current.state) || !confirmedTariffSnapshot(current, scope)) return { kind: "failed" };
+    if (value === null ? current.state.kind !== "saved" : !confirmedTariffSnapshot({ ...current, state: readTariffPackage(value, "venue") }, scope)) return { kind: "failed" };
+    mutationInFlight.current = true;
+    markPackagePending(id);
+    setBusy(true);
+    try {
+      try {
+        await api(`${base}/tariffs/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ public_package: value }) });
+      } catch {
+        markPackagePending(null);
+        return { kind: "failed" };
+      }
+      // Never turn an acknowledged write into a failed mutation because of a read.
+      try {
+        const refreshed = await refreshPackage(id, scope);
+        return refreshed ? { kind: "acknowledged", refreshed } : { kind: "acknowledged" };
+      } catch { return { kind: "acknowledged" }; }
+    } finally {
+      mutationInFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function retryPackage(id: string, scope: TariffDraftScope): Promise<TariffDraftSnapshot | null> {
+    if (!packageContext() || mutationInFlight.current || packagePending.current !== id) return null;
+    mutationInFlight.current = true;
+    setBusy(true);
+    try { return await refreshPackage(id, scope); }
+    catch { return null; }
+    finally { mutationInFlight.current = false; if (mounted.current) setBusy(false); }
+  }
+
   async function addHall(e: FormEvent) {
     e.preventDefault();
-    if (!canManage || !venueId || busy || loading || hallsError) return;
+    if (!canManage || !venueId || legacyBusy || loading || hallsError) return;
     const title = name.trim();
     if (!title) {
       setError("Укажите название зала");
@@ -172,7 +278,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
         <div>
           <p role="alert">Не удалось загрузить залы</p>
           {hallsRefreshWarning ? <p role="status">Изменения залов сохранены, но список не обновился.</p> : null}
-          <button type="button" className="secondary" disabled={busy} onClick={() => void loadHalls()}>Повторить загрузку залов</button>
+          <button type="button" className="secondary" disabled={legacyBusy} onClick={() => void loadHalls()}>Повторить загрузку залов</button>
         </div>
       ) : null}
       {!loading && !hallsError && halls.length > 0 ? (
@@ -182,16 +288,16 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
               <article className="dashboard-action-card hall-card">
                 {canManage && editing === h.id ? (
                   <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); const d = new FormData(e.currentTarget); if ((await run(() => api(`${base}/halls/${encodeURIComponent(h.id)}`, { method: "PATCH", body: JSON.stringify({ name: String(d.get("name") || "").trim(), capacity: Number(d.get("capacity") || 0) }) }), loadHalls, "halls")).saved) setEditing(null); }}>
-                    <label>Название<input name="name" defaultValue={h.name} disabled={busy} required /></label>
-                    <label>Вместимость<input name="capacity" type="number" min={1} defaultValue={h.capacity} disabled={busy} required /></label>
-                    <button type="submit" disabled={busy}>Сохранить</button>
+                    <label>Название<input name="name" defaultValue={h.name} disabled={legacyBusy} required /></label>
+                    <label>Вместимость<input name="capacity" type="number" min={1} defaultValue={h.capacity} disabled={legacyBusy} required /></label>
+                    <button type="submit" disabled={legacyBusy}>Сохранить</button>
                     <button type="button" className="secondary" onClick={() => setEditing(null)}>Отмена</button>
                   </form>
                 ) : (
                   <div>
                     <strong>{h.name}</strong>
                     <p className="timeline">Вместимость: {h.capacity} гостей</p>
-                    {canManage ? <p><button type="button" className="linkish" disabled={busy} onClick={() => setEditing(h.id)}>Изменить</button> <button type="button" className="linkish" disabled={busy} onClick={() => { if (window.confirm(`Удалить зал «${h.name}»? Свободные даты зала тоже удалятся.`)) void run(() => api(`${base}/halls/${encodeURIComponent(h.id)}`, { method: "DELETE" }), loadHalls, "halls"); }}>Удалить</button></p> : null}
+                    {canManage ? <p><button type="button" className="linkish" disabled={legacyBusy} onClick={() => setEditing(h.id)}>Изменить</button> <button type="button" className="linkish" disabled={legacyBusy} onClick={() => { if (window.confirm(`Удалить зал «${h.name}»? Свободные даты зала тоже удалятся.`)) void run(() => api(`${base}/halls/${encodeURIComponent(h.id)}`, { method: "DELETE" }), loadHalls, "halls"); }}>Удалить</button></p> : null}
                   </div>
                 )}
                 <div className="dashboard-action-meta">
@@ -219,7 +325,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Основной зал, Loft, Терраса…"
-              disabled={busy || loading || hallsError}
+              disabled={legacyBusy || loading || hallsError}
               required
             />
           </label>
@@ -230,11 +336,11 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
               min={1}
               value={capacity}
               onChange={(e) => setCapacity(e.target.value)}
-              disabled={busy || loading || hallsError}
+              disabled={legacyBusy || loading || hallsError}
             />
           </label>
           {error ? <p role="alert" style={{ color: "var(--danger)" }}>{error}</p> : null}
-          <button type="submit" disabled={busy || loading || hallsError}>
+          <button type="submit" disabled={legacyBusy || loading || hallsError}>
             {busy ? "Добавляем…" : "Добавить зал"}
           </button>
         </form>
@@ -246,22 +352,28 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
           <div>
             <p role="alert">Не удалось загрузить тарифы</p>
             {tariffsRefreshWarning ? <p role="status">Изменения тарифов сохранены, но список не обновился.</p> : null}
-            <button type="button" className="secondary" disabled={busy} onClick={() => void loadTariffs()}>Повторить загрузку тарифов</button>
+            <button type="button" className="secondary" disabled={legacyBusy} onClick={() => void loadTariffs()}>Повторить загрузку тарифов</button>
           </div>
         ) : tariffs.length ? <ul className="dashboard-list">{tariffs.map((t) => <li key={t.id}>
           {canManage && tariffEditing === t.id ? (
             <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); const d = new FormData(e.currentTarget); if ((await run(() => api(`${base}/tariffs/${encodeURIComponent(t.id)}`, { method: "PATCH", body: JSON.stringify({ title: String(d.get("title") || "").trim(), honorarium_rub: Number(d.get("amount") || 0) }) }), loadTariffs, "tariffs")).saved) setTariffEditing(null); }}>
-              <label>Название<input name="title" defaultValue={t.title} disabled={busy} required /></label>
-              <label>Стоимость, ₽<input name="amount" type="number" min={1} defaultValue={t.honorarium_rub} disabled={busy} required /></label>
-              <button type="submit" disabled={busy}>Сохранить</button>
+              <label>Название<input name="title" defaultValue={t.title} disabled={legacyBusy} required /></label>
+              <label>Стоимость, ₽<input name="amount" type="number" min={1} defaultValue={t.honorarium_rub} disabled={legacyBusy} required /></label>
+              <button type="submit" disabled={legacyBusy}>Сохранить</button>
               <button type="button" className="secondary" onClick={() => setTariffEditing(null)}>Отмена</button>
             </form>
-          ) : <span>{t.title} · {money(t.honorarium_rub)}{canManage ? <> <button type="button" className="linkish" disabled={busy} onClick={() => setTariffEditing(t.id)}>Изменить</button> <button type="button" className="linkish" disabled={busy} onClick={() => { if (window.confirm(`Удалить тариф «${t.title}»?`)) void run(() => api(`${base}/tariffs/${encodeURIComponent(t.id)}`, { method: "DELETE" }), loadTariffs, "tariffs"); }}>Удалить</button></> : null}</span>}
+          ) : <span>{t.title} · {money(t.honorarium_rub)}{canManage ? <> <button type="button" className="linkish" disabled={legacyBusy} onClick={() => setTariffEditing(t.id)}>Изменить</button> <button type="button" className="linkish" disabled={legacyBusy} onClick={() => { if (window.confirm(`Удалить тариф «${t.title}»?`)) void run(() => api(`${base}/tariffs/${encodeURIComponent(t.id)}`, { method: "DELETE" }), loadTariffs, "tariffs"); }}>Удалить</button></> : null}</span>}
+          {canManage ? <details style={{ minWidth: 0, marginTop: 10 }}>
+            <summary>Черновик пакета тарифа</summary>
+            <fieldset disabled={legacyBusy && pendingPackage !== t.id || editing !== null || tariffEditing !== null} style={{ minWidth: 0, padding: 0, margin: "10px 0 0", border: 0 }}>
+              <TariffPackageDraftPanel snapshot={packageSnapshot(t.id)} onSave={(value, basis) => writePackage(t.id, value, basis)} onClear={basis => writePackage(t.id, null, basis)} onRefresh={scope => retryPackage(t.id, scope)} />
+            </fieldset>
+          </details> : null}
         </li>)}</ul> : <p className="timeline">Тарифов пока нет.</p>}
-        {canManage ? <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); if (!canManage || busy || tariffsLoading || tariffsError) return; const f = e.currentTarget; const d = new FormData(f); const title = String(d.get("title") || "").trim(); const amount = Number(d.get("amount") || 0); if (!title || !(amount > 0)) { setError("Укажите название тарифа и стоимость больше нуля"); return; } if ((await run(() => api(`${base}/tariffs`, { method: "POST", body: JSON.stringify({ title, honorarium_rub: amount }) }), loadTariffs, "tariffs")).saved) f.reset(); }}>
-          <label>Тариф<input name="title" placeholder="Вечер до 23:00" disabled={busy || tariffsLoading || tariffsError} required /></label>
-          <label>Стоимость, ₽<input name="amount" type="number" min={1} disabled={busy || tariffsLoading || tariffsError} required /></label>
-          <button type="submit" disabled={busy || tariffsLoading || tariffsError}>Добавить тариф</button>
+        {canManage ? <form className="cabinet-inline-form" onSubmit={async (e) => { e.preventDefault(); if (!canManage || legacyBusy || tariffsLoading || tariffsError) return; const f = e.currentTarget; const d = new FormData(f); const title = String(d.get("title") || "").trim(); const amount = Number(d.get("amount") || 0); if (!title || !(amount > 0)) { setError("Укажите название тарифа и стоимость больше нуля"); return; } if ((await run(() => api(`${base}/tariffs`, { method: "POST", body: JSON.stringify({ title, honorarium_rub: amount }) }), loadTariffs, "tariffs")).saved) f.reset(); }}>
+          <label>Тариф<input name="title" placeholder="Вечер до 23:00" disabled={legacyBusy || tariffsLoading || tariffsError} required /></label>
+          <label>Стоимость, ₽<input name="amount" type="number" min={1} disabled={legacyBusy || tariffsLoading || tariffsError} required /></label>
+          <button type="submit" disabled={legacyBusy || tariffsLoading || tariffsError}>Добавить тариф</button>
         </form> : null}
       </section>
     </DashboardWidget>
