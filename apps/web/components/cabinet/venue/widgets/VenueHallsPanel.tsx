@@ -19,7 +19,12 @@ type Props = {
 };
 
 type VenueTariff = { id: string; title: string; honorarium_rub: number; public_package?: unknown };
-type VenueTariffRead = { id?: string; tariffs?: VenueTariff[] };
+type VenueTariffRead = {
+  id?: string;
+  organization_id?: string;
+  tariffs?: VenueTariff[];
+  facts?: { completed_profile_booking_count?: unknown };
+};
 type PendingConsent = { id: string; acknowledged?: boolean; previousRevision?: string | null };
 
 function confirmedHallList(value: unknown): value is VenueHall[] {
@@ -49,6 +54,8 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const canConsent = role === "owner" || role === "admin";
   const [editing, setEditing] = useState<string | null>(null);
   const [tariffs, setTariffs] = useState<VenueTariff[]>([]);
+  const [completedProfileCount, setCompletedProfileCount] = useState<number | null>(null);
+  const metricScopeInvalidated = useRef(false);
   const [tariffsLoading, setTariffsLoading] = useState(true);
   const [tariffsError, setTariffsError] = useState(false);
   const [tariffEditing, setTariffEditing] = useState<string | null>(null);
@@ -83,19 +90,35 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   const contextMatches = useCallback(() => mounted.current && identity.org === getActiveOrg() && identity.token === getToken(), [identity]);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    const onStorage = () => {
+      if (contextMatches()) return;
+      // A private metric is never retained across an account/workspace change,
+      // even if the old in-flight read later resolves.
+      metricScopeInvalidated.current = true;
+      setCompletedProfileCount(null);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => { mounted.current = false; window.removeEventListener("storage", onStorage); };
+  }, [contextMatches]);
+  const readCompletedCount = useCallback((v: VenueTariffRead) => {
+    if (!canManage || !identity.org || !identity.token || metricScopeInvalidated.current || !contextMatches()
+      || v.id !== venueId || v.organization_id !== identity.org) return null;
+    const value = v.facts?.completed_profile_booking_count;
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }, [canManage, identity, contextMatches, venueId]);
 
   const loadTariffs = useCallback(async () => {
     if (!venueId || consentPending.current !== null) return false;
     invalidateDisclosures();
     const version = ++tariffRead.current;
     confirmedTariffs.current = undefined;
+    setCompletedProfileCount(null);
     setTariffsLoading(true);
     setTariffsError(false);
     try {
       const v = await api<VenueTariffRead>(`/venues/${encodeURIComponent(venueId)}`);
       if (version !== tariffRead.current || !contextMatches()) return false;
+      setCompletedProfileCount(readCompletedCount(v));
       confirmedTariffs.current = confirmedTariffList(v, venueId) ? v.tariffs : undefined;
       setTariffs(v.tariffs || []);
       setTariffsRefreshWarning(false);
@@ -110,7 +133,7 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
     } finally {
       if (version === tariffRead.current) setTariffsLoading(false);
     }
-  }, [venueId, contextMatches, invalidateDisclosures]);
+  }, [venueId, contextMatches, invalidateDisclosures, readCompletedCount]);
   useEffect(() => {
     void loadTariffs();
     return () => { tariffRead.current++; };
@@ -130,6 +153,9 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
       }
       // The write was acknowledged. A failed refresh must never invite a duplicate write.
       if (!mounted.current) return { saved: true, refreshed: false };
+      // Completed counts depend on current hall ownership. A hall mutation
+      // invalidates the last profile count; do not invent a replacement or read again.
+      if (resource === "halls") setCompletedProfileCount(null);
       invalidateDisclosures();
       const refreshed = await after();
       if (!refreshed) {
@@ -189,11 +215,13 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
   async function refreshPackage(id: string, scope: TariffDraftScope): Promise<TariffDraftSnapshot | null> {
     if (!packageContext() || packagePending.current !== id || scope.tariffKey !== tariffScope(id).tariffKey || scope.role !== "venue") return null;
     const hallGeneration = ++hallRead.current, tariffGeneration = ++tariffRead.current;
+    setCompletedProfileCount(null);
     const [venueRead, hallReadResult] = await Promise.allSettled([
       api<VenueTariffRead>(base),
       api<{ items: VenueHall[] }>(`${base}/halls`),
     ]);
     if (!packageContext() || packagePending.current !== id || hallRead.current !== hallGeneration || tariffRead.current !== tariffGeneration) return null;
+    setCompletedProfileCount(venueRead.status === "fulfilled" ? readCompletedCount(venueRead.value) : null);
     const nextHalls = hallReadResult.status === "fulfilled" && confirmedHallList(hallReadResult.value.items) ? hallReadResult.value.items : undefined;
     confirmedHalls.current = nextHalls;
     setHalls(nextHalls || []);
@@ -390,6 +418,9 @@ function VenueHallsPanelForVenue({ venueId, venueName, role }: Props) {
       accent="venue"
       span="full"
     >
+      {canManage ? <p className="timeline" data-testid="venue-completed-profile-booking-count">
+        <strong>Завершённые сделки этой площадки в Букере: {completedProfileCount !== null && !metricScopeInvalidated.current && contextMatches() ? completedProfileCount.toLocaleString("ru-RU") : "Нет данных"}</strong>
+      </p> : null}
       {loading ? <p className="timeline">Загружаем залы…</p> : null}
       {!loading && hallsError ? (
         <div>
