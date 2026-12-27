@@ -14,6 +14,7 @@ from booker_api.models import (
     Booking,
     BookingHold,
     Venue,
+    VenueHall,
     VenueTariff,
 )
 from tests.conftest import auth_header, publish_artist, publish_venue, register
@@ -646,6 +647,37 @@ def test_compare_date_is_unknown_for_non_owner_venue_availability(client, Sessio
         "published_open",
     ]
 
+    interval_params = {
+        **params, "starts_at": day_start.isoformat(),
+        "ends_at": (day_start + timedelta(hours=3)).isoformat(),
+    }
+    owner_interval = client.get("/compare", params=interval_params)
+    assert owner_interval.status_code == 200
+    assert [row["availability_on_interval"] for row in owner_interval.json()["columns"]] == [
+        "published_open", "published_open",
+    ]
+    with SessionLocal() as db:
+        first_slot = db.query(AvailabilitySlot).filter(
+            AvailabilitySlot.resource_type == "hall",
+            AvailabilitySlot.resource_id == venue["hall_id"],
+            AvailabilitySlot.starts_at == day_start,
+        ).one()
+        first_slot.ends_at = day_start + timedelta(hours=1)
+        extra_hall = VenueHall(venue_id=venue["id"], name="Synthetic extra hall", capacity=80)
+        db.add(extra_hall)
+        db.flush()
+        db.add(AvailabilitySlot(
+            resource_type="hall", resource_id=extra_hall.id,
+            starts_at=day_start + timedelta(hours=1), ends_at=day_start + timedelta(hours=3),
+            status="open",
+        ))
+        db.commit()
+    split_halls = client.get("/compare", params=interval_params)
+    assert split_halls.status_code == 200, split_halls.text
+    assert [row["availability_on_interval"] for row in split_halls.json()["columns"]] == [
+        "unknown", "published_open",
+    ]
+
     with SessionLocal() as db:
         db.get(Venue, venue["id"]).listing_origin = "open_data"
         db.get(Venue, venue["id"]).availability_mode = "research"
@@ -656,6 +688,11 @@ def test_compare_date_is_unknown_for_non_owner_venue_availability(client, Sessio
         "unknown",
         "published_open",
     ]
+    research_interval = client.get("/compare", params=interval_params)
+    assert research_interval.status_code == 200
+    assert [row["availability_on_interval"] for row in research_interval.json()["columns"]] == [
+        "unknown", "published_open",
+    ]
     with SessionLocal() as db:
         db.get(Venue, second["id"]).publication_enabled = False
         db.commit()
@@ -663,6 +700,8 @@ def test_compare_date_is_unknown_for_non_owner_venue_availability(client, Sessio
     assert hidden.status_code == 404
     assert set(hidden.json()) == {"detail"}
     assert "availability_on_date" not in hidden.text and "published_open" not in hidden.text
+    hidden_interval = client.get("/compare", params=interval_params)
+    assert hidden_interval.status_code == 404 and set(hidden_interval.json()) == {"detail"}
 
 
 def test_compare_date_does_not_expire_or_expose_expired_hold(client, SessionLocal):
@@ -709,6 +748,20 @@ def test_compare_date_does_not_expire_or_expose_expired_hold(client, SessionLoca
     )
     assert response.status_code == 200, response.text
     states = {row["id"]: row["availability_on_date"] for row in response.json()["columns"]}
+    assert states[ctx["artist"]["id"]] == "unknown"
+    assert all(states[row["id"]] == "published_open" for row in extra)
+    interval = client.get(
+        "/compare",
+        params={
+            "target_type": "artist",
+            "ids": ",".join([ctx["artist"]["id"], *(row["id"] for row in extra)]),
+            "date": selected.isoformat(),
+            "starts_at": (day_start + timedelta(hours=8)).isoformat(),
+            "ends_at": (day_start + timedelta(hours=10)).isoformat(),
+        },
+    )
+    assert interval.status_code == 200, interval.text
+    states = {row["id"]: row["availability_on_interval"] for row in interval.json()["columns"]}
     assert states[ctx["artist"]["id"]] == "unknown"
     assert all(states[row["id"]] == "published_open" for row in extra)
     with SessionLocal() as db:
@@ -872,4 +925,200 @@ def test_compare_date_maximum_iso_date_returns_unknown(client):
     assert response.json()["availability_date"] == "9999-12-31"
     assert [row["availability_on_date"] for row in response.json()["columns"]] == [
         "unknown", "unknown",
+    ]
+
+
+@pytest.mark.parametrize("blocker_status", ["busy", "held", "confirmed"])
+def test_compare_interval_full_cover_cross_day_no_stitch_and_legacy(
+    client, SessionLocal, blocker_status
+):
+    artists = _seed(client, ("Interval clear", "Interval masked", "Interval partial"))["artists"]
+    ids = [row["id"] for row in artists]
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=5
+    )
+    _, day_end = _compare_msk_day(selected)
+    start, end = day_end - timedelta(hours=1), day_end + timedelta(hours=1)
+    with SessionLocal() as db:
+        for i, artist_id in enumerate(ids):
+            if i < 2:
+                ranges = [(start - timedelta(hours=1), end + timedelta(hours=1))]
+            else:
+                ranges = [(start, day_end), (day_end, end)]
+            for left, right in ranges:
+                db.add(AvailabilitySlot(
+                    resource_type="artist", resource_id=artist_id,
+                    starts_at=left, ends_at=right, status="open",
+                ))
+        # Outside the requested interval itself, inside the full candidate slot.
+        db.add(AvailabilitySlot(
+            resource_type="artist", resource_id=ids[1],
+            starts_at=end, ends_at=end + timedelta(minutes=15), status=blocker_status,
+        ))
+        db.commit()
+
+    params = {"target_type": "artist", "ids": ",".join(ids), "date": selected.isoformat()}
+    legacy = client.get("/compare", params=params).json()
+    assert "availability_on_interval" not in legacy["detail_fields"]
+    response = client.get("/compare", params={
+        **params, "starts_at": start.astimezone(ZoneInfo("Europe/Moscow")).isoformat(),
+        "ends_at": end.isoformat(),
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["availability_date"] == selected.isoformat()
+    assert data["availability_starts_at"] == start.isoformat().replace("+00:00", "Z")
+    assert data["availability_ends_at"] == end.isoformat().replace("+00:00", "Z")
+    assert data["detail_fields"][-1] == "availability_on_interval"
+    assert "availability_on_date" not in data["detail_fields"]
+    assert [c["availability_on_interval"] for c in data["columns"]] == [
+        "published_open", "unknown", "unknown",
+    ]
+    for column, original in zip(data["columns"], legacy["columns"], strict=True):
+        assert "availability_on_date" not in column
+        assert {k: v for k, v in column.items() if k != "availability_on_interval"} == {
+            k: v for k, v in original.items() if k != "availability_on_date"
+        }
+
+
+def test_compare_interval_validation(client):
+    artists = _seed(client, ("Interval valid 1", "Interval valid 2"))["artists"]
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=5
+    )
+    start, _ = _compare_msk_day(selected)
+    end = start + timedelta(hours=1)
+    params = {"target_type": "artist", "ids": ",".join(row["id"] for row in artists)}
+    date = selected.isoformat()
+    valid = {**params, "date": date, "starts_at": start.isoformat(), "ends_at": end.isoformat()}
+    invalid = [
+        {**params, "starts_at": start.isoformat(), "ends_at": end.isoformat()},
+        {**params, "date": date, "starts_at": start.isoformat()},
+        {**params, "date": date, "ends_at": end.isoformat()},
+        {**valid, "starts_at": start.replace(tzinfo=None).isoformat()},
+        {**valid, "starts_at": start.isoformat().replace("+00:00", "-00:00")},
+        {**valid, "starts_at": "not-time"},
+        {**valid, "starts_at": end.isoformat()},
+        {**valid, "ends_at": (start - timedelta(hours=1)).isoformat()},
+        {**valid, "date": (selected + timedelta(days=1)).isoformat()},
+        {**valid, "starts_at": "9999-12-31T23:59:59-23:59"},
+        {**valid, "starts_at": start.isoformat().replace("+00:00", "+00:60")},
+        {**valid, "starts_at": [start.isoformat(), start.isoformat()]},
+        {**valid, "ends_at": [end.isoformat(), end.isoformat()]},
+        {**valid, "date": [date, date]},
+    ]
+    today = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date()
+    current = datetime.now(timezone.utc)
+    past = current - timedelta(minutes=1)
+    invalid.append({**valid, "date": today.isoformat(), "starts_at": past.isoformat(),
+                    "ends_at": (current + timedelta(hours=1)).isoformat()})
+    for query in invalid:
+        response = client.get("/compare", params=query)
+        assert response.status_code == 400, (query, response.text)
+
+
+@pytest.mark.parametrize("buffer_direction", ["before", "after"])
+def test_compare_interval_buffer_guard_and_row_bounds(client, SessionLocal, buffer_direction):
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.orm import Session
+
+    artists = _seed(client, ("Interval buffered", "Interval touching", "Interval own buffer"))["artists"]
+    ids = [row["id"] for row in artists]
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=5
+    )
+    day_start, _ = _compare_msk_day(selected)
+    start, end = day_start + timedelta(hours=1), day_start + timedelta(hours=2)
+    candidates = []
+    with SessionLocal() as db:
+        for index, artist_id in enumerate(ids):
+            candidate = AvailabilitySlot(
+                resource_type="artist", resource_id=artist_id, starts_at=start, ends_at=end,
+                status="open", buffer_before_min=10 if index == 2 else 0,
+            )
+            db.add(candidate)
+            candidates.append(candidate)
+            for j in range(40):
+                historical = start - timedelta(days=100 + j)
+                db.add(AvailabilitySlot(
+                    resource_type="artist", resource_id=artist_id, starts_at=historical,
+                    ends_at=historical + timedelta(hours=1), status="busy",
+                ))
+        # Positive blocker buffer on touching endpoint: conservative unknown.
+        db.add(AvailabilitySlot(
+            resource_type="artist", resource_id=ids[0],
+            starts_at=end if buffer_direction == "before" else start - timedelta(hours=1),
+            ends_at=end + timedelta(hours=1) if buffer_direction == "before" else start,
+            status="confirmed", buffer_before_min=30 if buffer_direction == "before" else 0,
+            buffer_after_min=30 if buffer_direction == "after" else 0,
+        ))
+        # Zero buffer on same boundary does not overlap.
+        db.add(AvailabilitySlot(
+            resource_type="artist", resource_id=ids[1], starts_at=end,
+            ends_at=end + timedelta(hours=1), status="busy",
+        ))
+        # Wrong type cannot mask this artist even with buffer.
+        db.add(AvailabilitySlot(
+            resource_type="hall", resource_id=ids[1], starts_at=end,
+            ends_at=end + timedelta(hours=1), status="held", buffer_before_min=30,
+        ))
+        db.flush()
+        expected = candidates[1].id
+        db.commit()
+
+    loaded = []
+    pg_sql = []
+
+    def on_load(row, _context):
+        loaded.append(row.id)
+
+    def on_query(state):
+        if state.is_select and "compare_open_candidates" in str(state.statement):
+            pg_sql.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    event.listen(AvailabilitySlot, "load", on_load)
+    event.listen(Session, "do_orm_execute", on_query)
+    try:
+        response = client.get("/compare", params={
+            "target_type": "artist", "ids": ",".join(ids), "date": selected.isoformat(),
+            "starts_at": start.isoformat(), "ends_at": end.isoformat(),
+        })
+    finally:
+        event.remove(AvailabilitySlot, "load", on_load)
+        event.remove(Session, "do_orm_execute", on_query)
+    assert response.status_code == 200, response.text
+    assert [c["availability_on_interval"] for c in response.json()["columns"]] == [
+        "unknown", "published_open", "unknown",
+    ]
+    assert loaded == [expected], f"loaded {len(loaded)} instead of 1"
+    assert expected not in response.text
+    assert len(pg_sql) == 1 and "EXISTS" in pg_sql[0] and "buffer_after_min" in pg_sql[0]
+    print(f"{buffer_direction}: loaded {len(loaded)} slot row; PostgreSQL compiled")
+
+
+def test_compare_interval_requires_confirmed_whole_candidate_horizon(client, SessionLocal):
+    artists = _seed(client, ("Interval through exact", "Interval through short"))["artists"]
+    ids = [row["id"] for row in artists]
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=40
+    )
+    day_start, _ = _compare_msk_day(selected)
+    start, end = day_start + timedelta(hours=1), day_start + timedelta(hours=2)
+    with SessionLocal() as db:
+        for i, artist_id in enumerate(ids):
+            db.get(Artist, artist_id).calendar_confirmed_through = (
+                end + timedelta(hours=1) if i == 0 else end
+            )
+            db.add(AvailabilitySlot(
+                resource_type="artist", resource_id=artist_id, starts_at=start,
+                ends_at=end + timedelta(hours=1), status="open",
+            ))
+        db.commit()
+    response = client.get("/compare", params={
+        "target_type": "artist", "ids": ",".join(ids), "date": selected.isoformat(),
+        "starts_at": start.isoformat(), "ends_at": end.isoformat(),
+    })
+    assert response.status_code == 200, response.text
+    assert [c["availability_on_interval"] for c in response.json()["columns"]] == [
+        "published_open", "unknown",
     ]

@@ -146,3 +146,56 @@ def test_postgres_compare_date_bounded_cross_day_blockers():
             assert db.execute(snapshot_query).all() == before
             assert db.query(Booking).count() == db.query(BookingHold).count() == 0
             assert not db.new and not db.dirty and not db.deleted
+
+
+        # The exact same real PostgreSQL fixture exercises the new interval CTE,
+        # including its correlated buffer guard and explicit cross-midnight bounds.
+        interval_start = day_end - timedelta(minutes=30)
+        interval_end = day_end + timedelta(minutes=30)
+        interval_args = {
+            "target_type": "artist", "ids": ",".join(ids), "date": selected,
+            "starts_at": interval_start.astimezone(MSK).isoformat(),
+            "ends_at": interval_end.isoformat(),
+        }
+        loaded.clear()
+        with Session(engine) as db:
+            before = db.execute(snapshot_query).all()
+            event.listen(AvailabilitySlot, "load", on_load)
+            try:
+                interval = compare_candidates(**interval_args, db=db)
+                assert interval["availability_date"] == selected
+                assert interval["availability_starts_at"] == interval_start.isoformat().replace(
+                    "+00:00", "Z"
+                )
+                assert interval["availability_ends_at"] == interval_end.isoformat().replace(
+                    "+00:00", "Z"
+                )
+                assert "availability_on_date" not in interval["detail_fields"]
+                assert [column["availability_on_interval"] for column in interval["columns"]] == [
+                    "unknown", "published_open", "unknown",
+                ]
+                assert set(loaded) == expected_loaded and len(loaded) == 3
+            finally:
+                event.remove(AvailabilitySlot, "load", on_load)
+            assert db.execute(snapshot_query).all() == before
+            assert not db.new and not db.dirty and not db.deleted
+
+        with Session(engine) as db:
+            # A positive before-buffer on the touching right boundary must not
+            # become a positive signal just because raw timestamps do not overlap.
+            db.add(AvailabilitySlot(
+                resource_type="artist", resource_id=second,
+                starts_at=day_end + timedelta(hours=2),
+                ends_at=day_end + timedelta(hours=3),
+                status="busy", buffer_before_min=30,
+            ))
+            db.commit()
+        with Session(engine) as db:
+            before = db.execute(snapshot_query).all()
+            guarded = compare_candidates(**interval_args, db=db)
+            assert [column["availability_on_interval"] for column in guarded["columns"]] == [
+                "unknown", "unknown", "unknown",
+            ]
+            assert db.execute(snapshot_query).all() == before
+            assert db.query(Booking).count() == db.query(BookingHold).count() == 0
+            assert not db.new and not db.dirty and not db.deleted

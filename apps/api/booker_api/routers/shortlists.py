@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import date as calendar_date
 from datetime import datetime, time, timedelta, timezone
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from booker_api.calendar import open_slots_unmasked, ranges_overlap
 from booker_api.db import get_db
@@ -245,6 +247,8 @@ def _artist_compare_details(raw: str | None) -> dict:
 
 def _compare_day(
     value: str | None,
+    *,
+    current: datetime | None = None,
 ) -> tuple[calendar_date | None, datetime | None, datetime | None]:
     if value is None:
         return None, None, None
@@ -254,10 +258,43 @@ def _compare_day(
         raise HTTPException(400, "date: ожидается дата YYYY-MM-DD") from exc
     if selected.isoformat() != value:
         raise HTTPException(400, "date: ожидается дата YYYY-MM-DD")
-    if selected < now().astimezone(MSK).date():
+    if selected < (current or now()).astimezone(MSK).date():
         raise HTTPException(400, "date: нельзя выбрать прошедший день")
     start = datetime.combine(selected, time.min, tzinfo=MSK).astimezone(timezone.utc)
     return selected, start, start + timedelta(days=1)
+
+
+_INTERVAL_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)"
+)
+
+
+def _compare_interval(
+    selected: calendar_date | None,
+    starts_at: str | None,
+    ends_at: str | None,
+    current: datetime,
+) -> tuple[datetime, datetime] | None:
+    if starts_at is None and ends_at is None:
+        return None
+    if selected is None or starts_at is None or ends_at is None:
+        raise HTTPException(400, "Укажите дату и обе границы интервала")
+
+    def parse(value: str) -> datetime:
+        if not _INTERVAL_TIMESTAMP.fullmatch(value) or value.endswith("-00:00"):
+            raise ValueError("Expected explicit RFC3339 timezone")
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+
+    try:
+        start, end = parse(starts_at), parse(ends_at)
+        start_date = start.astimezone(MSK).date()
+        # Check that both explicit instants also have representable MSK times.
+        end.astimezone(MSK)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(400, "Некорректные границы интервала") from exc
+    if start_date != selected or start <= current or end <= start:
+        raise HTTPException(400, "Интервал должен начинаться в выбранную дату и в будущем")
+    return start, end
 
 
 def _compare_date_availability(
@@ -267,28 +304,65 @@ def _compare_date_availability(
     resources_by_entity: dict[str, list[str]],
     day_start: datetime,
     day_end: datetime,
+    *,
+    interval: tuple[datetime, datetime] | None = None,
+    current: datetime | None = None,
 ) -> dict[str, str]:
     """Return only a conservative public signal; never expose slots or blocking reasons."""
-    current = now()
+    current = current or now()
     available_resources: dict[str, str] = {}
+    horizon_predicates = []
     unknown = {entity.id: "unknown" for entity in entities}
     for entity in entities:
         through = getattr(entity, "calendar_confirmed_through", None)
-        if not through or aware(through) < day_end:
+        if not through or aware(through) < (interval[1] if interval else day_end):
             continue
         if target_type == "venue" and (
             getattr(entity, "listing_origin", None) != "owner"
             or getattr(entity, "availability_mode", None) != "owner"
         ):
             continue
-        for resource_id in resources_by_entity.get(entity.id, []):
+        entity_resources = resources_by_entity.get(entity.id, [])
+        for resource_id in entity_resources:
             available_resources[resource_id] = entity.id
+        if interval and entity_resources:
+            horizon_predicates.append(and_(
+                AvailabilitySlot.resource_id.in_(entity_resources),
+                AvailabilitySlot.ends_at <= aware(through),
+            ))
     if not available_resources:
         return unknown
 
     resource_type = "artist" if target_type == "artist" else "hall"
     # Keep candidate and blocker reads in one statement snapshot. A blocker
     # outside the selected day can still overlap a candidate that spans midnight.
+    candidate_location = (
+        AvailabilitySlot.starts_at < day_end,
+        AvailabilitySlot.ends_at > day_start,
+    )
+    if interval:
+        start, end = interval
+        # Buffers are unbounded. Do not guess a maximum or ignore possible
+        # adjacent interference. A directional EXISTS guard avoids materializing
+        # buffered history and can conservatively yield unknown.
+        peer = aliased(AvailabilitySlot)
+        possible_buffer_conflict = select(peer.id).where(
+            peer.resource_type == AvailabilitySlot.resource_type,
+            peer.resource_id == AvailabilitySlot.resource_id,
+            peer.status.in_(("busy", "held", "confirmed")),
+            or_(
+                and_(peer.buffer_after_min > 0, peer.starts_at < AvailabilitySlot.ends_at),
+                and_(peer.buffer_before_min > 0, peer.ends_at > AvailabilitySlot.starts_at),
+            ),
+        ).correlate(AvailabilitySlot).exists()
+        candidate_location = (
+            AvailabilitySlot.starts_at <= start,
+            AvailabilitySlot.ends_at >= end,
+            or_(*horizon_predicates),
+            AvailabilitySlot.buffer_before_min == 0,
+            AvailabilitySlot.buffer_after_min == 0,
+            ~possible_buffer_conflict,
+        )
     open_candidates = (
         select(
             AvailabilitySlot.id,
@@ -301,8 +375,7 @@ def _compare_date_availability(
             AvailabilitySlot.resource_id.in_(available_resources),
             AvailabilitySlot.status == "open",
             AvailabilitySlot.starts_at > current,
-            AvailabilitySlot.starts_at < day_end,
-            AvailabilitySlot.ends_at > day_start,
+            *candidate_location,
         )
         .cte("compare_open_candidates")
     )
@@ -357,6 +430,9 @@ def compare_candidates(
     ids: str = Query(..., description="Comma-separated 2–4 ids"),
     date: str | None = Query(default=None, description="Explicit Moscow calendar date, YYYY-MM-DD"),
     db: Session = Depends(get_db),
+    starts_at: Annotated[str | None, Query(description="Explicit interval start RFC3339")] = None,
+    ends_at: Annotated[str | None, Query(description="Explicit interval end RFC3339")] = None,
+    request: Request = None,
 ):
     normalized = target_type.strip().lower()
     if normalized not in ALLOWED_TYPES:
@@ -366,7 +442,16 @@ def compare_candidates(
         raise HTTPException(400, "Нужно 2–4 id")
     if len(set(id_list)) != len(id_list):
         raise HTTPException(400, "Дубликаты id")
-    selected_date, day_start, day_end = _compare_day(date)
+    current = now() if starts_at is not None or ends_at is not None else None
+    selected_date, day_start, day_end = _compare_day(date, current=current)
+    interval = None
+    if current is not None:
+        if request is not None and any(
+            len(request.query_params.getlist(key)) > 1
+            for key in ("date", "starts_at", "ends_at")
+        ):
+            raise HTTPException(400, "Дублирующиеся границы интервала")
+        interval = _compare_interval(selected_date, starts_at, ends_at, current)
 
     columns: list[dict] = []
     organizations: dict[str, str] = {}
@@ -452,10 +537,21 @@ def compare_candidates(
     }
     if selected_date is not None:
         availability = _compare_date_availability(
-            db, normalized, entities, resources_by_entity, day_start, day_end
+            db, normalized, entities, resources_by_entity, day_start, day_end,
+            interval=interval, current=current,
         )
+        field = "availability_on_interval" if interval else "availability_on_date"
         for column in columns:
-            column["availability_on_date"] = availability[column["id"]]
-        result["detail_fields"].append("availability_on_date")
+            column[field] = availability[column["id"]]
+        result["detail_fields"].append(field)
         result["availability_date"] = selected_date.isoformat()
+        if interval:
+            result["availability_starts_at"], result["availability_ends_at"] = (
+                value.isoformat().replace("+00:00", "Z") for value in interval
+            )
+            result["note"] += (
+                " Опубликованное окно не гарантирует бронирование. "
+                "При неполном подтверждении или возможном конфликте, включая буферы, "
+                "нет подтверждённых данных."
+            )
     return result
