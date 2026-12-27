@@ -425,26 +425,57 @@
   .shared-profile-content > div { font-size: 9px; }
   .shared-collection-reference .profile-media-empty { padding: 27px 12px 90px; }
   .site-content .compare-heading h1 { font-size: 34px; }
-  .site-content .compare-heading p { font-size: 11px; }
-  .site-content .compare-scroll-hint { display: block; margin: 0 0 10px; color: #536743; font-size: 12px; line-height: 1.5; }
+  .site-content .compare-heading p { color: #675848; font-size: 13px; }
+  .compare-categories > p { color: #675848; font-size: 12px; }
+  .compare-categories nav a { font-size: 13px; border-radius: 999px; }
+  .compare-categories a > span { color: #765020; }
+  .compare-categories a:hover { background: #faebd3; }
+  .compare-categories a.is-active { background: linear-gradient(125deg, #ffe7ab, #f3c776); }
+  .site-content .compare-scroll-hint { display: block; margin: 0 0 12px; color: #685642; font-size: 13px; line-height: 1.5; }
   .compare-table-scroll {
     --label-width: clamp(86px, 26vw, 110px);
+    scrollbar-color: #b99563 transparent;
     container-type: inline-size;
     scroll-padding-left: var(--label-width);
   }
   .site-content .compare-reference .compare-table { --compare-min-width: 100%; border-spacing: 0; }
-  .compare-table thead th:not(:first-child) { width: min(210px, 100cqi - var(--label-width)); }
-  .compare-reference .profile-media.is-compact { min-height: 100px; }
+  .compare-table :is(th, td) {
+    background: #fffaf3;
+    color: #38291e;
+    border-bottom: 1px solid #e8dac8;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .compare-table tbody tr:nth-child(odd) td { background: #faf2e7; }
+  .compare-table thead th:not(:first-child) {
+    width: min(210px, 100cqi - var(--label-width));
+    background: #fff8ee;
+    border-color: #ecddc9;
+    padding: 0;
+  }
+  .compare-profile-heading { padding: 12px 12px 14px; }
+  .compare-reference .profile-media.is-compact { min-height: 110px; border-radius: 12px; }
+  .compare-reference .profile-media-empty { padding: 12px 6px 6px; --bk-ink-2: #504030; }
+  .compare-reference .profile-media-empty > span:last-child { font-size: 11px; line-height: 1.25; }
+  .compare-profile-name { margin: 0 3px 4px; font: 500 21px/1.15 var(--bk-serif); }
+  .compare-profile-category { margin: 0 3px; color: #67533f; font-size: 12px; }
+  .compare-verified > span { color: #79551e; }
+  .compare-table .is-unknown { color: #67533f; }
+  .compare-table .compare-price-cell { color: #38291e; font: 500 17px/1.35 var(--bk-serif); }
+  .site-content .compare-table tfoot .btn { min-height: 42px; font: 500 15px/1.2 var(--bk-serif); }
   .compare-table th:first-child {
     position: sticky;
     left: 0;
     z-index: 2;
     width: var(--label-width);
     border-radius: 0;
-    background: #f1eee5;
-    color: #485e39;
-    box-shadow: inset -1px 0 #d3d9c8;
-    font-size: 11px;
+    padding-inline: clamp(3px, 10vw - 35px, 9px);
+    background: #f6ede1;
+    color: #302419;
+    box-shadow: inset -1px 0 #c19553, inset 0 -1px #e8dac8;
+    font-size: clamp(12px, 3.3vw, 14px);
+    font-weight: 700;
   }
 }
 @media (max-width: 420px) {

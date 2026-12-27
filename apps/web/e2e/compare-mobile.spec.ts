@@ -75,6 +75,58 @@ for (const [width, height] of [[320, 720], [390, 844], [430, 932], [1440, 900]])
   });
 }
 
+for (const [width, height] of [[320, 720], [390, 844], [430, 932]]) {
+  for (const kind of ["artist", "venue"] as const) {
+    test(`mobile cream comparison ${kind} at ${width}px`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await openComparison(page, kind, 4);
+      const table = page.locator(".compare-table");
+      await expect(table).toBeVisible();
+      const region = page.locator(".compare-table-scroll");
+      await region.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      if (process.env.PUB06_DIR) {
+        await page.screenshot({ path: info.outputPath("first.png") });
+        await region.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+        await page.screenshot({ path: info.outputPath("last.png") });
+      }
+      const label = table.locator("tbody th").first();
+      if (kind === "venue") {
+        const capacity = table.getByRole("rowheader", { name: "Вместимость" });
+        expect(await capacity.evaluate(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length;
+        })).toBe(1);
+      }
+      await expect(label).toHaveCSS("background-color", "rgb(246, 237, 225)");
+      await expect(label).toHaveCSS("font-weight", "700");
+      await expect(label).toHaveCSS("box-shadow", /rgb\(193, 149, 83\)/);
+      const cells = table.locator("tbody tr > td:first-of-type");
+      await expect(cells.first()).toHaveCSS("background-color", "rgb(250, 242, 231)");
+      await expect(cells.nth(1)).toHaveCSS("background-color", "rgb(255, 250, 243)");
+      const contrasts = await page.locator(".compare-scroll-hint, .compare-table :is(th, td, .compare-profile-name, .compare-profile-category, .btn, .compare-verified > span, .profile-media-empty > span:last-child)").evaluateAll(elements => {
+        function luminance(color: string) {
+          const channels = color.match(/\d+/g)!.map(Number).map(value => value / 255);
+          const linear = channels.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        }
+        return elements.map(el => {
+          let surface = el;
+          while (surface.parentElement && getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)") surface = surface.parentElement;
+          const ink = luminance(getComputedStyle(el).color);
+          const background = getComputedStyle(surface);
+          const gradient = el.closest(".profile-media-empty");
+          const stops = gradient && getComputedStyle(gradient).backgroundImage.match(/rgb\([^)]+\)/g);
+          const paper = stops ? Math.min(...stops.map(luminance)) : luminance(background.backgroundColor);
+          return (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
+        });
+      });
+      expect(Math.min(...contrasts)).toBeGreaterThanOrEqual(4.5);
+      expect(await table.locator("th, td").evaluateAll(cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent))).toEqual([]);
+    });
+  }
+}
+
 for (const width of [320, 390, 430, 1440]) {
   for (const kind of ["artist", "venue"] as const) {
     for (const count of [2, 3, 4]) {
