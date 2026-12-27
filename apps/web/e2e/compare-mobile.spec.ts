@@ -35,6 +35,41 @@ async function openComparison(page: Page, kind: Kind, count: number, unavailable
   return columns;
 }
 
+for (const [width, height] of [[320, 720], [390, 844], [430, 932], [1440, 900]]) {
+  test(`vertical scroll at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await openComparison(page, "venue", 4);
+    const profile = page.locator(".compare-profile-name").first();
+    await expect(profile).toBeVisible();
+    const header = page.locator("header.top");
+    const nav = page.locator(".bottom-nav");
+    const navBefore = await nav.boundingBox();
+    const heading = page.locator(".compare-heading h1");
+    const top = await heading.evaluate(el => el.getBoundingClientRect().top);
+    await page.evaluate(distance => window.scrollTo({ top: distance, behavior: "instant" }), top - 12);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    const bottom = await header.evaluate(el => el.getBoundingClientRect().bottom);
+    const hit = await heading.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.left + 20, rect.top + 20));
+    });
+    console.log({ width, bottom, hit, heading: await heading.boundingBox(), navBefore });
+    await page.screenshot({ path: info.outputPath("scroll.png"), animations: "disabled" });
+    if (width < 768) {
+      expect.soft(bottom).toBeLessThanOrEqual(0);
+      expect.soft(hit).toBe(true);
+      expect(await nav.boundingBox()).toEqual(navBefore);
+      await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    } else {
+      expect(bottom).toBeGreaterThan(0);
+    }
+    await profile.focus();
+    await expect(profile).toBeFocused();
+    await profile.click({ trial: true });
+    await page.locator(".compare-table tfoot a").first().click({ trial: true });
+  });
+}
+
 for (const width of [320, 390, 430, 1440]) {
   for (const kind of ["artist", "venue"] as const) {
     for (const count of [2, 3, 4]) {

@@ -92,5 +92,6 @@
 /* Public supplier detail: the transparent header must not cover profile content. */
 body:has(.public-profile-reference) header.top { position: relative; top: auto; }
 @media (max-width: 767px) {
+  body:has(.compare-reference) header.top { position: relative; top: auto; }
   .site-content .public-profile-reference .sticky-cta { bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
 }
