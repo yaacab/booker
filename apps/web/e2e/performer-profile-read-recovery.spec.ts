@@ -53,6 +53,9 @@ test("performer profile read retry and latest selection never expose another art
     const select = widget.getByTestId("performer-artist-selector").locator("select");
     const retry = widget.getByRole("button", { name: "Повторить загрузку витрины" });
     const tariffForm = widget.getByTestId("performer-tariff-form");
+    // The separate package disclosure summary also includes the tariff title.
+    // Scope the existing visible-price assertions to the legacy tariff row itself.
+    const legacyTariff = (label: string) => widget.locator("ul.dashboard-list > li > span").filter({ hasText: `Тариф ${label}` });
     await page.goto("/cabinet/performer/services");
     await expect.poll(() => reads.includes(artists[0].resource_id)).toBeTruthy();
     await expect.soft(widget.getByRole("alert")).toBeVisible({ timeout: 1200 });
@@ -65,7 +68,7 @@ test("performer profile read retry and latest selection never expose another art
     else await page.reload(); // continue baseline to reproduce stale response independently
     await expect(summary).toContainText(artists[0].label);
     await expect(tariffForm).toBeVisible();
-    await expect(widget.getByText(`Тариф ${artists[0].label}`, { exact: false })).toBeVisible();
+    await expect(legacyTariff(artists[0].label)).toBeVisible();
 
     delayB = true;
     await select.selectOption(artists[1].resource_id);
@@ -82,7 +85,9 @@ test("performer profile read retry and latest selection never expose another art
     await page.waitForTimeout(350);
     await expect.soft(summary).toContainText(artists[2].label, { timeout: 1200 });
     await expect.soft(select).toHaveValue(artists[2].resource_id, { timeout: 1200 });
-    await expect.soft(widget.getByText(`Тариф ${artists[2].label}`, { exact: false })).toBeVisible({ timeout: 1200 });
+    await expect.soft(legacyTariff(artists[2].label)).toBeVisible({ timeout: 1200 });
+    // The stale artist must be absent from both legacy rows and package summaries.
+    await expect.soft(legacyTariff(artists[1].label)).toHaveCount(0, { timeout: 1200 });
     await expect.soft(widget.getByText(`Тариф ${artists[1].label}`, { exact: false })).toHaveCount(0, { timeout: 1200 });
     await expect.soft(widget.getByTestId("performer-public-link")).toHaveAttribute("href", `/artists/${artists[2].resource_id}`);
     await page.screenshot({ path: info.outputPath("late-selection.png") });
