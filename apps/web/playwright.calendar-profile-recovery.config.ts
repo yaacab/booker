@@ -59,5 +59,8 @@ export default defineConfig(isolated, {
     "support-session-restore-error.spec.ts",
     "support-ticket-list-read-error.spec.ts",
     "cabinet-focus-bottom-nav.spec.ts",
+    "catalog-focus-bottom-nav.spec.ts",
+    "compare-keyboard-focus.spec.ts",
+    "public-profile-secondary-focus.spec.ts",
   ],
 });
