@@ -51,11 +51,13 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
   // The server's public eligibility includes its enabled flag. A ready draft
   // can therefore only have publication_enabled as its remaining reason.
   const version = profile?.publication_state_version;
+  const knownVersion = typeof version === "number" && Number.isSafeInteger(version) && version >= 0;
   const readyOff = profile?.publication_enabled === false &&
     profile.publication_eligible === false &&
     reasonCodes.length === 1 && reasonCodes[0] === "publication_enabled" &&
-    typeof version === "number" && Number.isSafeInteger(version) && version >= 0;
-  const canPublish = readyOff && (role === "owner" || role === "admin");
+    knownVersion;
+  const canToggle = (role === "owner" || role === "admin") && knownVersion &&
+    (profile?.publication_enabled === true || readyOff);
 
   return (
     <DashboardWidget
@@ -147,7 +149,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                 <button
                   type="button"
                   className="btn"
-                  disabled={tariffBusy || (profile.publication_enabled !== true && !canPublish)}
+                  disabled={tariffBusy || !canToggle}
                   data-testid="performer-publication-toggle"
                   onClick={() =>
                     void setPublicationEnabled(!profile.publication_enabled).then((ok) => {

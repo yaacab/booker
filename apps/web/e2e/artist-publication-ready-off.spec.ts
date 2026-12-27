@@ -117,7 +117,9 @@ test("mocked publication read permits only exact ready-off owner/admin, not ambi
     { name: "unknown-eligibility", role: "owner", data: { ...ready, publication_eligible: undefined }, enable: false },
     { name: "unknown-enabled", role: "owner", data: { ...ready, publication_enabled: undefined }, enable: false },
     { name: "inconsistent-eligible-off", role: "owner", data: { ...ready, publication_eligible: true }, enable: false },
-    { name: "published-incomplete", role: "owner", data: { ...ready, publication_enabled: true, publication_reason_codes: ["tariff"] }, enable: true },
+    { name: "published-incomplete", role: "owner", data: { ...ready, publication_enabled: true, publication_reason_codes: ["tariff"], publication_state_version: 7 }, enable: true },
+    { name: "published-manager", role: "manager", data: { ...ready, publication_enabled: true, publication_reason_codes: [], publication_state_version: 1 }, enable: false },
+    { name: "published-unknown-version", role: "owner", data: { ...ready, publication_enabled: true, publication_state_version: undefined }, enable: false },
   ] as const;
   for (const variant of variants) {
     const org = { id: "publication-fixture-org", name: "Демо-организация", kind: "artist", role: variant.role };
