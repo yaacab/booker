@@ -718,3 +718,158 @@ def test_compare_date_does_not_expire_or_expose_expired_hold(client, SessionLoca
         assert hold.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)
         assert db.get(AvailabilitySlot, held_slot_id).status == "held"
         assert booking.status != "Cancelled"
+
+
+@pytest.mark.parametrize("blocker_status", ["busy", "held", "confirmed"])
+def test_compare_date_loads_only_day_candidates_and_bounded_blockers(
+    client, SessionLocal, blocker_status
+):
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.orm import Session
+
+    artists = _seed(client, ("DJ Bounded One", "DJ Bounded Two", "DJ Without Candidate"))["artists"]
+    first, second, third = (row["id"] for row in artists)
+    selected = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Moscow")).date() + timedelta(
+        days=5
+    )
+    day_start, day_end = _compare_msk_day(selected)
+    expected_loaded = set()
+    with SessionLocal() as db:
+        for resource_id in (first, second):
+            for i in range(80):
+                start = day_start - timedelta(days=100 + i)
+                db.add(
+                    AvailabilitySlot(
+                        resource_type="artist",
+                        resource_id=resource_id,
+                        starts_at=start,
+                        ends_at=start + timedelta(hours=1),
+                        status=("open", "busy", "held", "confirmed")[i % 4],
+                    )
+                )
+            db.add_all(
+                [
+                    AvailabilitySlot(
+                        resource_type="artist",
+                        resource_id=resource_id,
+                        starts_at=day_end,
+                        ends_at=day_end + timedelta(hours=1),
+                        status="open",
+                    ),
+                    AvailabilitySlot(
+                        resource_type="artist",
+                        resource_id=resource_id,
+                        starts_at=day_end + timedelta(days=20),
+                        ends_at=day_end + timedelta(days=20, hours=2),
+                        status="confirmed",
+                    ),
+                ]
+            )
+
+        # The first open extends across midnight; the blocker starts on the next
+        # day, but must mask the entire slot. Second's own slot remains open.
+        day_candidates = [
+            AvailabilitySlot(
+                resource_type="artist",
+                resource_id=resource_id,
+                starts_at=day_end - timedelta(hours=1),
+                ends_at=day_end + timedelta(hours=2),
+                status="open",
+            )
+            for resource_id in (first, second)
+        ]
+        cross_day = AvailabilitySlot(
+            resource_type="artist",
+            resource_id=first,
+            starts_at=day_end,
+            ends_at=day_end + timedelta(hours=1),
+            status=blocker_status,
+        )
+        db.add_all([*day_candidates, cross_day])
+        db.add_all(
+            [
+                AvailabilitySlot(
+                    resource_type="artist",
+                    resource_id=second,
+                    starts_at=day_end + timedelta(hours=2),
+                    ends_at=day_end + timedelta(hours=3),
+                    status="held",
+                ),
+                AvailabilitySlot(
+                    resource_type="hall",
+                    resource_id=second,
+                    starts_at=day_end,
+                    ends_at=day_end + timedelta(hours=1),
+                    status="confirmed",
+                ),
+                # Eligible resource, but no day candidate: do not load its blocker.
+                AvailabilitySlot(
+                    resource_type="artist",
+                    resource_id=third,
+                    starts_at=day_end,
+                    ends_at=day_end + timedelta(hours=1),
+                    status="held",
+                ),
+            ]
+        )
+        db.flush()
+        expected_loaded.update(slot.id for slot in [*day_candidates, cross_day])
+        db.commit()
+
+    loaded = []
+    compiled_postgres = []
+
+    def on_load(slot, _context):
+        loaded.append(slot.id)
+
+    def on_query(state):
+        if state.is_select and "availability_slots" in str(state.statement):
+            compiled_postgres.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    event.listen(AvailabilitySlot, "load", on_load)
+    event.listen(Session, "do_orm_execute", on_query)
+    try:
+        response = client.get(
+            "/compare", params={
+                "target_type": "artist",
+                "ids": f"{first},{second},{third}",
+                "date": selected.isoformat(),
+            }
+        )
+    finally:
+        event.remove(Session, "do_orm_execute", on_query)
+        event.remove(AvailabilitySlot, "load", on_load)
+    assert response.status_code == 200, response.text
+    assert [row["availability_on_date"] for row in response.json()["columns"]] == [
+        "unknown", "published_open", "unknown",
+    ]
+    assert set(loaded) == expected_loaded and len(loaded) == len(expected_loaded), (
+        f"loaded {len(loaded)} slot rows, expected {len(expected_loaded)}"
+    )
+    assert all(slot_id not in response.text for slot_id in expected_loaded)
+    # Publication eligibility reads scalar IDs; only the comparison query loads
+    # AvailabilitySlot entities. Compile its actual SQL for PostgreSQL too.
+    comparison_sql = [
+        statement for statement in compiled_postgres if "compare_open_candidates" in statement
+    ]
+    assert len(comparison_sql) == 1
+    assert "max(compare_open_candidates.ends_at)" in comparison_sql[0]
+    assert "min(compare_open_candidates.starts_at)" in comparison_sql[0]
+    print(f"{blocker_status}: loaded {len(loaded)} candidate/blocker rows; PostgreSQL compiled")
+
+
+def test_compare_date_maximum_iso_date_returns_unknown(client):
+    artists = _seed(client, ("DJ Max Day One", "DJ Max Day Two"))["artists"]
+    response = client.get(
+        "/compare",
+        params={
+            "target_type": "artist",
+            "ids": ",".join(row["id"] for row in artists),
+            "date": "9999-12-31",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["availability_date"] == "9999-12-31"
+    assert [row["availability_on_date"] for row in response.json()["columns"]] == [
+        "unknown", "unknown",
+    ]

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from booker_api.calendar import open_slots_unmasked, ranges_overlap
@@ -287,12 +287,41 @@ def _compare_date_availability(
         return unknown
 
     resource_type = "artist" if target_type == "artist" else "hall"
+    # Keep candidate and blocker reads in one statement snapshot. A blocker
+    # outside the selected day can still overlap a candidate that spans midnight.
+    open_candidates = (
+        select(
+            AvailabilitySlot.id,
+            AvailabilitySlot.resource_id,
+            AvailabilitySlot.starts_at,
+            AvailabilitySlot.ends_at,
+        )
+        .where(
+            AvailabilitySlot.resource_type == resource_type,
+            AvailabilitySlot.resource_id.in_(available_resources),
+            AvailabilitySlot.status == "open",
+            AvailabilitySlot.starts_at > current,
+            AvailabilitySlot.starts_at < day_end,
+            AvailabilitySlot.ends_at > day_start,
+        )
+        .cte("compare_open_candidates")
+    )
     slots = (
         db.query(AvailabilitySlot)
         .filter(
             AvailabilitySlot.resource_type == resource_type,
             AvailabilitySlot.resource_id.in_(available_resources),
-            AvailabilitySlot.status.in_(("open", "busy", "held", "confirmed")),
+            or_(
+                AvailabilitySlot.id.in_(select(open_candidates.c.id)),
+                and_(
+                    AvailabilitySlot.status.in_(("busy", "held", "confirmed")),
+                    AvailabilitySlot.resource_id.in_(select(open_candidates.c.resource_id)),
+                    AvailabilitySlot.starts_at
+                    < select(func.max(open_candidates.c.ends_at)).scalar_subquery(),
+                    AvailabilitySlot.ends_at
+                    > select(func.min(open_candidates.c.starts_at)).scalar_subquery(),
+                ),
+            ),
         )
         .all()
     )
