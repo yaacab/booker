@@ -2,7 +2,7 @@ from collections.abc import Generator
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import Text, create_engine, event, inspect, text
+from sqlalchemy import VARCHAR, Text, create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -48,17 +48,24 @@ def _ensure_sqlite_tariff_package_columns(bind) -> None:
         if table not in tables:
             continue
         columns = {column["name"]: column for column in inspector.get_columns(table)}
-        column = columns.get("public_package_json")
-        if column is None:
-            missing.append(table)
-        elif (
-            not isinstance(column["type"], Text)
-            or column["nullable"] is not True
-            or column["default"] is not None
+        for name, ddl in (
+            ("public_package_json", "public_package_json TEXT"),
+            ("package_disclosure_sha256", "package_disclosure_sha256 VARCHAR(64)"),
         ):
-            raise RuntimeError(f"incompatible {table}.public_package_json")
-    for table in missing:
-        _add_column_if_missing(bind, table, "public_package_json", "public_package_json TEXT")
+            column = columns.get(name)
+            if column is None:
+                missing.append((table, name, ddl))
+                continue
+            column_type = column["type"]
+            expected_type = (
+                isinstance(column_type, Text)
+                if name == "public_package_json"
+                else isinstance(column_type, VARCHAR) and column_type.length == 64
+            )
+            if not expected_type or column["nullable"] is not True or column["default"] is not None:
+                raise RuntimeError(f"incompatible {table}.{name}")
+    for table, name, ddl in missing:
+        _add_column_if_missing(bind, table, name, ddl)
 
 
 def ensure_missing_columns(bind) -> None:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import Text, create_engine, inspect, text
+from sqlalchemy import VARCHAR, Text, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -131,7 +131,7 @@ def test_predecessor_copy_upgrade_preserves_rows_and_foreign_keys(tmp_path):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == PACKAGE_HEAD
+            == DISCLOSURE_HEAD
         )
         assert connection.execute(text("PRAGMA integrity_check")).scalar_one() == "ok"
         assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
@@ -163,7 +163,7 @@ def test_legacy_sqlite_startup_adopted_idempotently_by_alembic(tmp_path):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == PACKAGE_HEAD
+            == DISCLOSURE_HEAD
         )
     engine.dispose()
 
@@ -230,5 +230,171 @@ def test_postgres_predecessor_adds_nullable_package_without_data_rewrite():
         with engine.connect() as connection:
             assert (
                 connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == PACKAGE_HEAD
+                == DISCLOSURE_HEAD
+            )
+
+
+DISCLOSURE_HEAD = "f46d78ea9fb2"
+DRAFT_TEXT = (
+    '{"version": 1, "items": [{"category":"sound","label":"Черновик","fulfilment":"included"}]}'
+)
+STORAGE_SENTINEL = "a" * 64  # synthetic column-adoption marker, not an actual consent
+
+
+def _seed_package_predecessor(engine):
+    _seed_predecessor(engine)
+    with engine.begin() as connection:
+        for table in TABLES:
+            connection.execute(
+                text(f"UPDATE {table} SET public_package_json=:draft"), {"draft": DRAFT_TEXT}
+            )
+
+
+def _assert_disclosure_storage(engine, value=None):
+    _assert_columns(engine)
+    _assert_legacy_rows(engine, DRAFT_TEXT)
+    inspector = inspect(engine)
+    for table in TABLES:
+        columns = {column["name"]: column for column in inspector.get_columns(table)}
+        assert "package_disclosure_sha256" in columns
+        column = columns["package_disclosure_sha256"]
+        assert isinstance(column["type"], VARCHAR) and column["type"].length == 64
+        assert column["nullable"] is True and column["default"] is None
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text(f"SELECT package_disclosure_sha256 FROM {table}")
+                ).scalar_one()
+                == value
+            )
+    with Session(engine) as db:
+        assert db.get(ArtistTariff, ARTIST_ORIGINAL[0]).package_disclosure_sha256 == value
+        assert db.get(VenueTariff, VENUE_ORIGINAL[0]).package_disclosure_sha256 == value
+
+
+def test_disclosure_copy_upgrade_preserves_existing_drafts_and_price(tmp_path):
+    original, copy = tmp_path / "drafts.db", tmp_path / "copy.db"
+    command.upgrade(_config(original), PACKAGE_HEAD)
+    source = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{original}"))
+    _seed_package_predecessor(source)
+    source.dispose()
+    original_bytes = original.read_bytes()
+    with sqlite3.connect(original) as source_db, sqlite3.connect(copy) as target_db:
+        source_db.backup(target_db)
+
+    config = _config(copy)
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    engine = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{copy}"))
+    _assert_disclosure_storage(engine)
+    _assert_fk_enforced(engine)
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == DISCLOSURE_HEAD
+        )
+        assert connection.execute(text("PRAGMA integrity_check")).scalar_one() == "ok"
+        assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
+    assert original.read_bytes() == original_bytes
+    engine.dispose()
+
+
+def test_disclosure_sqlite_helper_and_later_alembic_adoption_preserve_data(tmp_path):
+    path = tmp_path / "adopt-disclosure.db"
+    config = _config(path)
+    command.upgrade(config, PACKAGE_HEAD)
+    engine = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{path}"))
+    _seed_package_predecessor(engine)
+    ensure_sqlite_columns(engine)
+    ensure_sqlite_columns(engine)
+    _assert_disclosure_storage(engine)
+
+    with engine.begin() as connection:
+        for table in TABLES:
+            connection.execute(
+                text(f"UPDATE {table} SET package_disclosure_sha256=:marker"),
+                {"marker": STORAGE_SENTINEL},
+            )
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    ensure_sqlite_columns(engine)
+    _assert_disclosure_storage(engine, STORAGE_SENTINEL)
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == DISCLOSURE_HEAD
+        )
+    engine.dispose()
+
+
+def test_disclosure_fresh_model_and_sqlite_helpers_have_no_default():
+    engine = enable_sqlite_foreign_keys(create_engine("sqlite://"))
+    Base.metadata.create_all(engine)
+    ensure_sqlite_columns(engine)
+    ensure_sqlite_columns(engine)
+    _seed_package_predecessor(engine)
+    _assert_disclosure_storage(engine)
+    _assert_fk_enforced(engine)
+    engine.dispose()
+
+
+@pytest.mark.parametrize("startup", [False, True])
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "INTEGER",
+        "TEXT",
+        "VARCHAR(32)",
+        "VARCHAR(64) DEFAULT 'legacy'",
+        "VARCHAR(64) NOT NULL DEFAULT ''",
+    ],
+)
+def test_disclosure_incompatible_existing_column_blocks_before_first_alter(tmp_path, startup, ddl):
+    path = tmp_path / "incompatible-disclosure.db"
+    config = _config(path)
+    command.upgrade(config, PACKAGE_HEAD)
+    engine = enable_sqlite_foreign_keys(create_engine(f"sqlite:///{path}"))
+    _seed_package_predecessor(engine)
+    # The second table is incompatible, so the first table must not be altered.
+    with engine.begin() as connection:
+        connection.execute(
+            text(f"ALTER TABLE venue_tariffs ADD COLUMN package_disclosure_sha256 {ddl}")
+        )
+    with pytest.raises(RuntimeError, match="incompatible .*package_disclosure_sha256"):
+        if startup:
+            ensure_sqlite_columns(engine)
+        else:
+            command.upgrade(config, "head")
+    assert "package_disclosure_sha256" not in {
+        c["name"] for c in inspect(engine).get_columns("artist_tariffs")
+    }
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == PACKAGE_HEAD
+        )
+        for table in TABLES:
+            assert (
+                connection.execute(text(f"SELECT public_package_json FROM {table}")).scalar_one()
+                == DRAFT_TEXT
+            )
+    engine.dispose()
+
+
+@pytest.mark.postgres_integration
+def test_postgres_disclosure_predecessor_keeps_existing_drafts_opted_out():
+    dsn = os.environ.get("TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Dedicated PostgreSQL fixture required")
+    with isolated_postgres_schema(dsn) as (engine, config, _):
+        command.upgrade(config, PACKAGE_HEAD)
+        _seed_package_predecessor(engine)
+        command.upgrade(config, "head")
+        command.upgrade(config, "head")
+        _assert_disclosure_storage(engine)
+        _assert_fk_enforced(engine)
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                == DISCLOSURE_HEAD
             )

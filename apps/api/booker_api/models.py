@@ -402,6 +402,7 @@ class ArtistTariff(Base):
     honorarium_rub: Mapped[int] = mapped_column(Integer)
     hours: Mapped[int] = mapped_column(Integer, default=2)
     public_package_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    package_disclosure_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class VenueTariff(Base):
@@ -412,6 +413,7 @@ class VenueTariff(Base):
     title: Mapped[str] = mapped_column(String(255))
     honorarium_rub: Mapped[int] = mapped_column(Integer)
     public_package_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    package_disclosure_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class AvailabilitySlot(Base):

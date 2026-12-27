@@ -590,7 +590,7 @@ def test_support_runtime_schema_can_be_adopted_by_later_migrations(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type = 'trigger'"
             ))
         }
-    assert revision == "e35c67d89ea1"
+    assert revision == "f46d78ea9fb2"
     assert {
         "contracts_offer_version_fk_insert",
         "contracts_offer_version_fk_update",
