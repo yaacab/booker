@@ -67,7 +67,7 @@ test("same-workspace artist selector scopes package and consent writes to the se
         if (id === b && failB) return reply({ detail: "synthetic temporary failure" }, 503);
         if (id === b && delayB) await hold;
         const row = rows[id as keyof typeof rows];
-        return reply({ id, name: entry.label, category: "dj", city: "Москва", verified: true, rider: {}, slots: [], tariffs: [org.role === "viewer" ? { id: row.id, title: row.title, honorarium_rub: row.honorarium_rub } : row] });
+        return reply({ id, name: entry.label, category: "dj", city: "Москва", verified: true, publication_enabled: false, publication_eligible: false, rider: {}, slots: [], tariffs: [org.role === "viewer" ? { id: row.id, title: row.title, honorarium_rub: row.honorarium_rub } : row] });
       }
       return reply({ items: [] });
     });
@@ -104,7 +104,9 @@ test("same-workspace artist selector scopes package and consent writes to the se
     await expect(summary).toContainText("Артист B");
     await expect(widget.getByTestId(`performer-tariff-package-${ta}`)).toHaveCount(0);
     await expect(widget.getByTestId(`performer-tariff-disclosure-${ta}`)).toHaveCount(0);
-    await expect(widget.getByTestId("performer-public-link")).toHaveAttribute("href", `/artists/${b}`);
+    await expect(widget.getByTestId("performer-public-link")).toHaveCount(0);
+    await expect(widget.getByTestId("performer-share-link")).toHaveCount(0);
+    await expect(widget.getByText("Публичная карточка пока недоступна заказчикам.", { exact: true })).toBeVisible();
     await draft.locator("summary").click();
     await draft.getByRole("button", { name: "Изменить параметры пакета" }).click();
     await expect(draft.getByLabel("Количество сетов")).toHaveValue("7");

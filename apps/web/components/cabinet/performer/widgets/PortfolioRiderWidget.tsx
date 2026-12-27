@@ -254,7 +254,7 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
             </section>
           ) : null}
 
-          {publicHref ? (
+          {publicHref && profile.id === artistId && profile.publication_eligible === true ? (
             <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
               <Link className="btn secondary" href={publicHref} data-testid="performer-public-link">
                 Открыть публичную витрину
@@ -266,7 +266,13 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
                 Поделиться / QR
               </Link>
             </div>
-          ) : null}
+          ) : (
+            <p className="timeline" style={{ marginTop: 12 }}>
+              {profile.publication_eligible === false
+                ? "Публичная карточка пока недоступна заказчикам."
+                : "Не удалось подтвердить доступность публичной карточки."}
+            </p>
+          )}
 
           {canManage ? (
             <form

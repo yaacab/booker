@@ -124,7 +124,9 @@ test("real same-workspace artists have stable selection and exact private tariff
   await expect(summary).toContainText(b.name);
   await expect(widget.getByTestId(`performer-tariff-package-${ta}`)).toHaveCount(0);
   await expect(widget.getByTestId(`performer-tariff-disclosure-${ta}`)).toHaveCount(0);
-  await expect(widget.getByTestId("performer-public-link")).toHaveAttribute("href", bPath);
+  await expect(widget.getByTestId("performer-public-link")).toHaveCount(0);
+  await expect(widget.getByTestId("performer-share-link")).toHaveCount(0);
+  await expect(widget.getByText("Публичная карточка пока недоступна заказчикам.", { exact: true })).toBeVisible();
   expect(writes).toEqual([]); expect(previews).toEqual([]);
 
   await draft.locator("summary").click();
