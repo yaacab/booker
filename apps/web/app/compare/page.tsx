@@ -28,16 +28,17 @@ type CompareColumn = {
   average_rating?: number;
   availability_on_date?: "published_open" | "unknown";
   availability_on_interval?: "published_open" | "unknown";
+  guest_fit?: "recorded_fit" | "published_fit" | "unknown";
   media_url?: string | null;
 };
 
 const fieldLabels: Record<string, string> = {
   city: "Город", category: "Категория", verified: "Проверка профиля", capacity: "Вместимость",
   honorarium_hint: "Стоимость", formats: "Форматы", travel_ok: "Выезд", district: "Район",
-  metro: "Метро", hall_count: "Залы", review_count: "Отзывы", availability_on_date: "Доступность на дату", availability_on_interval: "Доступность на время",
+  metro: "Метро", hall_count: "Залы", review_count: "Отзывы", availability_on_date: "Доступность на дату", availability_on_interval: "Доступность на время", guest_fit: "Зал на выбранное число гостей",
 };
 
-function comparisonFields(type: string, fields: string[], details?: string[], availabilityField: "availability_on_date" | "availability_on_interval" | null = null) {
+function comparisonFields(type: string, fields: string[], details?: string[], availabilityField: "availability_on_date" | "availability_on_interval" | "guest_fit" | null = null) {
   const legacy = ["city", "category", "verified", "honorarium_hint"];
   if (type === "venue") legacy.push("capacity");
   const allowed = type === "artist" ? ["formats", "travel_ok"] : ["district", "metro", "hall_count"];
@@ -64,7 +65,11 @@ function reviewLabel(column: CompareColumn) {
     : label;
 }
 
-function comparisonValue(column: CompareColumn, field: string) {
+function guestLabel(count: number): string {
+  return `${count.toLocaleString("ru-RU")} ${count % 10 === 1 && count % 100 !== 11 ? "гостя" : "гостей"}`;
+}
+
+function comparisonValue(column: CompareColumn, field: string, guestCount: number | null, hasDate: boolean) {
   if (field === "category") return column.category && column.category !== "неизвестно" ? categoryLabel(column.category) : null;
   if (field === "verified") {
     if (typeof column.verified !== "boolean") return null;
@@ -90,6 +95,11 @@ function comparisonValue(column: CompareColumn, field: string) {
   }
   if (field === "review_count") return reviewLabel(column);
   if (field === "availability_on_date" || field === "availability_on_interval") return column[field] === "published_open" ? "Есть опубликованное окно" : null;
+  if (field === "guest_fit" && guestCount !== null) {
+    if (hasDate && column.guest_fit === "published_fit") return `Есть опубликованное окно в зале на ${guestLabel(guestCount)}`;
+    if (!hasDate && column.guest_fit === "recorded_fit") return `В карточке есть зал на ${guestLabel(guestCount)}`;
+    return null;
+  }
   if (field === "city" || field === "capacity" || field === "honorarium_hint") return column[field];
   return null;
 }
@@ -144,6 +154,10 @@ function timeStamp(date: string, time: string): string | null {
   return parseInstant(timestamp) ? timestamp : null;
 }
 
+function parseGuestCount(value: string): number | null {
+  return /^[1-9][0-9]{0,9}$/.test(value) && Number(value) <= 2_147_483_647 ? Number(value) : null;
+}
+
 function CompareInner() {
   const params = useSearchParams();
   const targetType = (params.get("type") || "artist").toLowerCase();
@@ -157,15 +171,22 @@ function CompareInner() {
   const interval = hasInterval && !invalidDate && date && start && end && start.date === date && future(start) && before(start, end)
     ? { startsAt: starts[0], endsAt: ends[0], start, end } : null;
   const invalidInterval = hasInterval && !interval;
+  const guestParams = params.getAll("guest_count");
+  const hasGuests = guestParams.length > 0;
+  const guestCount = targetType === "venue" && guestParams.length === 1 ? parseGuestCount(guestParams[0]) : null;
+  const invalidGuests = hasGuests && guestCount === null;
   // Each exact selection has its own read state; stale responses cannot cross date/time scopes.
-  return <CompareSelection key={JSON.stringify([targetType, idsParam, dates, starts, ends])}
+  return <CompareSelection key={JSON.stringify([targetType, idsParam, dates, starts, ends, guestParams])}
     targetType={targetType} idsParam={idsParam} date={date} invalidDate={invalidDate}
-    interval={interval} invalidInterval={invalidInterval} hasInterval={hasInterval} query={params.toString()} />;
+    interval={interval} invalidInterval={invalidInterval} hasInterval={hasInterval} guestCount={guestCount}
+    guestRaw={guestCount !== null ? guestParams[0] : null} hasGuests={hasGuests} invalidGuests={invalidGuests} query={params.toString()} />;
 }
 
-function CompareSelection({ targetType, idsParam, date, invalidDate, interval, invalidInterval, hasInterval, query }: {
+function CompareSelection({ targetType, idsParam, date, invalidDate, interval, invalidInterval, hasInterval,
+  guestCount, guestRaw, hasGuests, invalidGuests, query }: {
   targetType: string; idsParam: string; date: string | null; invalidDate: boolean;
-  interval: Interval | null; invalidInterval: boolean; hasInterval: boolean; query: string;
+  interval: Interval | null; invalidInterval: boolean; hasInterval: boolean;
+  guestCount: number | null; guestRaw: string | null; hasGuests: boolean; invalidGuests: boolean; query: string;
 }) {
   const router = useRouter();
   const ids = idsParam.split(",").map((s) => s.trim()).filter(Boolean);
@@ -176,7 +197,11 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
   const [startInput, setStartInput] = useState(interval?.start.time || "");
   const [endInput, setEndInput] = useState(interval?.end.time || "");
   const [endDateInput, setEndDateInput] = useState(interval && interval.end.date !== date ? interval.end.date : "");
-  const invalidSelection = invalidDate || invalidInterval;
+  const [showGuests, setShowGuests] = useState(hasGuests && targetType === "venue");
+  const [guestInput, setGuestInput] = useState(guestRaw || "");
+  const [guestError, setGuestError] = useState("");
+  const invalidTimeSelection = invalidDate || invalidInterval;
+  const invalidSelection = invalidTimeSelection || invalidGuests;
   const timeRequested = Boolean(startInput || endInput || endDateInput);
   const inputChanged = dateInput !== (date || "") || startInput !== (interval?.start.time || "") ||
     endInput !== (interval?.end.time || "") || endDateInput !== (interval && interval.end.date !== date ? interval.end.date : "");
@@ -215,7 +240,8 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
       requested.set("starts_at", interval.startsAt);
       requested.set("ends_at", interval.endsAt);
     }
-    api<{ fields: string[]; detail_fields?: string[]; columns: CompareColumn[]; note?: string; availability_date?: string; availability_starts_at?: string; availability_ends_at?: string }>(
+    if (guestRaw !== null) requested.set("guest_count", guestRaw);
+    api<{ fields: string[]; detail_fields?: string[]; columns: CompareColumn[]; note?: string; availability_date?: string; availability_starts_at?: string; availability_ends_at?: string; guest_count?: number }>(
       `/compare?${requested.toString()}`, { signal: controller.signal },
     )
       .then(async (data) => {
@@ -227,10 +253,15 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
           } catch { return column; }
         }));
         if (cancelled) return;
-        const availabilityField = interval ? "availability_on_interval" : "availability_on_date";
-        const hasAvailability = date !== null && data.availability_date === date
-          && Array.isArray(data.detail_fields) && data.detail_fields.includes(availabilityField)
-          && (!interval || (matchingUtc(data.availability_starts_at, interval.start) && matchingUtc(data.availability_ends_at, interval.end)));
+        const availabilityField = guestCount !== null ? "guest_fit" : interval ? "availability_on_interval" : "availability_on_date";
+        const matchesDate = date !== null ? data.availability_date === date : data.availability_date === undefined;
+        const matchesTime = interval ? matchingUtc(data.availability_starts_at, interval.start) && matchingUtc(data.availability_ends_at, interval.end)
+          : data.availability_starts_at === undefined && data.availability_ends_at === undefined;
+        // A guest context requires the same hall's combined result and exact
+        // numeric/time echoes. Any-hall day/interval fields are not a fallback.
+        const hasAvailability = Array.isArray(data.detail_fields) && data.detail_fields.includes(availabilityField)
+          && (guestCount !== null ? data.guest_count === guestCount && matchesDate && matchesTime
+            : date !== null && matchesDate && (!interval || matchesTime));
         setAvailabilityConfirmed(hasAvailability);
         setFields(comparisonFields(targetType, data.fields || [], data.detail_fields, hasAvailability ? availabilityField : null));
         setColumns(enriched);
@@ -250,7 +281,7 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
       cancelled = true;
       controller.abort();
     };
-  }, [targetType, idsParam, date, invalidSelection, interval, validSelection, retry]);
+  }, [targetType, idsParam, date, invalidSelection, interval, guestCount, guestRaw, validSelection, retry]);
 
   const profileHref = (id: string) => `/${targetType === "venue" ? "venues" : "artists"}/${id}`;
   function changeDate(next: string | null, startsAt?: string, endsAt?: string) {
@@ -292,14 +323,32 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
     }
   }
 
+  function applyGuestCount() {
+    if (targetType !== "venue" || parseGuestCount(guestInput) === null) {
+      setGuestError("Укажите положительное целое число гостей от 1 до 2 147 483 647."); return;
+    }
+    const updated = new URLSearchParams(query);
+    updated.delete("guest_count");
+    updated.set("guest_count", guestInput);
+    router.push(`/compare?${updated.toString()}`, { scroll: false });
+  }
+
+  function clearGuestCount() {
+    setGuestInput(""); setGuestError(""); setShowGuests(false);
+    if (!hasGuests) return;
+    const updated = new URLSearchParams(query);
+    updated.delete("guest_count");
+    router.push(`/compare?${updated.toString()}`, { scroll: false });
+  }
+
   return (
     <main className="compare-reference catalog-reference page-enter">
       <Link className="profile-back" href="/cabinet/customer/favorites">← К избранному</Link>
       <header className="compare-heading"><div><h1>Сравнение кандидатов</h1><p>Сравните профили и выберите тех, кто лучше всего подходит вашему событию.</p></div><p className="compare-heading-note">Разные таланты.<br />Одно большое событие.</p></header>
-      {validSelection ? <form className={styles.dateForm} onSubmit={event => { event.preventDefault(); applySelection(); }}>
+      {validSelection ? <div className={styles.dateForm}><form onSubmit={event => { event.preventDefault(); applySelection(); }}>
         <div className={styles.dateControls}>
           <label>Дата события (МСК)<input type="date" value={dateInput} onChange={event => { setDateInput(event.target.value); setDateInputError(""); }} /></label>
-          {!timeRequested ? <button className="btn" type="submit" disabled={!dateInput || (!invalidSelection && !inputChanged)}>Проверить дату</button> : null}
+          {!timeRequested ? <button className="btn" type="submit" disabled={!dateInput || (!invalidTimeSelection && !inputChanged)}>Проверить дату</button> : null}
           {date !== null ? <button type="button" className="btn secondary" onClick={() => changeDate(null)}>Сбросить дату</button> : null}
         </div>
         <div className={styles.timeControls}>
@@ -309,7 +358,7 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
             <label>Начало (МСК)<input type="text" placeholder="ЧЧ:ММ" value={startInput} onChange={e => { setStartInput(e.target.value); setDateInputError(""); }} /></label>
             <label>Окончание (МСК)<input type="text" placeholder="ЧЧ:ММ" value={endInput} onChange={e => { setEndInput(e.target.value); setDateInputError(""); }} /></label>
             <label>Дата окончания (если другая)<input type="date" value={endDateInput} onChange={e => { setEndDateInput(e.target.value); setDateInputError(""); }} /></label>
-            {timeRequested ? <button className="btn" type="submit" disabled={!dateInput || (!invalidSelection && !inputChanged)}>Проверить время</button> : null}
+            {timeRequested ? <button className="btn" type="submit" disabled={!dateInput || (!invalidTimeSelection && !inputChanged)}>Проверить время</button> : null}
             {hasInterval || timeRequested ? <button type="button" className="btn secondary" onClick={clearTimes}>Сбросить время</button> : <button type="button" className="btn secondary" onClick={() => setShowTime(false)}>Скрыть время</button>}
           </div>
           <p>Без времени сравнивается день. Если время окончания в другой день, выберите эту дату.</p>
@@ -319,18 +368,33 @@ function CompareSelection({ targetType, idsParam, date, invalidDate, interval, i
         {interval ? <p><strong>Выбранное время: {interval.start.time} – {interval.end.date !== date ? interval.end.date.split("-").reverse().join(".") + " " : ""}{interval.end.time} (МСК).</strong></p> : null}
         <p>День по Москве. {interval ? "Одно опубликованное окно должно охватывать всё указанное время. " : ""}Опубликованное окно не гарантирует бронь; отсутствие данных не означает занятость.</p>
         {invalidDate || invalidInterval || dateInputError ? <p role="alert">{dateInputError || (invalidDate ? "Некорректная дата в ссылке. Укажите дату заново или сбросьте её." : "Некорректное время в ссылке. Укажите обе границы в будущем и дату заново или сбросьте время.")}</p> : null}
+      </form>
+      {targetType === "venue" || hasGuests ? <form className={styles.timeControls} onSubmit={event => { event.preventDefault(); applyGuestCount(); }}>
+        {targetType === "venue" ? (!showGuests ? <button type="button" className="btn secondary" onClick={() => setShowGuests(true)}>Указать число гостей</button> : <>
+          <p className={styles.timeHeading}>Число гостей (необязательно)</p>
+          <div className={styles.dateControls}>
+            <label>Количество гостей<input type="text" inputMode="numeric" placeholder="Не указано" value={guestInput}
+              onChange={event => { setGuestInput(event.target.value); setGuestError(""); }} /></label>
+            <button type="submit" className="btn" disabled={!guestInput || (!invalidGuests && guestInput === guestRaw)}>Проверить число гостей</button>
+            <button type="button" className="btn secondary" onClick={clearGuestCount}>{hasGuests || guestInput ? "Сбросить число гостей" : "Скрыть число гостей"}</button>
+          </div>
+          {guestCount !== null ? <p><strong>Выбранное число гостей: {guestCount.toLocaleString("ru-RU")}.</strong>{guestInput !== guestRaw ? " Нажмите «Проверить число гостей», чтобы обновить сравнение." : ""}</p> : null}
+          <p>Вместимость указана в карточке зала и не гарантирует фактическую рассадку или бронирование.{date ? " Проверяется одно окно в том же зале на выбранную дату или время." : ""}</p>
+        </>) : <button type="button" className="btn secondary" onClick={clearGuestCount}>Сбросить число гостей</button>}
+        {invalidGuests || guestError ? <p role="alert">{guestError || (targetType === "venue" ? "Число гостей в ссылке некорректно. Укажите число заново или сбросьте его." : "Число гостей можно указать только для сравнения площадок. Сбросьте его.")}</p> : null}
       </form> : null}
+      </div> : null}
       {!invalidSelection && !ready ? <div className="saved-collection-grid" role="status" aria-label="Загрузка сравнения"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div> : null}
-      {!invalidSelection && ready && !error && date !== null && !availabilityConfirmed && columns.length ? <p className={styles.dateNotice} role="status">Не удалось подтвердить доступность на выбранн{interval ? "ое время" : "ую дату"}. Остальные данные сравнения доступны ниже.</p> : null}
+      {!invalidSelection && ready && !error && (date !== null || guestCount !== null) && !availabilityConfirmed && columns.length ? <p className={styles.dateNotice} role="status">{guestCount !== null ? "Не удалось подтвердить соответствие числу гостей" : `Не удалось подтвердить доступность на выбранн${interval ? "ое время" : "ую дату"}`}. Остальные данные сравнения доступны ниже.</p> : null}
       {ready && error ? <article className="card saved-empty-state"><span className="saved-empty-icon" aria-hidden="true">⇄</span><h2>{readError ? "Не удалось загрузить сравнение" : "Кого сравним?"}</h2><p role="alert">{error}</p><div className="saved-empty-actions">{readError ? <button type="button" className="btn" onClick={() => setRetry((value) => value + 1)}>Повторить загрузку сравнения</button> : <><Link className="btn" href="/cabinet/customer/favorites">Выбрать из избранного</Link><Link className="btn secondary" href="/search">Открыть каталог</Link></>}</div></article> : null}
       {!invalidSelection && ready && !error && columns.length > 0 ? <div className="compare-layout">
         <aside className="compare-categories"><p>Подобрать ещё</p><nav aria-label="Найти кандидатов по категории">{Object.entries(CATEGORY).map(([code, label]) => <Link key={code} href={`/search?${new URLSearchParams({ category: code, kind: code === "venue" ? "venue" : "artist" }).toString()}`} className={columns.some((column) => column.category === code) ? "is-active" : undefined}><span aria-hidden="true">{code === "venue" ? "⌂" : code === "dj" ? "♫" : code === "photo" ? "◎" : "◇"}</span>{label}</Link>)}</nav></aside>
         <div className="compare-results">
           <p className="compare-scroll-hint" id="compare-scroll-hint">Прокрутите таблицу по горизонтали, чтобы увидеть всех кандидатов.</p>
           <div className="compare-table-scroll" aria-describedby="compare-scroll-hint" tabIndex={0} role="region" aria-label="Таблица сравнения кандидатов"><table className="compare-table" style={{ minWidth: `var(--compare-min-width, ${135 + columns.length * 210}px)` }}><caption className="catalog-sr-only">Публичные сведения о выбранных кандидатах</caption><thead><tr><th scope="col" className="compare-row-label">{columns.length} кандидата</th>{columns.map((column) => <th scope="col" key={column.id}><div className="compare-profile-heading"><div className="compare-profile-media"><Link href={profileHref(column.id)} aria-label={`Открыть профиль: ${column.name}`}><ProfileMedia src={column.media_url} name={column.name} compact /></Link><FavoriteToggle compact className="catalog-card-favorite" targetType={targetType === "venue" ? "venue" : "artist"} targetId={column.id} /></div><Link className="compare-profile-name" href={profileHref(column.id)}>{column.name}</Link><span className="compare-profile-category">{categoryLabel(column.category)}</span></div></th>)}</tr></thead><tbody>{fields.map((field) => <tr key={field}><th scope="row">{fieldLabels[field]}</th>{columns.map((column) => {
-          const raw = comparisonValue(column, field);
+          const raw = comparisonValue(column, field, guestCount, date !== null);
           const unknown = raw === null || raw === undefined || raw === "" || raw === "неизвестно";
-          const placeholder = (field === "availability_on_date" || field === "availability_on_interval") ? "Нет подтверждённых данных" : ["formats", "travel_ok", "district", "metro"].includes(field) ? "Не указано" : "Нет данных";
+          const placeholder = (field === "availability_on_date" || field === "availability_on_interval" || field === "guest_fit") ? "Нет подтверждённых данных" : ["formats", "travel_ok", "district", "metro"].includes(field) ? "Не указано" : "Нет данных";
           const value = unknown ? placeholder : String(raw);
           return <td key={`${column.id}-${field}`} className={`${unknown ? "is-unknown" : ""}${field === "honorarium_hint" ? " compare-price-cell" : ""}`}>{field === "verified" && column.verified === true ? <span className="compare-verified"><span aria-hidden="true">✓</span>{value}</span> : value}</td>;
         })}</tr>)}</tbody><tfoot><tr><th scope="row"><span className="catalog-sr-only">Выбрать кандидата</span></th>{columns.map((column) => <td key={column.id}><Link className="btn" href={profileHref(column.id)}>Открыть профиль <span aria-hidden="true">↗</span></Link></td>)}</tr></tfoot></table></div>{note ? <p className="compare-note">{note}</p> : null}</div>
