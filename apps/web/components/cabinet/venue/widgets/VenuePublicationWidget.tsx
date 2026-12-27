@@ -40,9 +40,20 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
     if (ok) onChanged?.();
   }
 
-  const reasons = (profile?.publication_reason_codes || []).map(
-    (code) => REASON_LABELS[code] || code,
-  );
+  const reasonCodes = profile?.publication_reason_codes;
+  const reasons = Array.isArray(reasonCodes)
+    ? reasonCodes.filter((code) => typeof code === "string").map((code) => REASON_LABELS[code] || code)
+    : [];
+  const stateVersion = profile?.publication_state_version;
+  const knownVersion = typeof stateVersion === "number" && Number.isSafeInteger(stateVersion) && stateVersion >= 0;
+  // The public gate includes the owner's switch itself. Only the exact
+  // server-reported off reason means every other publication condition passed.
+  const readyOff = profile?.publication_enabled === false && profile.publication_eligible === false
+    && knownVersion && Array.isArray(reasonCodes) && reasonCodes.length === 1 && reasonCodes[0] === "publication_enabled";
+  // The existing server endpoint separately requires real owner/admin
+  // membership and checks all evidence and the state version again.
+  const canTogglePublication = (role === "owner" || role === "admin") && knownVersion
+    && (profile?.publication_enabled === true || readyOff);
 
   return (
     <DashboardWidget
@@ -68,7 +79,9 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
             <li>
               {profile.publication_eligible
                 ? "● Серверный gate пройден"
-                : "○ Есть незакрытые условия публикации"}
+                : readyOff
+                  ? "● Все условия выполнены; карточка выключена"
+                  : "○ Есть незакрытые условия публикации"}
             </li>
             {publicHref ? (
               <li>
@@ -106,7 +119,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
                 <button
                   type="button"
                   className="btn"
-                  disabled={busy || (!profile.publication_eligible && !profile.publication_enabled)}
+                  disabled={busy || !canTogglePublication}
                   data-testid="venue-publication-toggle"
                   onClick={() =>
                     void setPublicationEnabled(!profile.publication_enabled).then((ok) => {
