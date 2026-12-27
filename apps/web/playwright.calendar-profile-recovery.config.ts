@@ -23,6 +23,7 @@ export default defineConfig(isolated, {
     "compare-date-real.spec.ts",
     "compare-interval.spec.ts",
     "compare-interval-real.spec.ts",
+    "compare-guests.spec.ts",
     "performer-private-tariff-package.spec.ts",
     "performer-profile-read-recovery.spec.ts",
     "venue-halls-refresh.spec.ts",
