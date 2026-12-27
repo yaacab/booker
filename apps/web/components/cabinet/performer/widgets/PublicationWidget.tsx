@@ -44,9 +44,18 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
     if (ok) onChanged?.();
   }
 
-  const reasons = (profile?.publication_reason_codes || []).map(
+  const reasonCodes = Array.isArray(profile?.publication_reason_codes) ? profile.publication_reason_codes : [];
+  const reasons = reasonCodes.filter(code => typeof code === "string").map(
     (code) => REASON_LABELS[code] || code,
   );
+  // The server's public eligibility includes its enabled flag. A ready draft
+  // can therefore only have publication_enabled as its remaining reason.
+  const version = profile?.publication_state_version;
+  const readyOff = profile?.publication_enabled === false &&
+    profile.publication_eligible === false &&
+    reasonCodes.length === 1 && reasonCodes[0] === "publication_enabled" &&
+    typeof version === "number" && Number.isSafeInteger(version) && version >= 0;
+  const canPublish = readyOff && (role === "owner" || role === "admin");
 
   return (
     <DashboardWidget
@@ -76,12 +85,14 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
               {profile.publication_enabled ? "● Публичная карточка включена" : "○ Публичная карточка выключена"}
             </li>
             <li>
-              {profile.publication_eligible
-                ? "● Серверный gate пройден"
-                : "○ Есть незакрытые условия публикации"}
+              {readyOff
+                ? "● Все условия выполнены. Осталось включить публичную карточку."
+                : profile.publication_eligible
+                  ? "● Серверный gate пройден"
+                  : "○ Есть незакрытые условия публикации"}
             </li>
           </ul>
-          {!profile.publication_eligible && reasons.length ? (
+          {!readyOff && !profile.publication_eligible && reasons.length ? (
             <ul className="timeline">
               {reasons.map((label) => (
                 <li key={label}>○ {label}</li>
@@ -136,7 +147,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                 <button
                   type="button"
                   className="btn"
-                  disabled={tariffBusy || (!profile.publication_eligible && !profile.publication_enabled)}
+                  disabled={tariffBusy || (profile.publication_enabled !== true && !canPublish)}
                   data-testid="performer-publication-toggle"
                   onClick={() =>
                     void setPublicationEnabled(!profile.publication_enabled).then((ok) => {
