@@ -21,6 +21,7 @@ export default defineConfig(isolated, {
     "artist-profile-facts.spec.ts",
     "compare-date.spec.ts",
     "compare-date-real.spec.ts",
+    "compare-interval.spec.ts",
     "performer-profile-read-recovery.spec.ts",
     "venue-halls-refresh.spec.ts",
     "studio-stale-draft.spec.ts",
