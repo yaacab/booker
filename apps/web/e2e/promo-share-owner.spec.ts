@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { API_BASE } from "./helpers";
+import { API_BASE, DEMO_ACCOUNTS, fetchMe, getJson, login, postJson } from "./helpers";
 
 for (const kind of ["artist", "venue"] as const) {
   test(`${kind} promo share prioritizes controls and preserves exact links and failure recovery`, async ({ browser, baseURL }, info) => {
@@ -142,3 +142,100 @@ for (const kind of ["artist", "venue"] as const) {
     }
   });
 }
+
+test("promo share tools wait for actual public availability and never offer a private draft URL", async ({ browser, request, baseURL }, info) => {
+  test.setTimeout(90_000);
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+  expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
+  expect(new URL(baseURL!).hostname).toBe("127.0.0.1");
+  const owner = await login(request, DEMO_ACCOUNTS.artist);
+  const candidates = (await fetchMe(request, owner.token)).organizations.filter(o => o.kind === "artist" && o.role === "owner");
+  const targets = await Promise.all(candidates.map(async org => ({
+    org, items: (await getJson<{ items: { resource_id: string; label: string }[] }>(request, `/organizations/${org.id}/calendar-targets`, owner.token, org.id)).items,
+  })));
+  const matches = targets.flatMap(({ org, items }) => items.filter(item => item.label === "DJ Nova").map(published => ({ org, published })));
+  expect(matches).toHaveLength(1);
+  const { org, published } = matches[0];
+  const publicPath = `/artists/${published.resource_id}`;
+  const draft = await postJson<{id:string}>(request, "/artists", owner.token, { organization_id: org.id, name: "E2E непубличный профиль", category: "dj" }, org.id);
+  const draftPath = `/artists/${draft.id}`;
+  expect((await request.get(API_BASE + publicPath)).status()).toBe(200);
+  expect((await request.get(API_BASE + draftPath)).status()).toBe(404);
+  expect((await getJson<{ publication_eligible: boolean }>(request, draftPath, owner.token, org.id)).publication_eligible).toBe(false);
+  const query = "?hall=synthetic-hall&tariff=synthetic-tariff";
+  for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+    const context = await browser.newContext({ baseURL, viewport, reducedMotion:"reduce", serviceWorkers:"block", proxy:{server:"http://127.0.0.1:9",bypass:"127.0.0.1"} });
+    let mode: "actual" | "pending" | "503" | "403" = "actual";
+    let release!:()=>void, started!:()=>void;
+    const hold = new Promise<void>(r=>{release=r});
+    const seen = new Promise<void>(r=>{started=r});
+    const qrUrls: string[] = [], errors: string[] = []; let writes = 0;
+    try {
+      await context.route(u => u.protocol === "http:" || u.protocol === "https:", async route => {
+        const req=route.request(),u=new URL(req.url());
+        if (u.hostname === "api.qrserver.com") {
+          qrUrls.push(u.searchParams.get("data") || "");
+          // A deterministic failure fixture, never contact the external QR provider.
+          return route.fulfill({status:503,body:"synthetic unavailable image",headers:{"Cache-Control":"no-store"}});
+        }
+        if (u.origin===new URL(baseURL!).origin) return route.continue();
+        if (u.origin!==new URL(API_BASE).origin) return route.abort();
+        if (u.pathname==="/promo/events" && req.method()==="POST") return route.fulfill({status:204,headers:{"access-control-allow-origin":new URL(baseURL!).origin}});
+        if (!["GET","OPTIONS"].includes(req.method())) { writes++;return route.abort(); }
+        if (u.pathname===publicPath && req.method()==="GET") {
+          expect(req.headers()["authorization"]).toBeUndefined();
+          expect(req.headers()["x-booker-org"]).toBeUndefined();
+          if(mode==="pending"){started();await hold;return route.continue();}
+          if(mode==="503"||mode==="403")return route.fulfill({status:Number(mode),json:{detail:"Synthetic public read failure"},headers:{"access-control-allow-origin":new URL(baseURL!).origin}});
+        }
+        if (u.pathname===draftPath&&req.method()==="GET") {
+          expect(req.headers()["authorization"]).toBeUndefined();
+          expect(req.headers()["x-booker-org"]).toBeUndefined();
+        }
+        return route.continue();
+      });
+      const page=await context.newPage();page.on("pageerror",e=>errors.push(e.message));
+      const main=page.locator("main.promo-reference");
+      const card=main.getByRole("region",{name:"Карточка для отправки"});
+      const absent=async()=>{
+        await expect.soft(main.getByRole("group",{name:"Способ отправки"})).toHaveCount(0,{timeout:800});
+        await expect.soft(main.getByLabel("Ссылка на профиль")).toHaveCount(0,{timeout:800});
+        await expect.soft(main.getByRole("button",{name:"Скопировать ссылку"})).toHaveCount(0,{timeout:800});
+        await expect.soft(main.getByRole("img",{name:"QR-код публичного профиля"})).toHaveCount(0,{timeout:800});
+        await expect.soft(main.getByText("Открывается у всех",{exact:true})).toHaveCount(0,{timeout:800});
+      };
+      await page.goto(draftPath+"/share"+query);
+      await expect(card.getByRole("alert")).toContainText("Профиль не найден или больше не опубликован.");
+      await absent();
+      expect.soft(qrUrls).toHaveLength(0);
+      await page.screenshot({path:info.outputPath(`${viewport.width}-actual-draft-404.png`),fullPage:true});
+      qrUrls.length=0;
+      mode="pending";
+      await page.goto(publicPath+"/share"+query,{waitUntil:"domcontentloaded"});
+      await seen;await expect(card.getByRole("status").filter({hasText:"Загружаем профиль"})).toBeVisible();
+      await absent();expect.soft(qrUrls).toHaveLength(0);
+      await page.screenshot({path:info.outputPath(`${viewport.width}-pending.png`),fullPage:true});
+      mode="actual";release();
+      await expect(card.getByRole("heading",{name:published.label})).toBeVisible();
+      await expect(card.getByText("QR-код не загрузился. Воспользуйтесь ссылкой.")).toBeVisible();
+      const url=`https://bukergo.ru${publicPath}?${new URLSearchParams({utm_source:"booker_share",utm_medium:"qr",utm_campaign:"artist_profile",hall:"synthetic-hall",tariff:"synthetic-tariff"})}`;
+      await expect(main.getByLabel("Ссылка на профиль")).toHaveValue(url);
+      expect(qrUrls).toContain(url);
+      for(const fault of ["403","503"] as const){
+        qrUrls.length=0;mode=fault;await page.reload();
+        await expect(card.getByRole("alert")).toBeVisible();await absent();expect.soft(qrUrls).toHaveLength(0);
+        await page.screenshot({path:info.outputPath(`${viewport.width}-error-${fault}.png`),fullPage:true});
+        mode="actual";await card.getByRole("button",{name:"Повторить загрузку"}).click();
+        await expect(card.getByRole("heading",{name:published.label})).toBeVisible();
+        await expect(main.getByLabel("Ссылка на профиль")).toHaveValue(url);
+        await expect(card.getByText("QR-код не загрузился. Воспользуйтесь ссылкой.")).toBeVisible();
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(viewport.width);
+      expect(writes).toBe(0);expect.soft(errors).toEqual([]);
+      await page.screenshot({path:info.outputPath(`${viewport.width}-recovered.png`),fullPage:true});
+    }finally{release();await context.close();}
+  }
+  expect((await request.get(API_BASE + draftPath)).status()).toBe(404);
+  expect((await request.get(API_BASE + publicPath)).status()).toBe(200);
+});

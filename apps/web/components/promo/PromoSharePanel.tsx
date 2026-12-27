@@ -30,12 +30,21 @@ const MEDIUMS: { id: PromoMedium; label: string; hint: string }[] = [
 
 export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
   const [medium, setMedium] = useState<PromoMedium>("qr");
-  const [preview, setPreview] = useState<ProfilePreview | null>(null);
-  const [error, setError] = useState("");
+  const [profileRead, setProfileRead] = useState<{
+    key: string;
+    preview: ProfilePreview | null;
+    error: string;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
   const [failedQrSrc, setFailedQrSrc] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  // A successful public read must belong to this exact profile and attempt.
+  const readKey = JSON.stringify([kind, profileId, retry]);
+  const currentRead = profileRead?.key === readKey ? profileRead : null;
+  const preview = currentRead?.preview ?? null;
+  const error = currentRead?.error ?? "";
+  const shareReady = preview !== null;
   const linkInput = useRef<HTMLInputElement>(null);
   const qrImage = useRef<HTMLImageElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -60,7 +69,7 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
   }, [kind, profileId, medium]);
 
   useEffect(() => {
-    if (medium === "qr") {
+    if (shareReady && medium === "qr") {
       trackPromoEvent("promo.qr.display", {
         profile_kind: kind,
         profile_id: profileId,
@@ -68,33 +77,36 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
         source: "booker_share",
       });
     }
-  }, [kind, profileId, medium, shareUrl]);
+  }, [kind, profileId, medium, shareUrl, shareReady]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setPreview(null);
-    setError("");
+    setProfileRead(null);
     fetch(`${apiBase()}${profilePath(kind, profileId)}`, { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) throw new Error(res.status === 404 ? "Профиль не найден или больше не опубликован." : "Не удалось загрузить профиль. Попробуйте ещё раз.");
+        if (!res.ok) throw new Error(res.status === 404 ? "Профиль не найден или больше не опубликован." : res.status === 403 ? "Профиль недоступен." : "Не удалось загрузить профиль. Попробуйте ещё раз.");
         const json = await res.json();
         if (!json || typeof json.name !== "string") throw new Error("Не удалось загрузить профиль. Попробуйте ещё раз.");
         return json as ProfilePreview;
       })
-      .then((json) => { if (!controller.signal.aborted) setPreview(json); })
-      .catch((err: Error) => { if (!controller.signal.aborted) setError(err.message.includes("Профиль") || err.message.includes("Не удалось") ? err.message : "Не удалось загрузить профиль. Попробуйте ещё раз."); });
+      .then((json) => { if (!controller.signal.aborted) setProfileRead({ key: readKey, preview: json, error: "" }); })
+      .catch((err: Error) => { if (!controller.signal.aborted) setProfileRead({
+        key: readKey, preview: null,
+        error: err.message.includes("Профиль") || err.message.includes("Не удалось") ? err.message : "Не удалось загрузить профиль. Попробуйте ещё раз.",
+      }); });
     return () => controller.abort();
-  }, [kind, profileId, retry]);
+  }, [kind, profileId, readKey]);
 
   useEffect(() => {
     setCopied(false);
     setCopyError("");
     if (medium !== "qr") setFailedQrSrc(null);
-    // An image rendered by SSR may have already failed before hydration attaches onError.
+    // The image may already have failed before this effect observes its new source.
     else if (qrImage.current?.complete && qrImage.current.naturalWidth === 0) setFailedQrSrc(qrSrc);
-  }, [shareUrl, medium, qrSrc]);
+  }, [shareUrl, medium, qrSrc, shareReady]);
 
   async function copyLink() {
+    if (!shareReady) return;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
@@ -123,7 +135,7 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
       <div className="promo-layout">
         <header className="promo-intro">
           <h1>{title}</h1>
-          <p>Отправьте профиль тем, с кем собираете событие. Посмотреть его можно без регистрации.</p>
+          <p>{shareReady ? "Отправьте профиль тем, с кем собираете событие. Посмотреть его можно без регистрации." : error ? "Профиль пока недоступен для отправки." : "Проверяем доступность публичного профиля."}</p>
         </header>
         <section className="promo-card" aria-label="Карточка для отправки">
           {error ? <div className="promo-load-error" role="alert"><h2>Профиль пока недоступен</h2><p>{error}</p><button type="button" className="btn secondary" onClick={() => setRetry(v => v + 1)}>Повторить загрузку</button></div>
@@ -139,6 +151,7 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
                 </dl>
               </div>
             </div> : <p role="status" className="promo-loading">Загружаем профиль…</p>}
+          {shareReady ? <>
           <div className="promo-mediums" role="group" aria-label="Способ отправки">
             {MEDIUMS.map(item => <button key={item.id} type="button" className={medium === item.id ? undefined : "secondary"} aria-pressed={medium === item.id} onClick={() => setMedium(item.id)}>{item.label}</button>)}
           </div>
@@ -155,12 +168,13 @@ export function PromoSharePanel({ kind, profileId, hallId, tariffId }: Props) {
               <Link className="promo-open" href={publicPath}>Открыть профиль</Link>
             </div>
           </div>
+          </> : null}
         </section>
-        <dl className="promo-benefits">
+        {shareReady ? <dl className="promo-benefits">
           <div><dt>Открывается у всех</dt><dd>Даже без аккаунта в Букере</dd></div>
           <div><dt>Актуальный профиль</dt><dd>Информация обновляется вместе с профилем</dd></div>
           <div><dt>Удобно делиться</dt><dd>Ссылка для переписки и QR-код для встречи</dd></div>
-        </dl>
+        </dl> : null}
       </div>
     </main>
   );
