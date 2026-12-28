@@ -62,7 +62,7 @@ async function loadApproved(scope: Scope, role: ConversationRole, id: string, si
   const side = role === "customer" ? "customer" : "supplier";
   if (!member || member.kind !== expectedKind || me.active_organization_id !== scope.orgId) throw new Unavailable();
 
-  const inbox = await api<{ items: InboxThread[] }>("/messages/inbox", opts);
+  const inbox = await api<{ items: InboxThread[] }>(`/messages/inbox?request_id=${encodeURIComponent(id)}`, opts);
   assertScope(scope, signal);
   const matches = Array.isArray(inbox.items) ? inbox.items.filter(item => item.request_id === id &&
     item.viewer_org_id === scope.orgId && item.viewer_side === side) : [];
