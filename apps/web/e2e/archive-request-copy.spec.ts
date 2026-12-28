@@ -10,7 +10,7 @@ import {
 test("archive request copy preserves linked and active states for owner and viewer", async ({
   page,
   request,
-}) => {
+}, info) => {
   test.setTimeout(120_000);
   const ctx = await seedCrossRoleEvent(request);
   const observer = await register(request, `e2e-archive-viewer-${Date.now()}@booker.test`, "E2E Archive Viewer");
@@ -100,6 +100,7 @@ test("archive request copy preserves linked and active states for owner and view
       await expect(detail.getByText("Ответьте на запрос")).toHaveCount(0);
       await expect(detail.getByText("Предложения отправляет менеджер")).toHaveCount(0);
       await expect(detail.getByRole("button", { name: "Создать предложение" })).toHaveCount(0);
+      await detail.screenshot({path:info.outputPath(`${subject.role.replace(" ","-")}-mock-archived.png`)});
 
       const requestList = page.getByRole("list", { name: "Выбор заявки" });
       const bookingTitle = `Архив со сделкой — ${ctx.eventTitle}`;

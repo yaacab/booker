@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { API_BASE, injectSession, seedRequestAwaitingOffer } from "./helpers";
+import { API_BASE, injectSession, seedRequestAwaitingOffer, postJson, register } from "./helpers";
 
 test("performer requests header leaves scrolled headings and offer controls readable on mobile", async ({ browser, request, baseURL }, info) => {
   test.setTimeout(180_000);
@@ -32,9 +32,10 @@ test("performer requests header leaves scrolled headings and offer controls read
       const main = page.locator('main[data-cabinet="performer"][data-cabinet-section="requests"]');
       const detail = main.getByTestId("performer-requests-inbox");
       const heading = detail.getByRole("heading",{name:seed.eventTitle});
+      const selected = main.getByRole("list",{name:"Выбор заявки"}).getByRole("button",{name:new RegExp(seed.eventTitle)});
+      await selected.click();
       await expect(heading).toBeVisible({timeout:20000});
       await page.evaluate(() => document.fonts.ready);
-      const selected = main.getByRole("list",{name:"Выбор заявки"}).getByRole("button",{name:new RegExp(seed.eventTitle)});
       await expect(selected).toHaveAttribute("aria-pressed","true");
       const mobile = viewport.width <= 767;
       // Place real first heading text beneath the transparent header's former band.
@@ -82,5 +83,92 @@ test("performer requests header leaves scrolled headings and offer controls read
     } finally {
       await context.close();
     }
+  }
+});
+
+test("offer amount validation, denied and transient responses preserve draft; request read recovers", async ({ browser, request, baseURL }, info) => {
+  test.setTimeout(120_000);
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+  expect(process.env.BOOKER_EMAIL_PROVIDER).toBe("disabled");
+  expect(process.env.BOOKER_PAYMENT_PROVIDER).toBe("stub");
+  const api = new URL(API_BASE), web = new URL(baseURL!);
+  expect(api.hostname).toBe("127.0.0.1");
+  expect(web.hostname).toBe("127.0.0.1");
+  const seed = await seedRequestAwaitingOffer(request);
+  const viewer = await register(request, `request-review-${Date.now()}@booker.test`, "Вьюер");
+  await postJson(request,`/orgs/${seed.artistOrgId}/members`, seed.ownerToken, {user_id:viewer.user_id,role:"viewer"}, seed.artistOrgId);
+  for(const [role,width] of [["owner",320],["owner",390],["viewer",1440]] as const) {
+    const context=await browser.newContext({baseURL,viewport:{width,height:width===1440?900:844},reducedMotion:"reduce",serviceWorkers:"block",proxy:{server:"http://127.0.0.1:9",bypass:"127.0.0.1"}});
+    try {
+      const page=await context.newPage();
+      let failRead=false,offerStatus=403;
+      const posts:unknown[]=[];
+      const unexpected:string[]=[];
+      await page.route(url=>["http:","https:"].includes(url.protocol),async route=>{
+        const req=route.request(), url=new URL(req.url());
+        if(url.origin!==api.origin&&url.origin!==web.origin)return route.abort();
+        if(url.origin===api.origin&&url.pathname===`/requests/${seed.requestId}/offers`&&req.method()==="POST"){
+          posts.push(req.postDataJSON());return route.fulfill({status:offerStatus,json:{detail:"synthetic hidden error"},headers:{"Access-Control-Allow-Origin":web.origin}});
+        }
+        if(url.origin===api.origin&&url.pathname==="/requests"&&req.method()==="GET"&&failRead)return route.fulfill({status:503,json:{detail:"synthetic read failure"},headers:{"Access-Control-Allow-Origin":web.origin}});
+        if(!["GET","OPTIONS"].includes(req.method())) {
+          if(url.origin===api.origin&&url.pathname!=="/analytics/events")unexpected.push(req.method()+" "+url.pathname);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await injectSession(page,role==="owner"?seed.ownerToken:viewer.token,seed.artistOrgId);
+      await page.goto("/cabinet/performer/requests");
+      const inbox=page.getByTestId("performer-requests-inbox");
+      const selected=page.getByRole("list",{name:"Выбор заявки"}).getByRole("button",{name:new RegExp(seed.eventTitle)});
+      await selected.click();
+      await expect(inbox.getByRole("heading",{name:seed.eventTitle})).toBeVisible();
+      const amount=inbox.getByRole("spinbutton",{name:/Сумма вашего предложения/});
+      const send=inbox.getByRole("button",{name:"Создать предложение"});
+      if(role==="viewer"){
+        await expect(amount).toHaveCount(0);await expect(send).toHaveCount(0);
+        await expect(inbox.getByText("Предложения отправляет менеджер. Вам доступен просмотр заявки.")).toBeVisible();
+        await page.screenshot({path:info.outputPath("viewer-1440-real-request.png"),fullPage:true});
+      }else{
+        await amount.fill("0");await expect(send).toBeDisabled();
+        await amount.fill("1.5");
+        console.log(JSON.stringify({width,fractionalEnabled:await send.isEnabled(),stepMismatch:await amount.evaluate((el:HTMLInputElement)=>el.validity.stepMismatch)}));
+        await page.screenshot({path:info.outputPath(`owner-${width}-fractional-state.png`),fullPage:true});
+        await expect(send).toBeDisabled();
+        await expect(amount).toHaveAttribute("aria-invalid","true");
+        await expect(inbox.getByText("Введите целую сумму больше нуля.")).toBeVisible();
+        await page.screenshot({path:info.outputPath(`owner-${width}-invalid.png`),fullPage:true});
+        await amount.fill("43210");
+        await expect(send).toBeEnabled();
+        await expect(amount).not.toHaveAttribute("aria-invalid","true");
+        await amount.focus();await page.keyboard.press("Tab");await expect(send).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(inbox.getByRole("alert")).toHaveText("Не удалось создать предложение. Попробуйте ещё раз.");
+        await expect(amount).toHaveValue("43210");await expect(send).toBeEnabled();
+        expect(posts).toHaveLength(1);
+        await page.screenshot({path:info.outputPath(`owner-${width}-mock403.png`),fullPage:true});
+        offerStatus=503;
+        await send.click();
+        await expect.poll(()=>posts.length).toBe(2);
+        await expect(inbox.getByRole("alert")).toBeVisible();await expect(amount).toHaveValue("43210");
+        expect(posts[0]).toEqual(posts[1]);
+        expect(posts[0]).toMatchObject({honorarium_rub:43210});
+        await page.screenshot({path:info.outputPath(`owner-${width}-mock503.png`),fullPage:true});
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+      }
+      failRead=true;
+      await page.reload();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(inbox).toHaveCount(0);
+      await page.screenshot({path:info.outputPath(`${role}-${width}-mock-read-error.png`),fullPage:true});
+      failRead=false;
+      await page.reload();
+      await selected.click();
+      await expect(inbox.getByRole("heading",{name:seed.eventTitle})).toBeVisible();
+      await page.screenshot({path:info.outputPath(`${role}-${width}-recovered-real.png`),fullPage:true});
+      expect(unexpected).toEqual([]);
+      expect(posts).toHaveLength(role==="owner"?2:0);
+    }finally{await context.close();}
   }
 });

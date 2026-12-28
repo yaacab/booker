@@ -70,12 +70,12 @@ export function RequestsInboxWidget({ requests, role, cabinet, offerBusy, offerE
             {selected.booking_id ? <Link className="btn" href={`/deals/${selected.booking_id}`}>Открыть сделку <CabinetIcon name="arrow" /></Link>
               : !selected.offer_id && !archived && role !== "viewer" ? (() => {
                 const raw = amounts[selected.id] ?? (selected.honorarium_rub ? String(selected.honorarium_rub) : "");
-                const amount = Math.floor(Number(raw));
-                const valid = raw !== "" && amount > 0;
+                const amount = Number(raw);
+                const valid = raw !== "" && Number.isSafeInteger(amount) && amount > 0;
                 const overBudget = valid && !!selected.budget_rub && amount > selected.budget_rub;
                 return <form className="request-offer-form" onSubmit={(e) => { e.preventDefault(); if (valid) onSendOffer(selected, amount); }}>
-                  <label>Сумма вашего предложения, ₽<input inputMode="numeric" type="number" min={1} step={1} required value={raw} onChange={(e) => setAmounts((m) => ({ ...m, [selected.id]: e.target.value }))} aria-describedby={`${detailId}-offer-hint`} /></label>
-                  <p id={`${detailId}-offer-hint`} className="timeline">{!valid && raw !== "" ? "Сумма должна быть больше нуля." : overBudget ? `Выше общего бюджета события (до ${money(selected.budget_rub!)}) — объясните в сообщении, что входит в цену.` : "Комиссию платформы и итог для заказчика посчитает сервер: первая сделка заказчика — без комиссии."}</p>
+                  <label>Сумма вашего предложения, ₽<input inputMode="numeric" type="number" min={1} step={1} required value={raw} onChange={(e) => setAmounts((m) => ({ ...m, [selected.id]: e.target.value }))} aria-describedby={`${detailId}-offer-hint`} aria-invalid={raw !== "" && !valid || undefined} /></label>
+                  <p id={`${detailId}-offer-hint`} className="timeline">{!valid && raw !== "" ? "Введите целую сумму больше нуля." : overBudget ? `Выше общего бюджета события (до ${money(selected.budget_rub!)}) — объясните в сообщении, что входит в цену.` : "Комиссию платформы и итог для заказчика посчитает сервер: первая сделка заказчика — без комиссии."}</p>
                   {offerError?.requestId === selected.id && <p role="alert">{offerError.message}</p>}
                   <button type="submit" disabled={!valid || offerBusy === selected.id}>{offerBusy === selected.id ? "Отправляем…" : "Создать предложение"}<CabinetIcon name="arrow" /></button>
                 </form>;
