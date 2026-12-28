@@ -4,7 +4,7 @@
   "expected_before_states": [
     "c8d9e0f1a2b3"
   ],
-  "target_head": "a57e89fb0ac3",
+  "target_head": "b68f91ac2de4",
   "revisions": [
     {
       "revision": "ad7ec0cd0ee2",
@@ -701,6 +701,17 @@
       "classification": "manual_block",
       "reasons": [
         "inspect"
+      ],
+      "reversible": false
+    },
+    {
+      "revision": "b68f91ac2de4",
+      "down_revision": "a57e89fb0ac3",
+      "file": "b68f91ac2de4_supplier_activity_settings.py",
+      "sha256": "f30ff9c78cfd0703bc93e412a26288a9b4165e2a0394818fd501f1b107221b18",
+      "classification": "manual_block",
+      "reasons": [
+        "execute"
       ],
       "reversible": false
     }

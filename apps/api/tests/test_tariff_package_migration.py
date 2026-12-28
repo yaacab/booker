@@ -400,7 +400,7 @@ def test_postgres_disclosure_predecessor_keeps_existing_drafts_opted_out():
             )
 
 
-REVISION_HEAD = "a57e89fb0ac3"
+REVISION_HEAD = "b68f91ac2de4"
 REVISION_MARKER = "11111111-1111-4111-8111-111111111111"
 
 

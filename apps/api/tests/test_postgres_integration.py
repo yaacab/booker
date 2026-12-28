@@ -180,7 +180,7 @@ def test_postgres_migration_roundtrip_preserves_nonempty_support_and_triggers(po
                 text(f"SELECT count(*) FROM {table} WHERE id=:id"), {"id": row_id}
             ).scalar_one() == 1
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "a57e89fb0ac3"
+            "b68f91ac2de4"
         )
     support_uniques = {
         frozenset(item.get("column_names") or [])
