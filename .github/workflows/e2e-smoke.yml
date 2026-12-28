@@ -151,3 +151,29 @@ jobs:
             mkdir "$BOOKER_UPLOAD_DIR"
             npx playwright test --config=playwright.calendar-profile-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
           done
+      - name: Verify default-off preview and ordinary M04
+        working-directory: apps/web
+        run: |
+          dir=$(mktemp -d /tmp/booker-extended-smoke-XXXXXX)
+          export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+          export BOOKER_UPLOAD_DIR="$dir/uploads"
+          export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+          mkdir "$BOOKER_UPLOAD_DIR"
+          npx playwright test --config=playwright.event-build-preview.config.ts e2e/event-build-preview-gate.spec.ts --reporter=line
+      - name: Exercise local preview on a fresh isolated fixture
+        working-directory: apps/web
+        env:
+          BOOKER_E2E_WEB_MODE: development
+          BOOKER_E2E_NEXT_DIST_DIR: .next-e2e-preview
+          BOOKER_EVENT_BUILD_PREVIEW_ENABLED: "1"
+          NEXT_PUBLIC_BOOKER_EVENT_BUILD_PREVIEW_ENABLED: "1"
+          BOOKER_SMS_PROVIDER: disabled
+          BOOKER_PUSH_PROVIDER: disabled
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          dir=$(mktemp -d /tmp/booker-extended-smoke-XXXXXX)
+          export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+          export BOOKER_UPLOAD_DIR="$dir/uploads"
+          export BOOKER_E2E_TOKEN_CACHE="$dir/tokens.json"
+          mkdir "$BOOKER_UPLOAD_DIR"
+          npx playwright test --config=playwright.event-build-preview.config.ts e2e/event-build-preview-ui.spec.ts --reporter=line
