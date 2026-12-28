@@ -8,6 +8,7 @@ import { FavoriteToggle } from "@/components/FavoriteToggle";
 import { ProfileMedia } from "@/components/ProfileMedia";
 import { categoryLabel } from "@/lib/copy";
 import { money } from "@/lib/format";
+import styles from "./FavoritesListClient.module.css";
 
 type FavoriteItem = {
   id: string;
@@ -106,7 +107,7 @@ export function FavoritesListClient() {
   const compareHref = `/compare?${new URLSearchParams({ type: activeType, ids: compareIds.join(",") }).toString()}`;
 
   return (
-    <main className="saved-collection-reference catalog-reference page-enter">
+    <main className={`saved-collection-reference catalog-reference page-enter ${styles.route}`}>
       <header className="saved-collection-heading">
         <div><h1>Избранное</h1><p>Артисты и площадки, которые вам нравятся. Сравнивайте и выбирайте для своего события.</p></div>
         <Link className="btn saved-collection-add" href="/search">Найти ещё <span aria-hidden="true">↗</span></Link>

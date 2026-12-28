@@ -1,0 +1,20 @@
+/* Keep the existing two-column cards; give their two independent controls
+   usable targets without affecting the catalog or shared collections. */
+.route:global(.saved-collection-reference) :global(.catalog-card-favorite) button {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  flex-basis: 44px;
+}
+.route:global(.saved-collection-reference) :global(.saved-compare-checkbox) {
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+}
+.route:global(.saved-collection-reference) :global(.saved-compare-checkbox):focus-within {
+  outline: 2px solid var(--brand-dark);
+  outline-offset: 2px;
+}
