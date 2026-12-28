@@ -8,6 +8,7 @@ gates; this helper does not authorize or publish any measurement.
 """
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -103,17 +104,10 @@ def _target(scope: ConversationScope, context: ActivityContext) -> bool:
     )
 
 
-def measure_supplier_response(
+def _validated_conversations(
     context: ActivityContext, receipts: tuple[ChatReceipt, ...]
-) -> SupplierResponseActivity:
-    """Bucket the mean among timely first replies, with enough matured customers.
-
-    Cohort: first eligible customer receipt 7–30 days before now, at/after
-    collection start. One oldest matured conversation per independent customer,
-    deterministically by first timestamp then request/conversation identity.
-    Public recency is intentionally absent: even coarse last activity can expose
-    behavioral presence without additional opt-in and a delayed projection.
-    """
+) -> Iterator[tuple[ConversationScope, list[tuple[ChatReceipt, datetime]]]]:
+    """Internal exact-scope prospective eligible streams; never return to clients."""
     now = _instant(context.now)
     epoch = _instant(context.collection_started_at)
     if (
@@ -122,11 +116,7 @@ def measure_supplier_response(
         or not _identifier(context.profile_id)
         or not _identifier(context.supplier_org_id)
     ):
-        return _UNKNOWN
-    try:
-        earliest, latest = now - _LOOKBACK, now - _REPLY_WINDOW
-    except OverflowError:
-        return _UNKNOWN
+        return
 
     by_conversation: dict[str, list[ChatReceipt]] = defaultdict(list)
     by_request: dict[str, set[str]] = defaultdict(set)
@@ -150,7 +140,6 @@ def measure_supplier_response(
 
     # Candidate scope is exact and immutable across receipts. Conflicting
     # identities fail closed rather than taking whichever row arrived first.
-    first_by_customer: dict[str, tuple[tuple[datetime, str, str], timedelta | None]] = {}
     for conv_id, rows in by_conversation.items():
         scope = rows[0].scope
         bound = _instant(scope.bound_at)
@@ -198,6 +187,38 @@ def measure_supplier_response(
         if customer_actors & supplier_actors:
             continue
 
+        if eligible:
+            yield scope, eligible
+
+
+def measure_supplier_response(
+    context: ActivityContext, receipts: tuple[ChatReceipt, ...]
+) -> SupplierResponseActivity:
+    """Bucket the mean among timely first replies, with enough matured customers.
+
+    Cohort: first eligible customer receipt 7–30 days before now, at/after
+    collection start. One oldest matured conversation per independent customer,
+    deterministically by first timestamp then request/conversation identity.
+    Public recency is intentionally absent: even coarse last activity can expose
+    behavioral presence without additional opt-in and a delayed projection.
+    """
+    now = _instant(context.now)
+    epoch = _instant(context.collection_started_at)
+    if (
+        now is None or epoch is None or epoch > now or len(receipts) > _MAX_ROWS
+        or context.profile_kind not in ("artist", "venue")
+        or not _identifier(context.profile_id)
+        or not _identifier(context.supplier_org_id)
+    ):
+        return _UNKNOWN
+    try:
+        earliest, latest = now - _LOOKBACK, now - _REPLY_WINDOW
+    except OverflowError:
+        return _UNKNOWN
+
+    first_by_customer: dict[str, tuple[tuple[datetime, str, str], timedelta | None]] = {}
+    for scope, eligible in _validated_conversations(context, receipts):
+        conv_id = scope.conversation_id
         start = next((i for i, (row, _) in enumerate(eligible) if row.author_side == "customer"), None)
         if start is None:
             continue
