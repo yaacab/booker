@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     public_url: str = "https://bukergo.ru"
     composition_v2: bool = True
     workspace_switcher: bool = True
+    # Synthetic local/test visual review only; never enabled on deployed environments.
+    event_build_preview_enabled: bool = False
     require_admin_2fa_enforced: bool = False
     # Multi-admin TOTP recovery via two-approver procedure. OFF until owner policy GO.
     # When false, multi-admin self-recovery with offline codes stays 403 (fail-closed).
@@ -98,8 +100,18 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
+def event_build_preview_allowed(config: Settings = settings) -> bool:
+    return (
+        config.event_build_preview_enabled is True
+        and config.runtime_env in {"local", "test"}
+        and config.rate_limit_backend in {"auto", "memory"}
+    )
+
+
 def validate_runtime_config(config: Settings = settings) -> None:
     """Reject unsafe production settings before any schema or seed work."""
+    if config.event_build_preview_enabled and not event_build_preview_allowed(config):
+        raise RuntimeError("BOOKER_EVENT_BUILD_PREVIEW_ENABLED is restricted to local/test memory limits")
     if config.runtime_env == "staging":
         keys = [part.strip() for part in config.totp_encryption_keys.split(",")]
         try:

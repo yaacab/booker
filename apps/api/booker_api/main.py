@@ -7,6 +7,7 @@ from booker_api.auth_providers.oauth_stub import router as oauth_stub_router
 from booker_api.composition import seed_categories
 from booker_api.config import settings, validate_runtime_config
 from booker_api.db import SessionLocal, engine, init_schema
+from booker_api.event_build_http_guard import EventBuildPreviewMiddleware
 from booker_api.event_create_schema import verify_event_create_schema
 from booker_api.legal_registry import seed_draft_versions
 from booker_api.ops_http import OpsHttpMiddleware
@@ -19,6 +20,7 @@ from booker_api.routers import (
     catalog,
     data_subject,
     deals,
+    event_build,
     favorites,
     health,
     identity,
@@ -70,6 +72,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(AttachmentBodyLimitMiddleware)
+app.add_middleware(EventBuildPreviewMiddleware)
 app.add_middleware(OpsHttpMiddleware)
 app.include_router(health.router)
 app.include_router(identity.router)
@@ -82,6 +85,7 @@ app.include_router(catalog.router)
 app.include_router(favorites.router)
 app.include_router(services.router)
 app.include_router(deals.router)
+app.include_router(event_build.router)
 app.include_router(payments.router)
 app.include_router(reviews.router)
 app.include_router(briefs.router)
