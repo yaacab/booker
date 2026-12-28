@@ -1,16 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { API_BASE, DEMO_ACCOUNTS, fetchMe, getJson, injectSession, login } from "./helpers";
 
-test("messages direct navigation and reload hydrate cleanly for guests and all signed-in roles", async ({ browser, request, baseURL }) => {
+test("messages direct navigation and reload hydrate cleanly for guests and all signed-in roles", async ({ browser, request, baseURL }, info) => {
   test.setTimeout(120_000);
   expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
   expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
   expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
   expect(new URL(baseURL!).hostname).toBe("127.0.0.1");
   for (const [role, account, width] of [
-    ["performer", "artist", 1440], ["performer", "artist", 390],
-    ["customer", "customer", 1440], ["customer", "customer", 390],
-    ["venue", "venue", 1440], ["venue", "venue", 390],
+    ["performer", "artist", 1440], ["performer", "artist", 390], ["performer", "artist", 320],
+    ["customer", "customer", 1440], ["customer", "customer", 390], ["customer", "customer", 320],
+    ["venue", "venue", 1440], ["venue", "venue", 390], ["venue", "venue", 320],
   ] as const) {
     const session = await login(request, DEMO_ACCOUNTS[account]);
     const org = (await fetchMe(request, session.token)).organizations.find(o => o.kind === account)!;
@@ -65,6 +65,17 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
       }
       expect(inboxReads).toHaveLength(0);
       await injectSession(page, session.token, org.id);
+      let releaseRead: (()=>void)|undefined;
+      let heldReadStarted = false;
+      const heldRead = new Promise<void>(resolve => { releaseRead = resolve; });
+      const holdRead=async (route: import("@playwright/test").Route)=>{heldReadStarted=true;await heldRead;await route.continue();};
+      await page.route(API_BASE+"/messages/inbox",holdRead);
+      await page.goto(path);
+      await expect(main.getByRole("status").filter({hasText:"Загрузка"})).toBeVisible();
+      await expect(main.getByRole("heading",{name:"Пока тихо"})).toHaveCount(0);
+      await page.screenshot({path:info.outputPath(`${role}-${width}-loading.png`)});
+      await expect.poll(()=>heldReadStarted).toBe(true); releaseRead!();
+      await expect(main.getByRole("status").filter({hasText:"Загрузка"})).toHaveCount(0);
       for (const reload of [false, true]) {
         pageErrors.length = 0; hydrationErrors.length = 0;
         const loaded = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname === "/messages/inbox" && response.status() === 200);
@@ -77,6 +88,7 @@ test("messages direct navigation and reload hydrate cleanly for guests and all s
           await expect(main.locator(".inbox-row").nth(i).getByRole("heading")).toHaveText(item.event_title || "Сделка");
           await expect(main.locator(".inbox-row").nth(i).getByRole("link", { name: "Открыть переписку" })).toHaveAttribute("href", item.deal_path);
         }
+        if (!reload) { expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width); await page.screenshot({path:info.outputPath(`${role}-${width}-actual-inbox.png`)}); }
         await page.waitForTimeout(350);
         const messages = { role, width, reload, items: expected.items.length, pageErrors, hydrationErrors, inboxReads: inboxReads.length };
         console.log(JSON.stringify(messages));

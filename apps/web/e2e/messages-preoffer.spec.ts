@@ -42,7 +42,7 @@ test("real pre-offer inbox threads remain readable and become the same authorize
   expect(original.booking_id).toBeNull();
   expect((await request.get(API_BASE+conversationEndpoint,{headers:foreignHeaders})).status()).toBe(404);
   expect((await getJson<{items:Thread[]}>(request,"/messages/inbox",outsider.token,outsiderOrg.id)).items.some(i=>i.request_id===seed.requestId)).toBe(false);
-  const widths=[{width:390,height:844},{width:1440,height:900}];
+  const widths=[{width:320,height:640},{width:390,height:844},{width:1440,height:900}];
   for(const party of parties){
     const expected=await inbox(party);
     expect(expected.conversation_id).toBe(original.conversation_id);
@@ -68,6 +68,7 @@ test("real pre-offer inbox threads remain readable and become the same authorize
         const guestLogin=page.locator("#content").getByRole("link",{name:"Войти",exact:true});
         await expect(guestLogin).toBeVisible();
         await expect(guestLogin).toHaveAttribute("href",`/login?next=${encodeURIComponent(`/cabinet/${party.role}`)}`);
+        await page.screenshot({path:info.outputPath(`guest-${party.role}-${viewport.width}.png`)});
         await injectSession(page,party.token,party.orgId);
         let fail=true;
         const scopes:(string|undefined)[]=[];
@@ -81,6 +82,7 @@ test("real pre-offer inbox threads remain readable and become the same authorize
         await page.goto(path);
         await expect(page.getByRole("alert").filter({hasText:"Сервис временно недоступен"})).toBeVisible();
         await expect(page.getByRole("heading",{name:"Пока тихо"})).toHaveCount(0);
+        await page.screenshot({path:info.outputPath(`error-${party.role}-${viewport.width}.png`)});
         fail=false;
         const recovered=page.waitForResponse(res=>res.request().method()==="GET"&&new URL(res.url()).pathname==="/messages/inbox"&&res.status()===200);
         await page.getByRole("button",{name:"Повторить загрузку сообщений"}).click();await recovered;
@@ -98,7 +100,12 @@ test("real pre-offer inbox threads remain readable and become the same authorize
           await expect(row.getByText(`Непрочитанных: ${expected.unread_count}`,{exact:true})).toBeVisible();
           await expect(row.locator("time")).toHaveAttribute("datetime",expected.last_message!.created_at);
           await expect(row.getByRole("link",{name:"Открыть переписку"})).toHaveCount(0);
-          await expect(row.getByRole("link",{name:"Открыть диалог",exact:true})).toHaveAttribute("href",`/cabinet/${party.role}/messages?request=${encodeURIComponent(seed.requestId)}`);
+          const open=row.getByRole("link",{name:"Открыть диалог",exact:true});
+          await expect(open).toHaveAttribute("href",`/cabinet/${party.role}/messages?request=${encodeURIComponent(seed.requestId)}`);
+          await open.focus();await page.keyboard.press("Tab");await page.keyboard.press("Shift+Tab");await expect(open).toBeFocused();
+          const geometry=await open.evaluate(el=>{const r=el.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{width:document.documentElement.scrollWidth,height:r.height,focus:el.matches(":focus-visible"),hit:el===hit||el.contains(hit),outline:getComputedStyle(el).outlineStyle};});
+          console.log(JSON.stringify({role:party.role,viewport,geometry}));expect(geometry.width).toBe(viewport.width);expect(geometry.focus).toBe(true);expect(geometry.hit).toBe(true);expect(geometry.outline).not.toBe("none");
+          await page.screenshot({path:info.outputPath(`keyboard-pre-${party.role}-${viewport.width}.png`)});
         }
         expect(await page.locator('a[href="/deals/null"]').count()).toBe(0);
         await expect(page).toHaveTitle(party.title);
@@ -128,6 +135,21 @@ test("real pre-offer inbox threads remain readable and become the same authorize
         const open=row.getByRole("link",{name:"Открыть переписку"});
         await expect(open).toHaveAttribute("href",expected.deal_path!);
         await page.screenshot({path:info.outputPath(`post-${party.role}-${viewport.width}.png`)});
+        await expect(row.getByText(/Согласование/)).toBeVisible();
+        await expect(row.getByText(/Negotiation/)).toHaveCount(0);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(viewport.width);
+        if(party.role==="customer"&&viewport.width===390){
+          const unknown=async(route:import("@playwright/test").Route)=>{const response=await route.fetch();const body=await response.json();body.items=body.items.map((row:Thread)=>row.request_id===seed.requestId?{...row,booking_status:"UnknownFutureState"}:row);await route.fulfill({response,json:body});};
+          await page.route(API_BASE+"/messages/inbox",unknown);await page.reload();
+          await expect(row.getByText(/Статус уточняется/)).toBeVisible();await expect(row.getByText(/UnknownFutureState/)).toHaveCount(0);
+          await expect(open).toHaveAttribute("href",expected.deal_path!);
+          await page.screenshot({path:info.outputPath("post-customer-390-mock-unknown-status.png")});
+          await page.unroute(API_BASE+"/messages/inbox",unknown);await page.reload();await expect(row.getByText(/Согласование/)).toBeVisible();
+        }
+        await open.focus();await page.keyboard.press("Tab");await page.keyboard.press("Shift+Tab");await expect(open).toBeFocused();
+        const postGeometry=await open.evaluate(el=>{const r=el.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{width:document.documentElement.scrollWidth,height:r.height,focus:el.matches(":focus-visible"),hit:el===hit||el.contains(hit),outline:getComputedStyle(el).outlineStyle};});
+        expect(postGeometry.width).toBe(viewport.width);expect(postGeometry.focus).toBe(true);expect(postGeometry.hit).toBe(true);expect(postGeometry.outline).not.toBe("none");
+        console.log(JSON.stringify({role:party.role,viewport,postGeometry}));await page.screenshot({path:info.outputPath(`keyboard-post-${party.role}-${viewport.width}.png`)});
         await open.click();
         await expect(page.getByTestId("deal-room-accents")).toBeVisible({timeout:20000});
         await page.getByRole("tab",{name:"Чат"}).click();

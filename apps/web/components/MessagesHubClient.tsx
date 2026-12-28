@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, getActiveOrg, getToken } from "@/lib/api";
 import { loginHref } from "@/lib/next";
 import { formatWhen } from "@/lib/format";
+import { STATUS_LABEL } from "@/lib/status";
 import { RequestConversationPanel } from "./RequestConversationPanel";
 import { isConversationEntityId, requestConversationHref, type ConversationRole } from "@/lib/requestConversation";
 
@@ -139,6 +140,9 @@ function MessagesInboxList({ role }: { role: ConversationRole }) {
       ) : null}
       <div className="inbox-list" style={{ marginTop: 16 }}>
         {items.map((it) => {
+          const statusLabel = it.booking_status
+            ? Object.hasOwn(STATUS_LABEL, it.booking_status) ? STATUS_LABEL[it.booking_status] : "Статус уточняется"
+            : null;
           const dealPath = it.booking_id && it.deal_path === `/deals/${encodeURIComponent(it.booking_id)}`
             ? it.deal_path : null;
           const requestPath = !it.booking_id && isConversationEntityId(it.request_id) &&
@@ -149,7 +153,7 @@ function MessagesInboxList({ role }: { role: ConversationRole }) {
             <article className="card inbox-row" key={it.conversation_id}>
               <h2>{it.event_title || (it.booking_id ? "Сделка" : "Диалог по заявке")}</h2>
               <p className="timeline">
-                {it.customer_org} ↔ {it.supplier_org}{it.booking_status ? ` · ${it.booking_status}` : ""}
+                {it.customer_org} ↔ {it.supplier_org}{statusLabel ? ` · ${statusLabel}` : ""}
               </p>
               {!it.booking_id && <p className="timeline">Диалог по заявке · сделка ещё не создана</p>}
               {it.last_message ? <p>{it.last_message.body}</p> : <p>Нет сообщений</p>}
