@@ -108,3 +108,46 @@ def test_repeated_hide_rotates_revision_and_does_not_depend_on_time_or_accepted_
 def test_retrograde_server_clock_never_enables_or_reconsents():
     state = change().state
     assert change(state, now=NOW - timedelta(seconds=1), policy="reviewed-v2").status == "invalid"
+
+
+def test_collection_identity_independent_from_cas_and_rotates_even_same_clock():
+    from booker_api.supplier_activity_settings import effective_collection_binding
+
+    enabled = change().state
+    original = effective_collection_binding(enabled, approved_policy_version=POLICY)
+    assert original.epoch_id != enabled.revision and original.started_at == NOW
+    repeated = change(enabled).state
+    assert repeated.revision != enabled.revision
+    assert effective_collection_binding(repeated, approved_policy_version=POLICY) == original
+    rotated = change(repeated, policy="reviewed-v2").state
+    assert rotated.collection_started_at == original.started_at
+    assert rotated.collection_epoch_id != original.epoch_id
+    hidden = change(rotated, ActivityCommand(False, rotated.revision), policy=None).state
+    assert hidden.collection_epoch_id is None
+    reenrolled = change(hidden, policy="reviewed-v2").state
+    assert reenrolled.collection_epoch_id not in (original.epoch_id, rotated.collection_epoch_id)
+
+
+@pytest.mark.parametrize("damage", [
+    {"collection_started_at": None}, {"policy_version": None},
+    {"collection_epoch_id": None}, {"collection_epoch_id": "corrupt"},
+    {"enabled": "corrupt"},
+])
+def test_exact_revision_and_scope_can_repair_corrupt_state_by_hiding_only(damage):
+    enabled = change().state
+    damaged = replace(enabled, **damage)
+    assert collection_epoch(damaged, approved_policy_version=POLICY) is None
+    assert change(damaged).status == "invalid"
+    assert change(damaged, ActivityCommand(False, None)).status == "conflict"
+    assert change(damaged, ActivityCommand(False, damaged.revision),
+                  authority=ActivityAuthority(PROFILE, "viewer", True)).status == "forbidden"
+    hidden = change(damaged, ActivityCommand(False, damaged.revision), policy=None).state
+    assert hidden.enabled is False and hidden.revision != damaged.revision
+    assert hidden.collection_epoch_id is None and hidden.collection_started_at is None
+
+
+def test_repair_never_bypasses_missing_or_corrupt_current_revision():
+    enabled = change().state
+    for damaged in (replace(enabled, revision=None), replace(enabled, revision="broken")):
+        result = change(damaged, ActivityCommand(False, damaged.revision), policy=None)
+        assert result.status == "invalid" and result.state is None

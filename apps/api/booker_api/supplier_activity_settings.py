@@ -37,6 +37,15 @@ class ActivitySettings:
     revision: str | None = None
     policy_version: str | None = None
     collection_started_at: datetime | None = None
+    collection_epoch_id: str | None = None
+
+
+@dataclass(frozen=True)
+class CollectionBinding:
+    """Stable private cohort identity, separate from a mutable settings CAS token."""
+
+    epoch_id: str
+    started_at: datetime
 
 
 @dataclass(frozen=True)
@@ -91,18 +100,24 @@ def _state_valid(state: ActivitySettings) -> bool:
     if state.revision is not None and not _revision_valid(state.revision):
         return False
     if not state.enabled:
-        return state.policy_version is None and state.collection_started_at is None
+        return (
+            state.policy_version is None
+            and state.collection_started_at is None
+            and state.collection_epoch_id is None
+        )
     return (
         state.revision is not None
+        and _revision_valid(state.collection_epoch_id)
+        and state.collection_epoch_id != state.revision
         and _identifier(state.policy_version, 128)
         and _instant(state.collection_started_at) is not None
     )
 
 
-def collection_epoch(
+def effective_collection_binding(
     state: ActivitySettings, *, approved_policy_version: str | None
-) -> datetime | None:
-    """Effective private consent epoch; old/unknown policy and invalid state fail closed."""
+) -> CollectionBinding | None:
+    """Effective private consent binding; invalid or outdated policy fails closed."""
     if (
         not _state_valid(state)
         or not state.enabled
@@ -110,7 +125,18 @@ def collection_epoch(
         or approved_policy_version != state.policy_version
     ):
         return None
-    return _instant(state.collection_started_at)
+    instant = _instant(state.collection_started_at)
+    if instant is None or state.collection_epoch_id is None:
+        return None
+    return CollectionBinding(state.collection_epoch_id, instant)
+
+
+def collection_epoch(
+    state: ActivitySettings, *, approved_policy_version: str | None
+) -> datetime | None:
+    """Timestamp compatibility helper; future receipts must bind the epoch ID too."""
+    binding = effective_collection_binding(state, approved_policy_version=approved_policy_version)
+    return binding.started_at if binding else None
 
 
 def transition_activity_settings(
@@ -135,7 +161,14 @@ def transition_activity_settings(
         or authority.active_membership is not True
     ):
         return ActivityTransition("forbidden")
-    if type(command.enabled) is not bool or not _state_valid(current):
+    if type(command.enabled) is not bool:
+        return ActivityTransition("invalid")
+    # A missing revision is valid only for the pristine, never-written
+    # default. A corrupt revision needs secured operator recovery; do not
+    # bypass compare-and-swap even to repair malformed consent fields.
+    if current.revision is None and not _state_valid(current):
+        return ActivityTransition("invalid")
+    if current.revision is not None and not _revision_valid(current.revision):
         return ActivityTransition("invalid")
     if command.expected_revision is not None and not _revision_valid(command.expected_revision):
         return ActivityTransition("invalid")
@@ -147,13 +180,15 @@ def transition_activity_settings(
             "applied", ActivitySettings(target, revision=str(uuid4()))
         )
 
+    if not _state_valid(current):
+        return ActivityTransition("invalid")
     if (
         not _identifier(approved_policy_version, 128)
         or command.accepted_policy_version != approved_policy_version
     ):
         return ActivityTransition("policy_required")
     instant = _instant(now)
-    previous = collection_epoch(current, approved_policy_version=approved_policy_version)
+    previous = effective_collection_binding(current, approved_policy_version=approved_policy_version)
     current_epoch = _instant(current.collection_started_at)
     if instant is None or (current_epoch is not None and instant < current_epoch):
         return ActivityTransition("invalid")
@@ -164,6 +199,7 @@ def transition_activity_settings(
             enabled=True,
             revision=str(uuid4()),
             policy_version=approved_policy_version,
-            collection_started_at=previous if previous is not None else instant,
+            collection_started_at=previous.started_at if previous is not None else instant,
+            collection_epoch_id=previous.epoch_id if previous is not None else str(uuid4()),
         ),
     )
