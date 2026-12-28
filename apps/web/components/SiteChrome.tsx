@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { DemoBanner } from "./DemoBanner";
 import { EditionToggle } from "./EditionToggle";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import brandStyles from "./SiteBrandMenu.module.css";
 import { usePathname } from "next/navigation";
 import { BrandLockup } from "@/components/BrandLockup";
 import { WorkspaceNavigation } from "@/components/WorkspaceNavigation";
@@ -45,6 +46,9 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const [authed, setAuthed] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [cabinetMode, setCabinetMode] = useState<CabinetMode | null>(null);
+  const brandMenuRef = useRef<HTMLDetailsElement>(null);
+  const [brandMenuOpen, setBrandMenuOpen] = useState(false);
+  const [brandMenuEnhanced, setBrandMenuEnhanced] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState<"desktop" | "mobile" | null>(null);
   const notificationsDesktopRef = useRef<HTMLSpanElement>(null);
   const notificationsMobileRef = useRef<HTMLSpanElement>(null);
@@ -57,6 +61,38 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   // Флаг студии зависит от window.location.search — считаем только после маунта,
   // иначе SSR и первая клиентская отрисовка расходятся (hydration mismatch).
   const [fullScreenStudio, setFullScreenStudio] = useState(false);
+
+  const closeBrandMenu = useCallback((restoreFocus = false) => {
+    const details = brandMenuRef.current;
+    if (details?.open) details.open = false;
+    setBrandMenuOpen(false);
+    if (restoreFocus) details?.querySelector("summary")?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => setBrandMenuEnhanced(true), []);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const details = brandMenuRef.current;
+      if (details?.open && !details.contains(event.target as Node)) closeBrandMenu();
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      const details = brandMenuRef.current;
+      if (event.key === "Escape" && details?.open) {
+        event.preventDefault();
+        closeBrandMenu(details.contains(document.activeElement));
+      }
+    };
+    const breakpoint = window.matchMedia("(max-width: 767px)");
+    const closeOnBreakpoint = () => closeBrandMenu();
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    breakpoint.addEventListener("change", closeOnBreakpoint);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+      breakpoint.removeEventListener("change", closeOnBreakpoint);
+    };
+  }, [closeBrandMenu]);
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -86,7 +122,8 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
     setAuthed(Boolean(getToken()));
     setAdmin(sessionStorage.getItem("booker.demo.token") ? sessionStorage.getItem("booker.demo.admin") === "1" : localStorage.getItem(ADMIN_KEY) === "1");
     setNotificationsOpen(null);
-  }, [path]);
+    closeBrandMenu();
+  }, [path, closeBrandMenu]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -149,9 +186,10 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (fullScreenStudio) return;
     const onScroll = () => {
+      const h = document.documentElement;
+      brandMenuRef.current?.toggleAttribute("data-scrolled", h.scrollTop > 32);
       const bar = document.getElementById("scroll-progress");
       if (!bar) return;
-      const h = document.documentElement;
       const max = h.scrollHeight - h.clientHeight;
       const p = max > 0 ? Math.min(1, h.scrollTop / max) : 0;
       bar.style.transform = `scaleX(${p})`;
@@ -173,6 +211,35 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const primaryWorkLabel = isSupply ? "Мой календарь" : "Создать заявку";
   const onCalendar = isSupply && path.includes("/calendar");
   const onRequests = isSupply && path.includes("/requests");
+  // Artistic Home and all Studio variants retain their existing navigation,
+  // including the legacy outer logo where the full-screen flag is disabled.
+  const preserveArtisticBrand = path === "/" || path === "/events/new" || path === "/assemble";
+
+  // Only existing destinations, with the same authenticated workspace distinction
+  // as the surrounding chrome. The native disclosure also works without JS.
+  const brandLinks = [{ href: "/", label: "Главная" }];
+  if (!authed) {
+    brandLinks.push(
+      { href: "/search?kind=artist", label: "Найти артиста" },
+      { href: "/search?kind=service", label: "Услуги" },
+      { href: "/for-artists", label: "Артистам" },
+      { href: "/faq", label: "Как это работает" },
+      { href: loginHref(path), label: "Войти" },
+    );
+  } else {
+    if (cabinetMode === "customer") brandLinks.push(
+      { href: "/search", label: "Каталог" },
+      { href: "/events/new", label: "Создать заявку" },
+    );
+    brandLinks.push({ href: cabinetHref, label: "Кабинет" });
+    if (isSupply) brandLinks.push(
+      { href: calendarHref, label: "Календарь" },
+      { href: requestsHref, label: "Заявки" },
+    );
+    if (cabinetMode) brandLinks.push({ href: `${cabinetHref}/messages`, label: "Сообщения" });
+    brandLinks.push({ href: "/profile", label: "Профиль" });
+    if (admin) brandLinks.push({ href: "/admin", label: "Оператор" });
+  }
 
   function renderNotifications(mode: "desktop" | "mobile") {
     const mobile = mode === "mobile";
@@ -187,7 +254,10 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
           aria-label={mobile ? `Уведомления${notifications.length ? `, ${notifications.length}` : ""}` : undefined}
           aria-expanded={open}
           aria-controls={panelId}
-          onClick={() => setNotificationsOpen((current) => current === mode ? null : mode)}
+          onClick={() => {
+            closeBrandMenu();
+            setNotificationsOpen((current) => current === mode ? null : mode);
+          }}
           style={mobile ? { position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", width: 44, minWidth: 44, minHeight: 44, padding: 0 } : undefined}
         >
           {mobile ? (
@@ -268,10 +338,48 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
       </a>
       <div className="wrap">
         <header className="top">
-          <Link className="brand" href="/" aria-label="Букер">
-            <BrandLockup />
-            <span className="brand-tagline">Люди. Места. События.</span>
-          </Link>
+          {preserveArtisticBrand ? (
+            <Link className="brand" href="/" aria-label="Букер">
+              <BrandLockup />
+              <span className="brand-tagline">Люди. Места. События.</span>
+            </Link>
+          ) : <details
+            ref={brandMenuRef}
+            className={brandStyles.disclosure}
+            data-brand-menu
+            onToggle={(event) => {
+              const open = event.currentTarget.open;
+              setBrandMenuOpen(open);
+              if (open) setNotificationsOpen(null);
+            }}
+          >
+            <summary
+              className={`brand ${brandStyles.trigger}`}
+              aria-label="Букер — меню"
+              aria-expanded={brandMenuEnhanced ? brandMenuOpen : undefined}
+              aria-controls="brand-menu-navigation"
+            >
+              <span className={brandStyles.mark}>
+                <BrandLockup />
+                <svg className={brandStyles.chevron} width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="m3 4.5 3 3 3-3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span className="brand-tagline">Люди. Места. События.</span>
+            </summary>
+            <nav id="brand-menu-navigation" className={brandStyles.panel} aria-label="Быстрая навигация">
+              {brandLinks.map(({ href, label }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={path === href ? "page" : undefined}
+                  onClick={() => closeBrandMenu(true)}
+                >
+                  {label}<span aria-hidden="true">→</span>
+                </Link>
+              ))}
+            </nav>
+          </details>}
           <nav className={`nav-public${!authed ? " nav-reference-public" : ""}`} aria-label="Основное">
             {authed && !isSupply ? (
               <Link href="/search" aria-current={path.startsWith("/search") ? "page" : undefined}>

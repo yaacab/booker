@@ -108,7 +108,9 @@ test("a navigation away cancels a pending shortlist read; return does not render
   await expect.poll(() => f.paths.length).toBe(1);
   const pending = page.waitForEvent("requestfailed", { predicate: request => new URL(request.url()).pathname === "/shared/demo-shortlist", timeout: 7000 }).catch(() => null);
   // A real client-side navigation via existing public header, not a full page reload.
-  await page.getByRole("link", { name: "Букер", exact: true }).first().click();
+  const brand = page.locator("header.top details[data-brand-menu]");
+  await brand.locator("summary").click();
+  await brand.getByRole("link", { name: "Главная", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   const cancelled = await pending;
   expect.soft(cancelled).not.toBeNull();

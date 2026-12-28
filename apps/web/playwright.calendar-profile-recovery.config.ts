@@ -72,5 +72,6 @@ export default defineConfig(isolated, {
     "artist-publication-ready-off.spec.ts",
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",
+    "brand-scroll-menu.spec.ts",
   ],
 });
