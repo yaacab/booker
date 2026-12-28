@@ -100,3 +100,48 @@ body:has(.public-profile-reference) header.top { position: relative; top: auto; 
 @media (max-width: 767px) {
   body:has(main[data-cabinet="performer"][data-cabinet-section="requests"]) header.top { position: relative; top: auto; }
 }
+
+/* Private tariff review only: preserve full facts and explicit consent.
+   Mobile cards use less nesting space; desktop facts retain their layout. */
+.tariff-disclosure .tariff-disclosure-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+.tariff-disclosure .tariff-disclosure-section > h4 { margin: 12px 0 4px; }
+.site-content .cabinet-reference .tariff-disclosure button {
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-confirm-button {
+  padding: 10px 12px;
+  gap: 8px;
+  font-weight: 700;
+}
+.tariff-disclosure .tariff-disclosure-confirm-button > span { min-width: 0; }
+.tariff-disclosure .tariff-disclosure-confirm-button > span[aria-hidden] { flex: 0 0 auto; font-size: 16px; }
+@layer booker-scene {
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-confirm-button:not(:disabled) {
+    background: var(--bk-gold-ink) !important;
+    border-color: var(--bk-gold-ink) !important;
+    color: var(--bk-paper) !important;
+    box-shadow: 0 0 0 2px #b8955a55, var(--bk-contact) !important;
+  }
+}
+@media (max-width: 767px) {
+  .site-content .cabinet-reference .tariff-disclosure.card,
+  .site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-preview.card { padding: 12px; }
+  .site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-item.card { padding: 10px; }
+  .tariff-disclosure .tariff-disclosure-facts { gap: 5px; margin: 6px 0; }
+  .tariff-disclosure .tariff-disclosure-facts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+  }
+  .tariff-disclosure .tariff-disclosure-section > h4 { margin: 8px 0 4px; }
+  .tariff-disclosure .tariff-disclosure-section > p { margin: 4px 0; }
+  .tariff-disclosure .tariff-disclosure-consent-form { gap: 8px; padding: 12px; }
+}

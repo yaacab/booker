@@ -18,11 +18,12 @@ const props={scope,memberRole:"owner",snapshot,onChange:async()=>({kind:"failed"
 
 test("owner preview renders exact known structured facts, not raw identifiers or legacy data",()=>{
   const html=renderToStaticMarkup(<TariffPackageDisclosurePanel {...props}/>);
-  for(const text of ["Демо-тариф","30 000 ₽","Единица цены","Сет","Длительность, мин","Количество исполнителей","Количество сетов","Монтаж и настройка, мин","Микшер","Две позиции","Включено","Технический райдер","За доплату","за комплект","5 000 ₽","Бытовой райдер","Гримёрная","Предоставляет заказчик","Публичная витрина пока не показывает","Подтвердить согласие"])assert.ok(html.includes(text),text);
+  for(const text of ["Демо-тариф","30 000 ₽","Единица цены","Сет","Длительность, мин","Количество исполнителей","Количество сетов","Монтаж и настройка, мин","Микшер","Две позиции","Включено","Технический райдер","За доплату","за комплект","5 000 ₽","Бытовой райдер","Гримёрная","Предоставляет заказчик","На сайте этих данных пока нет","Черновик — не согласие","согласие можно отозвать в любой момент","Проверил(а) эту версию","будущий показ именно этих сведений заказчикам","Личных и закрытых данных нет","Подтвердить согласие"])assert.ok(html.includes(text),text);
   assert.doesNotMatch(html, /secret-tariff-id|preview_digest|public_package|expected_revision|hours|aaaaaaaaaaaa/);
   assert.match(html, /<input type="checkbox"[^>]*\/>/);
   assert.doesNotMatch(html, /checked=""/);
-  assert.match(html, /<button type="button" disabled="">Подтвердить согласие/);
+  assert.match(html, /<button[^>]*class="tariff-disclosure-confirm-button"[^>]*disabled="">(?:<span>)?Подтвердить согласие/);
+  assert.doesNotMatch(html, /aria-hidden="true">✓/);
 });
 test("only owner/admin preview; foreign and malformed snapshot cannot enable or expose facts",()=>{
   for(const memberRole of ["manager","viewer",""])assert.equal(renderToStaticMarkup(<TariffPackageDisclosurePanel {...props} memberRole={memberRole}/>),"");

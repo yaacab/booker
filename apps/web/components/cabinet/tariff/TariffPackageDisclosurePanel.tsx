@@ -32,7 +32,7 @@ const fulfilmentLabels:Record<TariffPackageItem["fulfilment"],string>={
 const wrap:React.CSSProperties={overflowWrap:"anywhere",whiteSpace:"pre-wrap",minWidth:0};
 
 function Facts({rows}:{rows:readonly (readonly [string,string|number|null|undefined])[]}) {
-  return <dl style={{display:"grid",gap:8,gridTemplateColumns:"minmax(0,1fr)",margin:"8px 0"}}>
+  return <dl className="tariff-disclosure-facts">
     {rows.filter(([,value])=>value!=null).map(([label,value])=><div key={label} style={wrap}>
       <dt className="timeline">{label}</dt><dd style={{margin:0,fontWeight:600}}>{value}</dd>
     </div>)}
@@ -40,10 +40,10 @@ function Facts({rows}:{rows:readonly (readonly [string,string|number|null|undefi
 }
 
 function ItemSection({label,items}:{label:string;items:TariffPackageItem[]|null|undefined}) {
-  return <section style={{minWidth:0}}>
-    <h4 style={{margin:"12px 0 4px"}}>{label}</h4>
+  return <section className="tariff-disclosure-section" style={{minWidth:0}}>
+    <h4>{label}</h4>
     {items?.length ? <ul style={{listStyle:"none",padding:0,margin:0,display:"grid",gap:8}}>
-      {items.map((item,index)=><li key={index} className="card" style={{minWidth:0,...wrap}}>
+      {items.map((item,index)=><li key={index} className="card tariff-disclosure-item" style={{minWidth:0,...wrap}}>
         <strong>{item.label}</strong>
         <Facts rows={[
           ["Категория",categoryLabels[item.category]],["Условие",fulfilmentLabels[item.fulfilment]],
@@ -61,7 +61,7 @@ function PrivatePreview({state,snapshot}:{state:Extract<TariffDisclosureRead,{ki
   const halls=snapshot.confirmedHalls;
   const hallIndex=state.hall ? halls?.findIndex(h=>h.id===state.hall?.id) : undefined;
   const hallLabel=state.hall ? state.hall.name+(halls!.filter(h=>h.name===state.hall!.name).length>1 ? ` (зал ${(hallIndex??0)+1})` : "") : undefined;
-  return <section className="card" aria-label="Точный частный предпросмотр пакета" style={{minWidth:0,...wrap}}>
+  return <section className="card tariff-disclosure-preview" aria-label="Точный частный предпросмотр пакета" style={{minWidth:0,...wrap}}>
     <h3 style={{margin:"0 0 8px"}}>{state.preview.title}</h3>
     <Facts rows={[
       ["Цена тарифа",money(state.preview.honorarium_rub)],
@@ -166,9 +166,9 @@ function DisclosurePanel({scope,snapshot,onChange,onRefresh}:Props) {
     else{if(wasReady)setNotice("read");transition("needs-read");}
   }
 
-  return <section className="card" aria-label="Согласие на показ пакета" style={{minWidth:0,...wrap}}>
+  return <section className="card tariff-disclosure" aria-label="Согласие на показ пакета" style={{minWidth:0,...wrap}}>
     <p className="cabinet-eyebrow">Согласие на показ пакета</p>
-    <p className="timeline">Это частный предпросмотр. Сохранение черновика не означает согласия. Публичная витрина пока не показывает эти сведения.</p>
+    <p className="timeline">Частный предпросмотр. Черновик — не согласие. На сайте этих данных пока нет; согласие можно отозвать в любой момент.</p>
     {phase==="needs-read" || phase==="reading" ? <>
       {phase==="reading"?<p role="status">Загружаем актуальный предпросмотр…</p>:<p role="alert">{noticeText[notice]}</p>}
       <button type="button" className="secondary" disabled={phase==="reading"} onClick={()=>void retry()}>
@@ -182,12 +182,12 @@ function DisclosurePanel({scope,snapshot,onChange,onRefresh}:Props) {
         <button type="button" className="secondary" onClick={()=>void change(false)}>Подтвердить отзыв согласия</button>
         <button type="button" className="secondary" onClick={()=>setRevokeSignature(null)}>Отмена</button>
       </div> : <button type="button" className="secondary" onClick={()=>setRevokeSignature(signature)}>Отозвать согласие</button> :
-      <div className="cabinet-inline-form" style={{minWidth:0,gridTemplateColumns:"minmax(0,1fr)"}}>
+      <div className="cabinet-inline-form tariff-disclosure-consent-form" style={{minWidth:0,gridTemplateColumns:"minmax(0,1fr)"}}>
         <label style={{display:"flex",gap:8,alignItems:"flex-start",minWidth:0}}>
           <input type="checkbox" style={{width:"auto",flex:"0 0 auto"}} checked={checked} onChange={e=>setCheckedSignature(e.target.checked?signature:null)}/>
-          <span>Я проверил(а) этот предпросмотр. Согласен(на) на будущий показ именно этих сведений заказчикам; не включаю личные или закрытые данные.</span>
+          <span>Проверил(а) эту версию. Согласен(на) на будущий показ именно этих сведений заказчикам. Личных и закрытых данных нет.</span>
         </label>
-        <button type="button" disabled={!checked} onClick={()=>void change(true)}>Подтвердить согласие на будущий показ</button>
+        <button type="button" className="tariff-disclosure-confirm-button" disabled={!checked} onClick={()=>void change(true)}>{checked?<span aria-hidden="true">✓</span>:null}<span>Подтвердить согласие на будущий показ</span></button>
       </div>}
     </> : <>
       <p role="alert">{state.kind==="unavailable"?"Нет доступного предпросмотра. Заполните или обновите частный черновик.":"Не удалось подтвердить актуальный предпросмотр. Обновите сведения."}</p>

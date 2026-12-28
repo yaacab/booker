@@ -237,3 +237,100 @@ test("real artist owner private package and disclosure consent remain private, e
   expect(patches()).toHaveLength(2);
   console.log(JSON.stringify({packageWrites:patches().length,consentWrites:puts().length,previewReads:getCount(),staleStatus:stale.status(),unexpectedWrites}));
 });
+
+test("owner-reviewed private tariff preview stays compact and exact on mobile and desktop", async ({ browser,request,baseURL },info) => {
+  test.setTimeout(120_000);
+  const api = new URL(API_BASE), web = new URL(baseURL!);
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+  expect(api.hostname).toBe("127.0.0.1"); expect(web.hostname).toBe("127.0.0.1");
+  for (const role of ["artist","venue"] as const) {
+    const owner = await login(request, DEMO_ACCOUNTS[role]);
+    const org = await successful(await request.post(API_BASE+"/orgs", {headers:{Authorization:`Bearer ${owner.token}`},data:{
+      name:`Демо частного предпросмотра ${role}`,kind:role,city:"Москва",confirm_another_workspace:true,
+    }}),"create isolated review workspace");
+    const headers = {Authorization:`Bearer ${owner.token}`,"X-Booker-Org":org.id};
+    const title=role==="artist"?"Демо-тариф артиста":"Демо-тариф площадки";
+    const profilePath=role==="artist"?"/artists":"/venues";
+    const profile=await successful(await request.post(API_BASE+profilePath,{headers,data:{
+      organization_id:org.id,name:role==="artist"?"Демо артист":"Демо площадка",city:"Москва",
+      ...(role==="artist"?{category:"dj"}:{capacity:100}),
+    }}),"create private fixture profile");
+    const path=profilePath+"/"+profile.id;
+    const hall=role==="venue"?await successful(await request.post(API_BASE+path+"/halls",{headers,data:{name:"Демо-зал",capacity:120}}),"create exact review hall"):null;
+    const packageValue={
+      version:1,tariff_unit:role==="artist"?"set":"event",duration_minutes:120,
+      ...(role==="artist"?{artist:{performers:2,sets:3,setup_minutes:40}}:{venue:{hall_id:hall.id,guest_limit:100,rental_minutes:180,access_minutes:30}}),
+      items:[{category:"sound",label:"Микшер и акустика",fulfilment:"included",quantity:2,note:"Две позиции"}],
+      technical_rider_summary:[{category:"light",label:"Свет",fulfilment:"paid_extra",basis:"за комплект",extra_amount_rub:5000}],
+      hospitality_rider_summary:[{category:"hospitality",label:"Гримёрная",fulfilment:"customer_provides"}],
+    };
+    const tariff=await successful(await request.post(API_BASE+path+"/tariffs",{headers,data:{ title,honorarium_rub:role==="artist"?30000:80000,public_package:packageValue }}),"save private package fixture");
+    const disclosurePath=path+"/tariffs/"+tariff.id+"/package-disclosure";
+    const before=await successful(await request.get(API_BASE+disclosurePath,{headers}),"actual private preview");
+    expect(before).toMatchObject({enabled:false,preview:{id:tariff.id,title,public_package:packageValue}});
+    expect((await request.get(API_BASE+path)).status()).toBe(404);
+    for (const viewport of [{width:320,height:720},{width:390,height:844},{width:1440,height:900}]) {
+      const context=await browser.newContext({baseURL,viewport,reducedMotion:"reduce",serviceWorkers:"block",proxy:{server:"http://127.0.0.1:9",bypass:"127.0.0.1"}});
+      let writes=0;
+      try {
+        await context.route(url=>url.protocol==="http:"||url.protocol==="https:",async route=>{
+          const u=new URL(route.request().url()),method=route.request().method();
+          if (u.origin===web.origin) return route.continue();
+          if (u.origin!==api.origin) return route.abort();
+          if (u.pathname==="/analytics/events"&&method==="POST")return route.fulfill({status:204,headers:{"access-control-allow-origin":web.origin}});
+          if (!["GET","OPTIONS"].includes(method)){writes++;return route.abort();}
+          return route.continue();
+        });
+        const page=await context.newPage();const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));
+        await injectSession(page,owner.token,org.id);
+        await page.goto(role==="artist"?"/cabinet/performer/services":"/cabinet/venue/halls");
+        const row=role==="artist"?page.getByTestId(`performer-tariff-disclosure-${tariff.id}`):page.locator(".venue-tariffs > ul > li").filter({hasText:title});
+        await row.locator("summary").filter({hasText:/Согласие на/}).click();
+        const panel=row.getByRole("region",{name:"Согласие на показ пакета",exact:true});
+        const preview=panel.getByRole("region",{name:"Точный частный предпросмотр пакета"});
+        const checkbox=panel.getByRole("checkbox");
+        const enable=panel.getByRole("button",{name:"Подтвердить согласие на будущий показ"});
+        await expect(preview.getByRole("heading",{name:title})).toBeVisible();
+        for(const text of ["Микшер и акустика","Две позиции","За доплату","за комплект","5 000 ₽","Гримёрная","Предоставляет заказчик","Состав пакета","Технический райдер","Бытовой райдер",...(role==="artist"?["Количество исполнителей","Количество сетов","Монтаж и настройка, мин"]:["Демо-зал","Ограничение гостей","Время аренды, мин","Время доступа, мин"])])await expect(preview.getByText(text,{exact:true}).first()).toBeVisible();
+        await expect(checkbox).not.toBeChecked();await expect(enable).toBeDisabled();
+        const geometry=await panel.evaluate(el=>{
+          const preview=el.querySelector('section[aria-label="Точный частный предпросмотр пакета"]')!;
+          const item=preview.querySelector("li.card")!;
+          const button=el.querySelector("button[disabled]")!;
+          const rect=(e:Element)=>{const r=e.getBoundingClientRect();return {width:r.width,height:r.height,padding:parseFloat(getComputedStyle(e).paddingLeft)};};
+          return {panel:rect(el),preview:rect(preview),item:rect(item),button:rect(button),doc:document.documentElement.scrollWidth,viewport:innerWidth};
+        });
+        console.log(JSON.stringify({role,width:viewport.width,state:"unchecked",geometry}));
+        expect.soft(geometry.doc).toBe(viewport.width);
+        expect.soft(geometry.button.height).toBeGreaterThanOrEqual(44);
+        if(viewport.width<768){expect.soft(geometry.panel.padding).toBeLessThanOrEqual(12);expect.soft(geometry.preview.padding).toBeLessThanOrEqual(12);expect.soft(geometry.item.padding).toBeLessThanOrEqual(12);}
+        const consentText=(await checkbox.evaluate(el=>el.closest("label")?.textContent||"")).trim();
+        expect.soft(consentText.length).toBeLessThanOrEqual(125);
+        expect.soft(consentText).toMatch(/эту версию/);
+        expect.soft(consentText).toMatch(/будущий показ именно этих сведений заказчикам/);
+        expect.soft(consentText).toMatch(/личных и закрытых данных/i);
+        expect.soft(await panel.innerText()).toMatch(/согласие можно отозвать в любой момент/i);
+        await preview.evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
+        await page.screenshot({path:info.outputPath(`${role}-${viewport.width}-preview.png`),animations:"disabled"});
+        await enable.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+        await page.screenshot({path:info.outputPath(`${role}-${viewport.width}-unchecked.png`),animations:"disabled"});
+        await checkbox.check();await expect(enable).toBeEnabled();
+        expect.soft(await enable.getByText("✓",{exact:true}).count()).toBe(1);
+        const selected=await enable.evaluate(el=>{
+          const s=getComputedStyle(el),r=el.getBoundingClientRect();
+          const rgb=(v:string)=>v.match(/\d+(?:\.\d+)?/g)!.slice(0,3).map(Number);
+          const l=(a:number[])=>a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+          const a=l(rgb(s.color)),b=l(rgb(s.backgroundColor));return {height:r.height,color:s.color,background:s.backgroundColor,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+        });
+        console.log(JSON.stringify({role,width:viewport.width,state:"checked",selected}));
+        expect.soft(selected.height).toBeGreaterThanOrEqual(44);expect.soft(selected.contrast).toBeGreaterThanOrEqual(4.5);
+        await page.screenshot({path:info.outputPath(`${role}-${viewport.width}-checked.png`),animations:"disabled"});
+        await checkbox.uncheck();await expect(enable).toBeDisabled();
+        expect(writes).toBe(0);expect.soft(errors).toEqual([]);
+      }finally{await context.close();}
+    }
+    expect(await successful(await request.get(API_BASE+disclosurePath,{headers}),"unchanged exact private preview")).toEqual(before);
+    expect((await request.get(API_BASE+path)).status()).toBe(404);
+  }
+});
