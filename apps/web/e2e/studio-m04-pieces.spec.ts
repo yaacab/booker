@@ -100,6 +100,79 @@ const coreSummaryFixture = {
 };
 
 for (const width of [320, 390, 393, 720, 1440]) {
+  test(`M04 segment text fits its measured piece at ${width}px`, async ({browser,request,baseURL}, info) => {
+    expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+    expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+    const user=await register(request,`m04-labels-${width}-${Date.now()}@booker.test`,"M04 segment labels");
+    const org=await postJson<{id:string}>(request,"/orgs",user.token,{name:"M04 segment labels",kind:"customer"});
+    const webOrigin=new URL(baseURL!).origin,apiOrigin=new URL(API_BASE).origin;
+    const context=await browser.newContext({baseURL,viewport:{width,height:width===320?720:width===390?844:width===720?960:900},
+      hasTouch:true,reducedMotion:width===390?"reduce":"no-preference",serviceWorkers:"block",
+      proxy:{server:"http://127.0.0.1:9",bypass:"127.0.0.1"}});
+    try {
+      await context.route(/^https?:\/\//,async route=>{
+        const req=route.request(),url=new URL(req.url());
+        if(url.origin===apiOrigin&&url.pathname==="/catalog/search") {
+          const headers={"access-control-allow-origin":webOrigin,"access-control-allow-headers":"content-type,authorization,x-booker-org",
+            "access-control-allow-methods":"GET,OPTIONS"};
+          if(req.method()==="OPTIONS")return route.fulfill({status:204,headers});
+          return route.fulfill({status:200,headers,contentType:"application/json",body:JSON.stringify({items:[
+            {id:coreSummaryFixture.artistId,name:coreSummaryFixture.artistName,city:"Москва",category:"dj",media_url:"/design/puzzle-dj.png",open_slots:1,calendar_status:"open"},
+          ],venues:[{id:coreSummaryFixture.venueId,name:coreSummaryFixture.venueName,city:"Москва",matching_halls:[
+            {id:coreSummaryFixture.hallId,name:coreSummaryFixture.hallName,capacity:180},
+          ]}]})});
+        }
+        if(url.origin===apiOrigin&&req.method()==="GET"&&url.pathname===`/artists/${coreSummaryFixture.artistId}`)
+          return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({id:coreSummaryFixture.artistId,name:coreSummaryFixture.artistName})});
+        if(url.origin===apiOrigin&&req.method()==="GET"&&url.pathname===`/venues/${coreSummaryFixture.venueId}`)
+          return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({id:coreSummaryFixture.venueId,name:coreSummaryFixture.venueName,
+            halls:[{id:coreSummaryFixture.hallId,name:coreSummaryFixture.hallName,capacity:180}]})});
+        if(url.origin===apiOrigin&&req.method()==="POST") {
+          if(url.pathname==="/analytics/events")return route.fulfill({status:204});
+          throw new Error(`Unexpected M04 API write: ${url.pathname}`);
+        }
+        if(url.origin===apiOrigin||url.origin===webOrigin)return route.continue();
+        if(url.hostname==="images.unsplash.com"&&req.resourceType()==="image")return route.fulfill({status:200,contentType:"image/svg+xml",
+          body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#d5c7b1"/></svg>'});
+        return route.abort();
+      });
+      const page=await context.newPage();
+      await injectSession(page,user.token,org.id);
+      const day=new Date(Date.now()+7*86_400_000).toISOString().slice(0,10);
+      const draft={title:"Частная вечеринка",kind:"Частная вечеринка",city:"Москва",date:day,startsAt:"19:00",endsAt:"23:00",guests:80,
+        talentIds:[coreSummaryFixture.artistId],venueId:coreSummaryFixture.venueId,requirements:["Звук"],version:1,
+        assemblyV5:{format:"private",date:Number(day.slice(-2)),dateISO:day,time:"19:00",city:"Москва",guests:80,
+          artists:[coreSummaryFixture.artistId],venue:coreSummaryFixture.venueId,hall:coreSummaryFixture.hallName,hallId:coreSummaryFixture.hallId,
+          rider:{matches:0,open:1,requirements:["Звук"]},budget:null}};
+      await page.evaluate(value=>localStorage.setItem("booker.eventStudioMapDraft",JSON.stringify({draft:value,savedAt:new Date().toISOString()})),draft);
+      await page.goto("/events/new");
+      await page.waitForFunction(()=>document.querySelectorAll("[data-m04-piece]").length>=5);
+      const labels=await page.locator("[data-m04-piece]").evaluateAll(nodes=>{
+        type Row={value:string|null;width:number;safe:number;fontSize:number;box:{x:number;y:number;width:number;height:number}};
+        type Label={id:string;label:string|null;clipExists:boolean;fits:boolean;readable:boolean;rows:Row[]};
+        const byPiece=new Map<string,Label>();
+        nodes.filter(node=>getComputedStyle(node).opacity!=="0"&&node.getAttribute("aria-hidden")!=="true").forEach(node=>{
+          const texts=Array.from(node.querySelectorAll(".m4-face text")) as SVGTextElement[];
+          const clip=node.getAttribute("data-m04-clip");
+          const clipExists=!!node.closest("svg")?.querySelector(`#${clip} path`);
+          const rows=texts.map(text=>({value:text.textContent,width:text.getComputedTextLength(),safe:Number(text.getAttribute("data-m04-safe-width")),
+            fontSize:Number(text.getAttribute("font-size")),box:(()=>{const r=text.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()}));
+          const result:Label={id:node.getAttribute("data-m04-piece")??"",label:node.getAttribute("aria-label"),clipExists,
+            fits:clipExists&&rows.every(row=>row.safe>0&&row.width<=row.safe+1),readable:rows.every(row=>row.fontSize>=14),rows};
+          const previous=byPiece.get(result.id);
+          if(!previous||String(result.label).length>String(previous.label).length)byPiece.set(result.id,result);
+        });
+        return Array.from(byPiece.values());
+      });
+      await page.screenshot({path:info.outputPath(`m04-segment-labels-${width}.png`)});
+      expect(labels.length).toBeGreaterThanOrEqual(5);
+      expect(labels.every(label=>label.label?.endsWith("— изменить"))).toBe(true);
+      expect(labels.every(label=>label.fits&&label.readable)).toBe(true);
+    } finally {await context.close();}
+  });
+}
+
+for (const width of [320, 390, 393, 720, 1440]) {
   test(`M04 central summary stays inside the gold circle at ${width}px`, async ({browser,request,baseURL}, info) => {
     expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
     expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);

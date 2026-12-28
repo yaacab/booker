@@ -71,6 +71,110 @@ function txt(parent: Element, x: number, y: number, s: string, cls: string, size
   t.textContent = s;
   return t;
 }
+/** Measure the text with the same SVG font/styles that will be painted. */
+function svgTextWidth(parent: Element, value: string, cls: string, size: number) {
+  const probe = txt(parent, 0, 0, value, cls, size);
+  const width = probe.getComputedTextLength();
+  probe.remove();
+  return width;
+}
+/**
+ * Find the text-safe width from the real piece clip path, including the full
+ * glyph-height band. This is deliberately based on the actual SVG sector,
+ * not its rectangular bbox (which includes large areas outside a wedge).
+ */
+function sectorTextWidth(path: SVGPathElement, cx: number, y: number, halfHeight: number) {
+  let left = 0, right = 0;
+  for (let dy = -halfHeight; dy <= halfHeight; dy += Math.max(2, halfHeight / 4)) {
+    let l = 0, r = 0;
+    for (let dx = 1; dx <= 240; dx += 1) {
+      if (!path.isPointInFill(new DOMPoint(cx - dx, y + dy))) break;
+      l = dx;
+    }
+    for (let dx = 1; dx <= 240; dx += 1) {
+      if (!path.isPointInFill(new DOMPoint(cx + dx, y + dy))) break;
+      r = dx;
+    }
+    left = left ? Math.min(left, l) : l;
+    right = right ? Math.min(right, r) : r;
+  }
+  return Math.max(0, left + right - 28);
+}
+function safeTextRow(path: SVGPathElement, cx: number, y: number, centerY: number, halfHeight: number, minWidth = 0) {
+  let bestY = y, bestWidth = sectorTextWidth(path, cx, y, halfHeight);
+  if (bestWidth >= minWidth) return { y: bestY, width: bestWidth };
+  const towardCenter = Math.sign(centerY - y);
+  for (let shift = 3; shift <= 9 && towardCenter; shift += 3) {
+    const candidateY = y + towardCenter * shift;
+    const width = sectorTextWidth(path, cx, candidateY, halfHeight);
+    if (width > bestWidth) { bestY = candidateY; bestWidth = width; }
+  }
+  return { y: bestY, width: bestWidth };
+}
+function fittedLines(parent: Element, path: SVGPathElement, cx: number, y: number, raw: string,
+  cls: string, initialSize: number, lineHeight: number, maxLines: number, centerY: number) {
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return { lines: [] as string[], size: initialSize };
+  let size = initialSize;
+  const wrapAt = (fontSize: number) => {
+    const lines: string[] = []; let line = "";
+    for (const word of words) {
+      const row = lines.length;
+      const candidate = line ? `${line} ${word}` : word;
+      const width = safeTextRow(path, cx, y + row * lineHeight, centerY, fontSize * 0.8 + 4,
+        svgTextWidth(parent, candidate, cls, fontSize)).width;
+      if (line && svgTextWidth(parent, candidate, cls, fontSize) > width) {
+        lines.push(line); line = word;
+      } else line = candidate;
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  const fits = (lines: string[], fontSize: number) => lines.every((line, i) =>
+    svgTextWidth(parent, line, cls, fontSize) <= safeTextRow(path, cx, y + i * lineHeight, centerY, fontSize * 0.8 + 4,
+      svgTextWidth(parent, line, cls, fontSize)).width);
+  let lines = wrapAt(size);
+  while ((lines.length > maxLines || !fits(lines, size)) && size > 19) {
+    size -= 1.5; lines = wrapAt(size);
+  }
+  if (lines.length > maxLines) {
+    lines = lines.slice(0, maxLines);
+    const last = lines[maxLines - 1];
+    const width = safeTextRow(path, cx, y + (maxLines - 1) * lineHeight, centerY, size * 0.8 + 4).width;
+    let shortened = last;
+    while (shortened && svgTextWidth(parent, `${shortened}…`, cls, size) > width) shortened = Array.from(shortened).slice(0, -1).join("");
+    lines[maxLines - 1] = shortened ? `${shortened}…` : "…";
+  }
+  return { lines, size };
+}
+function fittedText(parent: Element, path: SVGPathElement, cx: number, y: number, raw: string,
+  cls: string, size: number, lineHeight: number, maxLines: number, centerY: number, weight = 400) {
+  const layout = fittedLines(parent, path, cx, y, raw, cls, size, lineHeight, maxLines, centerY);
+  layout.lines.forEach((line, i) => {
+    const row = safeTextRow(path, cx, y + i * lineHeight, centerY, layout.size * 0.8 + 4,
+      svgTextWidth(parent, line, cls, layout.size));
+    const baseline = row.y, width = row.width;
+    let visible = line;
+    const node = txt(parent, cx, baseline, visible, cls, layout.size, "middle", weight);
+    node.setAttribute("data-m04-safe-width", String(f(width)));
+    // Keep an extra typographic margin in case a web font finishes loading
+    // after this face was measured. The SVG clip still provides the hard edge.
+    const paintWidth = Math.max(0, width - 8);
+    if (node.getComputedTextLength() > paintWidth) {
+      // Avoid squeezing a long one-word name into illegible spacing. Its full
+      // value remains in the accessible label/title; only the visible line is elided.
+      let chars = Array.from(visible); visible = "…";
+      while (chars.length > 1) {
+        const candidate = `${chars.slice(0, -1).join("")}…`;
+        node.textContent = candidate;
+        if (node.getComputedTextLength() <= paintWidth) { visible = candidate; break; }
+        chars = chars.slice(0, -1);
+      }
+      node.textContent = visible;
+    }
+  });
+  return layout.lines;
+}
 export function wrap(s: string, max: number) {
   const out: string[] = []; let cur = "";
   for (const w of s.split(" ")) { if ((cur + " " + w).trim().length > max && cur) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim(); }
@@ -140,6 +244,15 @@ export class M04Engine {
     const p = this.pieces[id], c = CELLS[id], [cx, cy] = c.c, fs = FS, fc = p.face;
     while (fc.firstChild) fc.removeChild(fc.firstChild);
     const lbl = (F.label || PIECE_LABEL[id]).toUpperCase();
+    const displayLabel = F.label ? lbl : id === "date" ? "ДАТА" : id === "venue" ? "МЕСТО" : lbl;
+    const clip = this.defs.querySelector(`#${this.uid}-c-${id} path`) as SVGPathElement;
+    const fullValue = F.kind === "text" ? [F.text, F.sub].filter(Boolean).join(" · ") : F.value;
+    const isIllustrative = "illustrative" in F && Boolean(F.illustrative);
+    const accessibleValue = `${F.label || PIECE_LABEL[id]}: ${fullValue}${isIllustrative ? " · иллюстрация" : ""} — изменить`;
+    p.g.setAttribute("aria-label", accessibleValue);
+    p.g.setAttribute("data-m04-piece", id);
+    p.g.setAttribute("data-m04-clip", `${this.uid}-c-${id}`);
+    const title = el("title", {}, fc); title.textContent = accessibleValue.replace(/ — изменить$/, "");
     if (F.kind === "photo" || F.kind === "collage") {
       const imgs = F.kind === "photo" ? [F.img] : F.imgs, X = c.x - 60, W = c.w + 120;
       imgs.forEach((src, k) => {
@@ -148,20 +261,21 @@ export class M04Engine {
         if (k) el("line", { x1: f(X + (k * W) / imgs.length), x2: f(X + (k * W) / imgs.length), y1: c.y - 60, y2: c.y + c.h + 60, stroke: "rgba(233,194,122,.8)", "stroke-width": 1.4 }, fc);
       });
       el("ellipse", { cx: f(cx), cy: f(cy + 4 * fs), rx: f(c.w * 0.38), ry: f(32 * fs), fill: "rgba(36,18,8,.46)", filter: `url(#${this.uid}-soft)` }, fc);
-      txt(fc, cx, cy - 10 * fs, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : lbl, "m4-t-k", 9.5 * fs);
-      if (F.kind === "collage" && F.illustrative) txt(fc, cx, cy - 39 * fs, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 6.5 * fs, "middle", 600);
-      wrap(F.value, F.kind === "collage" ? 12 : 15).slice(0, 2).forEach((l, i) => txt(fc, cx, cy + 12 * fs + i * 19 * fs, l, "m4-t-v", (F.kind === "collage" ? 16 : 19) * fs));
+      fittedText(fc, clip, cx, cy - 26, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : displayLabel,
+        "m4-t-k", 19, 19, 1, cy, 600);
+      if (F.kind === "collage" && F.illustrative) fittedText(fc, clip, cx, cy - 51, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 14, 16, 1, cy, 600);
+      fittedText(fc, clip, cx, cy + 2, F.value, "m4-t-v", F.kind === "collage" ? 26 : 29, 20, 3, cy, 500);
     } else {
       el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: `url(#${this.uid}-paper)` }, fc);
       if (F.img) {
         el("image", { href: F.img, x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, preserveAspectRatio: "xMidYMid slice", class: "m4-interior-face" }, fc);
         el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: "rgba(255,250,242,.70)", class: "m4-interior-wash" }, fc);
       }
-      txt(fc, cx, cy - 18 * fs, lbl, "m4-t-k m4-dark", 9.5 * fs);
-      if (F.illustrative) txt(fc, cx, cy - 39 * fs, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 6.5 * fs, "middle", 600);
-      txt(fc, cx, cy + 10 * fs, F.text, "m4-t-big", (F.text.length > 7 ? 22 : 28) * fs);
-      el("circle", { cx: f(cx), cy: f(cy + 21 * fs), r: 1.8 * fs, fill: "#c9a467" }, fc);
-      if (F.sub) txt(fc, cx, cy + 36 * fs, F.sub.toUpperCase(), "m4-t-sub", 8.5 * fs);
+      fittedText(fc, clip, cx, cy - 26, displayLabel, "m4-t-k m4-dark", 19, 19, 1, cy, 600);
+      if (F.illustrative) fittedText(fc, clip, cx, cy - 51, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 14, 16, 1, cy, 600);
+      const primary = fittedText(fc, clip, cx, cy - 2, F.text, "m4-t-big", 29, 20, 2, cy, 500);
+      const subY = cy - 2 + primary.length * 20 + 4;
+      if (F.sub) fittedText(fc, clip, cx, subY, F.sub.toUpperCase(), "m4-t-sub", 16, 16, 2, cy, 500);
     }
   }
 

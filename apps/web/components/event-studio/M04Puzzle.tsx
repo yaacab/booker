@@ -112,7 +112,7 @@ export default function M04Puzzle(p: Props) {
       case "venue": {
         if (x.venueDeferred || !x.venue) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const vn = venueById(x.venue), name = vn?.name ?? "Площадка", val = x.hall ? `${name} · ${x.hall}` : name;
-        return vn?.mediaUrl?.trim() ? { kind: "photo", img: m04InteriorImage("venue", x.venue, vn.mediaUrl)!, value: val } : { kind: "text", text: name.length > 12 ? name.slice(0, 11) + "…" : name, sub: x.hall ?? "площадка", img: m04InteriorImage("venue", x.venue), illustrative: true };
+        return vn?.mediaUrl?.trim() ? { kind: "photo", img: m04InteriorImage("venue", x.venue, vn.mediaUrl)!, value: val } : { kind: "text", text: name, sub: x.hall ?? "площадка", img: m04InteriorImage("venue", x.venue), illustrative: true };
       }
       case "rider": { const n = x.rider?.requirements?.length ?? 0; const art = x.rider?.requirements?.find((r) => RIDER.includes(r)) ?? RIDER[0]; return { kind: "text", text: n ? String(n) : "Без", sub: n ? "требований" : "особых требований", img: m04InteriorImage("rider", art) }; }
       case "budget": return { kind: "text", text: x.budget ? (x.budget % 1000 === 0 ? `${x.budget / 1000} тыс` : new Intl.NumberFormat("ru-RU").format(x.budget)) : "—", sub: "₽ · лимит", img: m04InteriorImage("budget", String(x.budget ?? "")) };
