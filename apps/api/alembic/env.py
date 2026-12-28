@@ -1,19 +1,19 @@
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+import booker_api.models  # noqa: F401 — register ORM tables for autogenerate
+from alembic import context
 from booker_api.config import settings
 from booker_api.db import Base
-
-import booker_api.models  # noqa: F401 — register ORM tables for autogenerate
+from booker_api.supplier_activity_persistence import ActivitySettingsBase
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, ActivitySettingsBase.metadata]
 
 
 def _database_url() -> str:

@@ -10,7 +10,12 @@ from booker_api.analytics_taxonomy import FUNNEL_STEPS
 from booker_api.av_scan import AVScanError, scan_clamd
 from booker_api.config import settings
 from booker_api.db import get_db
-from booker_api.disputes import ACTIVE_DISPUTE_STATUSES, create_dispute, dispute_payload
+from booker_api.disputes import (
+    ACTIVE_DISPUTE_STATUSES,
+    create_dispute,
+    dispute_payload,
+    queue_dispute_party_notices,
+)
 from booker_api.external_evidence import (
     append_event,
     effective_review_state,
@@ -38,10 +43,12 @@ from booker_api.models import (
     Verification,
 )
 from booker_api.money_movements import append_money_movement
+from booker_api.notifications.inbox import persist_safe_notice
 from booker_api.payment_scheduler import enqueue_payment_reminders
 from booker_api.rate_limit import admin_sensitive_limiter, client_key
 from booker_api.reconciliation import import_reconciliation_report, resolve_discrepancy
 from booker_api.routers.deals import (
+    _booking_participant_orgs,
     _transition,
     read_verified_attachment,
 )
@@ -451,6 +458,12 @@ def open_dispute(
             "note": "AI не выносит решений по спорам",
         },
     )
+    queue_dispute_party_notices(
+        db,
+        dispute=dispute,
+        participant_org_ids=_booking_participant_orgs(db, booking),
+        template="dispute.opened",
+    )
     db.commit()
     db.refresh(dispute)
     return {**dispute_payload(db, dispute, include_internal=True), "ai_decides": False}
@@ -526,6 +539,15 @@ def assign_dispute(
         entity_id=dispute_id,
         payload={"assigned_to_user_id": assignee.id, "from_version": body.state_version},
     )
+    # The successful CAS creates one versioned assignment event; a reassignment
+    # back to an earlier operator is a distinct event, not a duplicate notice.
+    persist_safe_notice(
+        db,
+        recipient_user_id=assignee.id,
+        template="dispute.assigned",
+        entity_type="dispute_assignment",
+        entity_id=f"{dispute_id}:{body.state_version + 1}",
+    )
     db.commit()
     db.expire_all()
     return dispute_payload(db, db.get(Dispute, dispute_id), include_internal=True)
@@ -595,6 +617,12 @@ def resolve_dispute(
             "from_version": body.state_version,
             "automatic_money_movement": False,
         },
+    )
+    queue_dispute_party_notices(
+        db,
+        dispute=dispute,
+        participant_org_ids=_booking_participant_orgs(db, booking),
+        template="dispute.resolved",
     )
     db.commit()
     db.expire_all()

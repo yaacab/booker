@@ -11,7 +11,7 @@
 .bk-live-home .bk-reg .bk-reg-actions { margin-top: env(safe-area-inset-top, 0px); padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 8px; text-align: center; }
 .bk-live-home .bk-reg .bk-pick-hint { font-size: 14px; line-height: 1.45; }
 .bk-live-home .bk-reg .bk-replay { min-height: 44px; padding: 10px 12px; max-width: 100%; line-height: 1.4; letter-spacing: .12em; }
-.bk-live-home:has(.bk-stacked.bk-reg) .bk-live-nav { top: calc(48px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; justify-content: center; }
+.bk-live-home .bk-stacked.bk-reg .bk-live-nav { position: absolute; top: calc(48px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; justify-content: center; }
 .bk-live-home .bk-stacked.bk-reg .bk-role-body { min-width: 0; padding: 14px; gap: 5px; }
 .bk-live-home .bk-stacked.bk-reg .bk-role-title { font-size: 25px; line-height: 1.1; }
 .bk-live-home .bk-stacked.bk-reg .bk-role-text { font-size: 13px; line-height: 1.45; max-width: calc(100% - 24px); display: block; -webkit-line-clamp: unset; overflow: visible; }
@@ -38,9 +38,11 @@
   html[data-booker-theme="cream"] :is(input,textarea)::placeholder { color: #6d6358 !important; opacity: 1 !important; }
   html[data-booker-theme="cream"] .catalog-query-summary { color: #6d6358 !important; }
   @media (max-width: 480px) {
-    html[data-booker-theme="cream"] .catalog-reference .catalog-searchbar { grid-template-columns: minmax(0, 1fr) !important; }
-    html[data-booker-theme="cream"] .catalog-reference .catalog-kind-switch { grid-column: 1 !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-searchbar { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-kind-switch { grid-column: 1 / -1 !important; }
     html[data-booker-theme="cream"] .catalog-reference .catalog-search-field { min-width: 0 !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-search-field:first-of-type { grid-column: 1 / -1 !important; }
+    html[data-booker-theme="cream"] .catalog-reference .catalog-find { grid-column: 1 / -1 !important; }
     html[data-booker-theme="cream"] .catalog-reference .catalog-search-field input { min-width: 0 !important; width: 100% !important; }
     html[data-booker-theme="cream"] .catalog-reference .catalog-find { width: 100% !important; }
   }
@@ -58,4 +60,196 @@
 @layer booker-scene {
   html[data-booker-theme="cream"] .catalog-reference .catalog-find { color: #fbf8f3 !important; -webkit-text-fill-color: #fbf8f3 !important; }
   html[data-booker-theme="cream"] .catalog-reference .catalog-find > svg { stroke: currentColor !important; }
+}
+
+/* Public mobile catalog: transparent header scrolls away instead of overlaying cards. */
+@media (max-width: 767px) {
+  body:has(.catalog-page, .venue-discovery--soon) header.top { position: relative; top: auto; }
+  .bottom-nav { padding: 0; }
+  .bottom-nav a { min-height: calc(52px + env(safe-area-inset-bottom, 0px)); padding: 8px 2px env(safe-area-inset-bottom, 0px); border-radius: 0; }
+  .bottom-nav a:first-child { padding-inline-start: max(2px, env(safe-area-inset-left, 0px)); }
+  .bottom-nav a:last-child { padding-inline-end: max(2px, env(safe-area-inset-right, 0px)); }
+  .bottom-nav a.on::after { bottom: calc(5px + env(safe-area-inset-bottom, 0px)); }
+  .bottom-nav a:focus-visible { outline-offset: -4px; }
+}
+@media (max-width: 680px) {
+  .catalog-reference .catalog-heading { margin-bottom: 14px; }
+  .catalog-reference .catalog-searchbar { padding: 7px; gap: 6px; margin-bottom: 12px; }
+  .site-content .catalog-reference .catalog-search-field { min-height: 46px; gap: 5px; padding: 3px 6px; font-size: 11px; }
+  .site-content .catalog-reference .catalog-find { min-height: 46px; }
+  .catalog-reference .catalog-layout { gap: 12px; }
+  .site-content .catalog-reference .catalog-query-summary { margin-bottom: 11px; }
+  .site-content .catalog-reference .catalog-result :is(.catalog-card-location, .catalog-card-address, .catalog-card-date) { font-size: 12px; }
+  .catalog-reference .catalog-result .catalog-card-facts > span { font-size: 12px; }
+  .site-content .catalog-reference .catalog-result .catalog-availability { font-size: 12px; }
+  .catalog-reference .catalog-result .catalog-price > span { font-size: 11px; }
+  .catalog-reference .catalog-result .catalog-price .catalog-price-request { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .site-content .catalog-reference .catalog-search-field > svg { flex-basis: 15px; width: 15px; height: 15px; }
+}
+
+/* Public supplier detail: the transparent header must not cover profile content. */
+body:has(.public-profile-reference) header.top { position: relative; top: auto; }
+@media (max-width: 767px) {
+  body:has(.compare-reference) header.top { position: relative; top: auto; }
+  .site-content .public-profile-reference .sticky-cta { bottom: calc(62px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Incoming offers: keep the transparent mobile header out of the scrolled request details. */
+@media (max-width: 767px) {
+  body:has(main[data-cabinet="performer"][data-cabinet-section="requests"]) header.top { position: relative; top: auto; }
+}
+
+/* Private tariff review only: preserve full facts and explicit consent.
+   Mobile cards use less nesting space; desktop facts retain their layout. */
+.tariff-disclosure .tariff-disclosure-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+.tariff-disclosure .tariff-disclosure-section > h4 { margin: 12px 0 4px; }
+.site-content .cabinet-reference .tariff-disclosure button {
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-confirm-button {
+  padding: 10px 12px;
+  gap: 8px;
+  font-weight: 700;
+}
+.tariff-disclosure .tariff-disclosure-confirm-button > span { min-width: 0; }
+.tariff-disclosure .tariff-disclosure-confirm-button > span[aria-hidden] { flex: 0 0 auto; font-size: 16px; }
+@layer booker-scene {
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-confirm-button:not(:disabled) {
+    background: var(--bk-gold-ink) !important;
+    border-color: var(--bk-gold-ink) !important;
+    color: var(--bk-paper) !important;
+    box-shadow: 0 0 0 2px #b8955a55, var(--bk-contact) !important;
+  }
+}
+@media (max-width: 767px) {
+  .site-content .cabinet-reference .tariff-disclosure.card,
+  .site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-preview.card { padding: 12px; }
+  .site-content .cabinet-reference .tariff-disclosure .tariff-disclosure-item.card { padding: 10px; }
+  .tariff-disclosure .tariff-disclosure-facts { gap: 5px; margin: 6px 0; }
+  .tariff-disclosure .tariff-disclosure-facts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+  }
+  .tariff-disclosure .tariff-disclosure-section > h4 { margin: 8px 0 4px; }
+  .tariff-disclosure .tariff-disclosure-section > p { margin: 4px 0; }
+  .tariff-disclosure .tariff-disclosure-consent-form { gap: 8px; padding: 12px; }
+}
+
+/* Publication and profile sharing only. Existing action ordering, URLs and
+   native disabled/pressed states stay authoritative. */
+.site-content .cabinet-reference .publication-action,
+.site-content .cabinet-reference .cabinet-hero-actions .publication-action.btn,
+.site-content .promo-reference :is(.promo-mediums button, .promo-copy .btn, .promo-load-error button, .promo-open) {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.site-content .promo-reference .promo-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+}
+@layer booker-scene {
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content :is(
+    .cabinet-reference .publication-primary:not(:disabled),
+    .promo-reference .promo-mediums button[aria-pressed="true"],
+    .promo-reference .promo-copy .btn
+  ) {
+    background: var(--bk-gold-ink) !important;
+    color: var(--bk-paper) !important;
+    border: 1px solid var(--bk-gold-ink) !important;
+    box-shadow: 0 0 0 1px #b8955a55, var(--bk-contact) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content :is(
+    .cabinet-reference .publication-secondary:not(:disabled),
+    .promo-reference .promo-mediums button[aria-pressed="false"],
+    .promo-reference .promo-load-error button,
+    .promo-reference .promo-open
+  ) {
+    background: var(--bk-paper) !important;
+    color: var(--bk-gold-ink) !important;
+    border: 1px solid var(--bk-gold) !important;
+    box-shadow: none !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content .cabinet-reference .publication-action:disabled {
+    background: var(--bk-highlight) !important;
+    color: #665a4d !important;
+    border: 1px solid var(--bk-line) !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+    cursor: not-allowed;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content :is(
+    .cabinet-reference .publication-action,
+    .promo-reference .promo-mediums button,
+    .promo-reference .promo-copy .btn,
+    .promo-reference .promo-load-error button,
+    .promo-reference .promo-open
+  ):focus-visible {
+    outline: 2px solid var(--bk-gold-ink) !important;
+    outline-offset: 3px;
+  }
+}
+
+/* Supplier calendars: keep scrolled dates and management controls unobscured. */
+body:has(main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"]) header.top {
+  position: relative;
+  top: auto;
+}
+
+/* Calendar-only control hierarchy and status readability; no change to dates or availability. */
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.month-navigation button, .calendar-view-switch button, .month-details .month-manage-action, .venue-calendar-toolbar > button, .venue-hall-filter select, .calendar-holds-toggle) {
+  min-height: 44px;
+}
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-navigation .month-arrow { width: 44px; }
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.month-legend, .month-timezone, .month-details .month-details-empty, .month-details li p, .calendar-holds-toggle, .venue-week-table thead th > span) {
+  font-size: 11px;
+}
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-details .month-manage-action {
+  gap: 8px;
+  font-size: 12px;
+  white-space: normal;
+}
+@layer booker-scene {
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.month-legend, .month-timezone, .month-details .month-details-empty, .month-details li p, .calendar-holds-toggle, .venue-week-table thead th > span) {
+    color: var(--bk-ink-2) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .calendar-view-switch button[aria-pressed="true"] {
+    background: var(--bk-gold-ink) !important;
+    color: var(--bk-paper) !important;
+    border: 1px solid var(--bk-gold-ink) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .calendar-view-switch button[aria-pressed="false"] {
+    background: var(--bk-paper) !important;
+    color: var(--bk-ink) !important;
+    border: 1px solid var(--bk-line) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.calendar-view-switch button, .month-navigation button, .month-manage-action, .venue-calendar-toolbar > button, .venue-hall-filter select):focus-visible {
+    outline: 2px solid var(--bk-gold-ink) !important;
+    outline-offset: 3px !important;
+  }
+}
+@media (max-width: 430px) {
+  .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-details :is(.month-manage-action, .month-timezone) {
+    grid-column: 1 / -1;
+  }
+  .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-details .month-manage-action { justify-self: stretch; }
 }

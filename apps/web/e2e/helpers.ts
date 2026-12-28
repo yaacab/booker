@@ -71,6 +71,9 @@ async function putJson<T>(
 
 export async function apiHealth(request: APIRequestContext): Promise<boolean> {
   const res = await request.get(`${API_BASE}/health`);
+  if (!res.ok() && process.env.E2E_REQUIRE_API === "1") {
+    throw new Error(`Required API health check returned ${res.status()} at ${API_BASE}`);
+  }
   return res.ok();
 }
 

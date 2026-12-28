@@ -20,3 +20,14 @@ test('fresh draft does not invent a budget or selected providers',()=>{
 });
 
 test('saving rider first does not silently fill format and guests',()=>{const v=toVisual(EMPTY_DRAFT);const d=fromVisual(EMPTY_DRAFT,{...v,rider:{matches:0,open:0,requirements:[],notes:'Звук'}});const next=toVisual(d);assert.equal(next.format,null);assert.equal(next.guests,null);});
+
+test('hall preference roundtrip cannot attach a previous venue hall to another venue', () => {
+ const visual={...toVisual(EMPTY_DRAFT),venue:'venue-a',hall:'Зал',hallId:'hall-a',budget:123};
+ const saved=fromVisual(EMPTY_DRAFT,visual);
+ assert.equal(toVisual(saved).hallId,'hall-a');
+ assert.equal(toVisual(saved).hall,'Зал');
+ const changed=toVisual({...saved,venueId:'venue-b'});
+ assert.equal(changed.hallId,null);
+ assert.equal(changed.hall,null);
+ assert.equal(changed.budget,123);
+});

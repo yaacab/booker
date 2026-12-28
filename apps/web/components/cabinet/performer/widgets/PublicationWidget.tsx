@@ -44,9 +44,20 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
     if (ok) onChanged?.();
   }
 
-  const reasons = (profile?.publication_reason_codes || []).map(
+  const reasonCodes = Array.isArray(profile?.publication_reason_codes) ? profile.publication_reason_codes : [];
+  const reasons = reasonCodes.filter(code => typeof code === "string").map(
     (code) => REASON_LABELS[code] || code,
   );
+  // The server's public eligibility includes its enabled flag. A ready draft
+  // can therefore only have publication_enabled as its remaining reason.
+  const version = profile?.publication_state_version;
+  const knownVersion = typeof version === "number" && Number.isSafeInteger(version) && version >= 0;
+  const readyOff = profile?.publication_enabled === false &&
+    profile.publication_eligible === false &&
+    reasonCodes.length === 1 && reasonCodes[0] === "publication_enabled" &&
+    knownVersion;
+  const canToggle = (role === "owner" || role === "admin") && knownVersion &&
+    (profile?.publication_enabled === true || readyOff);
 
   return (
     <DashboardWidget
@@ -76,12 +87,14 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
               {profile.publication_enabled ? "● Публичная карточка включена" : "○ Публичная карточка выключена"}
             </li>
             <li>
-              {profile.publication_eligible
-                ? "● Серверный gate пройден"
-                : "○ Есть незакрытые условия публикации"}
+              {readyOff
+                ? "● Все условия выполнены. Осталось включить публичную карточку."
+                : profile.publication_eligible
+                  ? "● Серверный gate пройден"
+                  : "○ Есть незакрытые условия публикации"}
             </li>
           </ul>
-          {!profile.publication_eligible && reasons.length ? (
+          {!readyOff && !profile.publication_eligible && reasons.length ? (
             <ul className="timeline">
               {reasons.map((label) => (
                 <li key={label}>○ {label}</li>
@@ -127,7 +140,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                   Календарь, дней вперёд
                   <input name="calendar_days" type="number" min={30} defaultValue={90} required />
                 </label>
-                <button type="submit" disabled={tariffBusy}>
+                <button type="submit" className="publication-action publication-secondary" disabled={tariffBusy}>
                   {tariffBusy ? "Сохраняем…" : "Сохранить доказательства"}
                 </button>
               </form>
@@ -135,8 +148,8 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
               <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
                 <button
                   type="button"
-                  className="btn"
-                  disabled={tariffBusy || (!profile.publication_eligible && !profile.publication_enabled)}
+                  className={`btn publication-action ${profile.publication_enabled ? "publication-secondary" : "publication-primary"}`}
+                  disabled={tariffBusy || !canToggle}
                   data-testid="performer-publication-toggle"
                   onClick={() =>
                     void setPublicationEnabled(!profile.publication_enabled).then((ok) => {

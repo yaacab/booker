@@ -1,5 +1,7 @@
 """E10: atomic multi-hall (multi-booking) hold — no partial capture."""
 
+from datetime import UTC, datetime, timedelta
+
 from tests.conftest import auth_header, publish_venue, register
 from tests.test_offers import ack_both
 
@@ -29,6 +31,10 @@ def _setup_two_hall_package(client):
         headers=auth_header(owner["token"]),
     ).json()["id"]
 
+    starts_at = (datetime.now(UTC) + timedelta(days=7)).replace(
+        hour=18, minute=0, second=0, microsecond=0
+    )
+    ends_at = starts_at + timedelta(hours=4)
     slots = []
     for hall_id in (hall_a, hall_b):
         slot = client.post(
@@ -36,8 +42,8 @@ def _setup_two_hall_package(client):
             json={
                 "resource_type": "hall",
                 "resource_id": hall_id,
-                "starts_at": "2026-12-01T18:00:00+00:00",
-                "ends_at": "2026-12-01T22:00:00+00:00",
+                "starts_at": starts_at.isoformat(),
+                "ends_at": ends_at.isoformat(),
             },
             headers=auth_header(owner["token"]),
         ).json()
@@ -50,7 +56,7 @@ def _setup_two_hall_package(client):
         json={
             "organization_id": cust_org["id"],
             "title": "Два зала обязательны",
-            "event_date": "2026-12-01T18:00:00+00:00",
+            "event_date": starts_at.isoformat(),
             "guest_count": 150,
             "budget_rub": 400000,
         },

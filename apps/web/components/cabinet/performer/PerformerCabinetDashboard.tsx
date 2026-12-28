@@ -1,7 +1,10 @@
 "use client";
 
+import "../dashboard-details.css";
+
 import { useState } from "react";
 import { isWriteRole } from "@/lib/api";
+import { cabinetWidgetHeadingId } from "@/lib/cabinetA11y";
 import { CabinetPageShell } from "../CabinetPageShell";
 import { SupplyCabinetSection } from "../SupplyCabinetSection";
 import { ArtistOpportunities } from "../PlanningPriorities";
@@ -13,7 +16,7 @@ import { ExpiringOffersWidget } from "./widgets/ExpiringOffersWidget";
 import { HoldsWidget } from "./widgets/HoldsWidget";
 import { NewRequestsWidget } from "./widgets/NewRequestsWidget";
 import { OpenSlotsWidget } from "./widgets/OpenSlotsWidget";
-import { PerformerOnboardingWidget } from "./widgets/PerformerOnboardingWidget";
+import { DashboardWidget } from "../DashboardWidget";
 import { PortfolioRiderWidget } from "./widgets/PortfolioRiderWidget";
 import { ProfileCompletenessWidget } from "./widgets/ProfileCompletenessWidget";
 import { PublicationWidget } from "./widgets/PublicationWidget";
@@ -35,7 +38,8 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
   const {
     ready, error, email, orgName, orgId, role, artistId, requests, bookings,
     newRequests, awaitingResponse, negotiations, expiringOffers, activeHolds, upcomingPerformances,
-    calendarConflicts, profileIncomplete, profileCompleteness, offerBusy, sendOffer, reload,
+    calendarConflicts, profileReadiness, summaryArtistName, profileCompleteness, offerBusy, offerError, sendOffer, reload,
+    dealDetailsPartial, dealDetailsLoading, retryMissingDealRooms,
   } = usePerformerCabinetData();
   const [calendarRevision, setCalendarRevision] = useState(0);
   const completenessScore = profileCompleteness?.score;
@@ -50,7 +54,14 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
       ? [{ href: "/cabinet/performer/calendar", label: "Открыть календарь" }]
       : section === "services"
         ? isWriteRole(role) ? [{ href: "#performer-service-form", label: "Добавить услугу", primary: true }] : []
-        : [{ href: "/briefs", label: "Подобрать выступления", primary: true }, { href: artistId ? `/artists/${artistId}` : "/cabinet/performer/services", label: "Смотреть профиль" }];
+        : [{ href: "/cabinet/performer/requests", label: "Открыть заявки", primary: true }, { href: "/cabinet/performer/calendar", label: "Календарь" }, { href: artistId ? `/artists/${artistId}` : "/cabinet/performer/services", label: "Смотреть профиль" }];
+
+  const partialDealsAlert = dealDetailsPartial ? <div className="cabinet-alert">
+    <p role="alert">Не удалось загрузить данные некоторых сделок. Проверьте сделки или повторите загрузку.</p>
+    <button type="button" className="secondary" disabled={dealDetailsLoading} onClick={() => void retryMissingDealRooms()}>
+      {dealDetailsLoading ? "Загружаем сделки…" : "Повторить загрузку сделок"}
+    </button>
+  </div> : null;
 
   return <CabinetPageShell
     mode="performer" kindKey="artist" section={section} title={title} subtitle={subtitle}
@@ -59,8 +70,11 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
     metrics={section === "home" ? [
       { label: "Новые заявки", value: newRequests.length, hint: "требуют ответа", tone: newRequests.length ? "wait" : "default" },
       { label: "Предстоящие выступления", value: upcomingPerformances.length, hint: "подтверждённые и активные", tone: "ok" },
-      { label: "Ждут заказчика", value: awaitingResponse.length, hint: "предложения отправлены" },
-      { label: "Профиль", value: completenessScore != null ? `${completenessScore}%` : "—", hint: "готовность к бронированию" },
+      { label: "Ждут заказчика",
+        value: dealDetailsPartial ? (awaitingResponse.length ? `≥${awaitingResponse.length}` : "—") : awaitingResponse.length,
+        hint: dealDetailsPartial ? "часть сделок не загружена" : "предложения отправлены" },
+      { label: "Профиль", value: completenessScore != null ? `${completenessScore}%` : "—",
+        hint: `${profileReadiness === "unknown" ? "данные не подтверждены" : "готовность к бронированию"}${summaryArtistName ? ` · ${summaryArtistName}` : ""}` },
     ] : undefined}
     lead={section === "calendar" && orgId ? <>
       <CalendarOverviewWidget key={calendarRevision} orgId={orgId} artistId={artistId} bookings={bookings} role={role} />
@@ -68,30 +82,46 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         <summary>Открыть свободные даты <span aria-hidden="true">＋</span></summary>
         <OpenSlotsWidget orgId={orgId} role={role} orgName={orgName} supplyKind="artist" onChanged={() => { setCalendarRevision(value => value + 1); void reload(); }} />
       </details>
-    </> : section === "requests" ? <RequestsInboxWidget requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+    </> : section === "requests" ? <>
+      {partialDealsAlert}
+      <RequestsInboxWidget cabinet="performer" offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+    </>
       : section === "services" && orgId ? <ServicesWidget orgId={orgId} role={role} />
-      : section === "home" ? <div className="workspace-overview-grid">
-        <NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} />
-        {activeHolds.length ? <HoldsWidget holds={activeHolds} /> : negotiations.length ? <AwaitingResponseWidget deals={negotiations} /> : <UpcomingPerformancesWidget bookings={upcomingPerformances} />}
-      </div> : null}
+      : section === "home" ? <>
+        {partialDealsAlert}
+        <div className="workspace-overview-grid">
+          {offerError && <p role="alert">{offerError.message}</p>}
+          <NewRequestsWidget requests={newRequests} role={role} offerBusy={offerBusy} onSendOffer={item => void sendOffer(item)} />
+          {activeHolds.length ? <HoldsWidget holds={activeHolds} /> : negotiations.length ? <AwaitingResponseWidget deals={negotiations} /> : (!dealDetailsPartial || upcomingPerformances.length > 0) ? <UpcomingPerformancesWidget bookings={upcomingPerformances} /> : null}
+        </div>
+      </> : null}
     footer={orgId ? <details className="workspace-disclosure workspace-settings" id="supply-settings">
       <summary>Настройки профиля, календаря и услуг <span aria-hidden="true">＋</span></summary>
       <SupplyCabinetSection orgId={orgId} role={role} />
     </details> : null}
   >
     {section === "home" ? <>
+      {summaryArtistName ? <p className="timeline">Профиль в сводке: {summaryArtistName}</p> : null}
       {showDraftBanner ? (
         <div className="cabinet-draft-banner" role="status" data-testid="performer-draft-banner">
           <strong>Черновик</strong>
-          <p>Профиль ещё не в публичном каталоге. Откройте настройки публикации, когда витрина и слот готовы.</p>
+          <p>{summaryArtistName ? `Профиль «${summaryArtistName}»` : "Профиль"} ещё не в публичном каталоге. Откройте настройки публикации, когда витрина и слот готовы.</p>
           <a
             className="btn secondary"
-            href="#supply-settings"
+            href="#publication-controls"
             onClick={(e) => {
               e.preventDefault();
-              const target = document.getElementById("supply-settings");
+              const target = document.getElementById("publication-controls");
               if (target instanceof HTMLDetailsElement) target.open = true;
-              target?.scrollIntoView({ behavior: "smooth", block: "start" });
+              const heading = document.getElementById(cabinetWidgetHeadingId("Публикация в каталоге"));
+              if (heading && target?.contains(heading)) {
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+                // The preceding portfolio can be several screens tall on mobile.
+                // Center it immediately: a smooth scroll can compete with the
+                // browser's next Tab focus scroll and leave the input obscured.
+                heading.scrollIntoView({ behavior: "instant", block: "center" });
+              } else target?.scrollIntoView({ behavior: "instant", block: "start" });
             }}
           >
             К публикации
@@ -103,9 +133,15 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
         {activeHolds.length>0||negotiations.length>0?<UpcomingPerformancesWidget bookings={upcomingPerformances} />:null}
         {orgId ? <CalendarOverviewWidget orgId={orgId} artistId={artistId} bookings={bookings} compact role={role} /> : null}
         {orgId ? <ReputationWidget orgId={orgId} accent="performer" /> : null}
-        {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> : <PerformerOnboardingWidget profileComplete={!profileIncomplete} hasOpenSlots={upcomingPerformances.length > 0 || activeHolds.length > 0} hasRequests={newRequests.length + awaitingResponse.length > 0} />}
+        {profileCompleteness ? <ProfileCompletenessWidget completeness={profileCompleteness} /> :
+          <DashboardWidget title="Профиль">
+            {profileReadiness === "loading" ? <p className="timeline" role="status">Проверяем готовность профиля…</p> : <>
+              <p className="timeline" role="alert">Не удалось подтвердить готовность профиля.</p>
+              <button type="button" className="secondary" onClick={() => void reload()}>Повторить загрузку профиля</button>
+            </>}
+          </DashboardWidget>}
       </section>
-      {orgId ? <details className="workspace-disclosure">
+      {orgId ? <details className="workspace-disclosure" id="publication-controls">
         <summary>Витрина, услуги и свободные даты <span aria-hidden="true">＋</span></summary>
         <div className="cabinet-zone-grid">
           <PortfolioRiderWidget orgId={orgId} role={role} />

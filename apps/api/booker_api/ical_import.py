@@ -18,8 +18,10 @@ from booker_api.security import audit, aware, now
 def calendar_targets(db: Session, org_id: str, kind: str) -> list[dict]:
     items: list[dict] = []
     if kind == "artist":
-        artist = db.query(Artist).filter(Artist.organization_id == org_id).first()
-        if artist:
+        # No designated primary artist or creation timestamp is defined.
+        # Stable ID order makes selection reproducible across reads.
+        artists = db.query(Artist).filter(Artist.organization_id == org_id).order_by(Artist.id).all()
+        for artist in artists:
             items.append(
                 {
                     "resource_type": "artist",

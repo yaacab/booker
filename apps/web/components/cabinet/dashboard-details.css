@@ -1,0 +1,20 @@
+/* Main role dashboards only; secondary cabinet routes keep their own geometry. */
+.site-content main.cabinet-reference[data-cabinet-section="home"] > .cabinet-hero > .cabinet-hero-actions > .btn {
+  min-height: 44px;
+}
+
+@media (max-width: 700px) {
+  .site-content main.cabinet-reference[data-cabinet-section="home"] > .cabinet-hero > .cabinet-hero-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .site-content main.cabinet-reference[data-cabinet-section="home"] > .cabinet-hero > .cabinet-hero-actions > .btn {
+    white-space: normal;
+  }
+
+  .site-content main.cabinet-reference[data-cabinet-section="home"] .dashboard-empty {
+    min-height: 0;
+    padding: 10px 4px;
+  }
+}

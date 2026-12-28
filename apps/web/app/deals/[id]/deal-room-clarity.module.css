@@ -1,0 +1,40 @@
+.room .facts { display: flex; flex-wrap: wrap; gap: 14px 28px; margin-top: 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.facts > div { display: grid; gap: 5px; flex: 1; min-width: 130px; }
+.facts span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.facts strong { font-size: 20px; line-height: 1.2; }
+.facts time { color: var(--ink); font-size: 14px; line-height: 1.45; font-weight: 600; }
+.room :global(.deal-progress strong) { font-size: 12px; line-height: 1.4; }
+.room :global(.deal-progress small) { font-size: 11px; line-height: 1.45; color: var(--muted); }
+.room :global(.deal-progress li.now small) { font-weight: 700; color: var(--ink); }
+.room :global(.deal-progress .now .deal-progress-dot) { border: 2px solid #80601e; background: #ecdfc9; color: #1c1915; font-size: 11px; box-shadow: 0 0 0 2px #ecdfc9; }
+.room :global(.deal-progress .done .deal-progress-dot) { background: #45692c; border-color: #45692c; color: white; }
+.room :global(.deal-progress-dot) { border-color: var(--border); background: var(--surface); color: var(--muted); }
+.room :global(.msg) { overflow-wrap: anywhere; line-height: 1.55; padding: 12px; }
+.room :global(.msg strong) { display: block; font-size: 12px; margin-bottom: 4px; }
+.room :global(.msg.system) { background: var(--surface-2); border-left: 3px dashed #80601e; }
+.room :global(.msg.chat) { background: var(--surface); border-left: 3px solid #45692c; }
+.room :global(.msg.operator) { background: var(--surface); border-left: 3px double #80601e; }
+.currentTerms { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.currentTerms h2 { font-size: 18px; margin: 0 0 8px; }
+.currentTerms p { margin: 0; }
+.versions { list-style: none; padding: 0; display: grid; gap: 12px; border: 0; }
+.versions li { padding: 12px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.versions li[aria-current="true"] { border: 2px solid #80601e; background: var(--surface-2); }
+.versions li > p { margin: 8px 0 0; line-height: 1.5; }
+.versionHeader { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; font-size: 12px; }
+.versionHeader strong:last-child { margin-inline-start: auto; }
+.versionHeader > span { color: var(--muted); }
+@layer booker-cream {
+  :global(html[data-booker-theme="cream"]) .room :global(.tabs button) { background: #fbf8f3 !important; color: #61471b !important; border-bottom: 2px solid transparent !important; }
+  :global(html[data-booker-theme="cream"]) .room :global(.tabs button[aria-selected="true"]) { background: #ecdfc9 !important; color: #1c1915 !important; border-bottom-color: #80601e !important; }
+  :global(html[data-booker-theme="cream"]) .room :global(.msg.system) { background: #f4eee5 !important; border-left-color: #80601e !important; }
+  :global(html[data-booker-theme="cream"]) .room :global(.msg.chat) { background: #fbf8f3 !important; border-left-color: #45692c !important; }
+  :global(html[data-booker-theme="cream"]) .room :global(.msg.operator) { background: #fbf8f3 !important; border-left-color: #80601e !important; }
+}
+@media (max-width: 767px) {
+  :global(body):has(.room) :global(header.top) { position: relative; top: auto; }
+  .room :global(.deal-progress) { grid-template-columns: repeat(5,minmax(110px,1fr)); overflow-x: auto; scrollbar-width: thin; scrollbar-color: #b8955a transparent; }
+  .room :global(.deal-progress:focus-visible) { outline: 2px solid #80601e; outline-offset: 2px; }
+  .room :global(.deal-main-panel .tabs button:focus-visible) { outline-offset: -3px; }
+  .room .facts { padding: 12px; gap: 12px; }
+}

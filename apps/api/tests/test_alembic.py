@@ -56,7 +56,10 @@ def test_alembic_baseline_matches_models(tmp_path):
     eng = create_engine(db_url)
     inspector = inspect(eng)
     actual = set(inspector.get_table_names()) - {"alembic_version"}
-    assert actual == set(Base.metadata.tables.keys())
+    from booker_api.supplier_activity_persistence import ActivitySettingsBase
+
+    assert not set(Base.metadata.tables) & set(ActivitySettingsBase.metadata.tables)
+    assert actual == set(Base.metadata.tables) | set(ActivitySettingsBase.metadata.tables)
 
 
 def test_alembic_session_token_columns(tmp_path):
@@ -590,7 +593,7 @@ def test_support_runtime_schema_can_be_adopted_by_later_migrations(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type = 'trigger'"
             ))
         }
-    assert revision == "c13a45b67c89"
+    assert revision == "b68f91ac2de4"
     assert {
         "contracts_offer_version_fk_insert",
         "contracts_offer_version_fk_update",

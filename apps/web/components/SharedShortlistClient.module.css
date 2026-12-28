@@ -1,0 +1,25 @@
+/* Keep the approved dark green panel opaque enough for every profile photo. */
+.root .cardContent {
+  background: linear-gradient(0deg, #26331a, #4a553d);
+}
+
+.cardContent a {
+  color: #fbf8f3;
+}
+
+/* Match the existing cream theme's named layer; its global anchor color is
+   important and otherwise makes these links dark-on-dark. */
+@layer booker-cream {
+  :global(html[data-booker-theme="cream"]) .cardContent a {
+    color: #fbf8f3 !important;
+    -webkit-text-fill-color: #fbf8f3 !important;
+  }
+}
+
+/* Scope the existing transparent-header scroll behavior to this page only. */
+@media (max-width: 767px) {
+  :global(body):has(.root) :global(header.top) {
+    position: relative;
+    top: auto;
+  }
+}

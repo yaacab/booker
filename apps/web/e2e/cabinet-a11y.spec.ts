@@ -18,7 +18,7 @@ const CABINET_ROLES: CabinetRole[] = [
     account: DEMO_ACCOUNTS.customer,
     orgKind: "customer",
     path: "/cabinet/customer",
-    heading: "Студия событий",
+    heading: "Привет, Анна!",
     dataCabinet: "customer",
   },
   {
@@ -26,7 +26,7 @@ const CABINET_ROLES: CabinetRole[] = [
     account: DEMO_ACCOUNTS.artist,
     orgKind: "artist",
     path: "/cabinet/performer",
-    heading: "Календарь исполнителя",
+    heading: "Кабинет артиста",
     dataCabinet: "performer",
   },
   {
@@ -34,7 +34,7 @@ const CABINET_ROLES: CabinetRole[] = [
     account: DEMO_ACCOUNTS.venue,
     orgKind: "venue",
     path: "/cabinet/venue",
-    heading: "Пульт площадки",
+    heading: "Кабинет площадки",
     dataCabinet: "venue",
   },
 ];
@@ -95,7 +95,7 @@ test.describe("Cabinet a11y §7.5", () => {
     await injectSession(page, session.token, org.id);
     await page.goto("/cabinet/customer");
 
-    await expect(page.getByRole("heading", { level: 1, name: "Студия событий" })).toBeVisible({
+    await expect(page.getByRole("heading", { level: 1, name: "Привет, Анна!" })).toBeVisible({
       timeout: 15_000,
     });
 
@@ -136,10 +136,10 @@ test.describe("Cabinet a11y §7.5", () => {
     await injectSession(page, session.token, org.id);
     await page.goto("/cabinet/performer");
 
-    await expect(page.getByRole("heading", { level: 1, name: "Календарь исполнителя" })).toBeVisible({
+    await expect(page.getByRole("heading", { level: 1, name: "Кабинет артиста" })).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByRole("heading", { level: 2, name: "Свободные слоты" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Открытые слоты" })).toBeVisible();
 
     const widget = page.locator("section.dashboard-widget").first();
     if (await widget.count()) {

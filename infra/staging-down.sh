@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop staging harness apps + compose project. Does not delete foreign volumes.
-# Only kills PIDs we own (cmdline ownership check). Never kills foreign processes.
+# Only kills PIDs we own (staging ownership check). Never kills foreign processes.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PID_DIR="/tmp/booker-staging"
@@ -19,16 +19,8 @@ stop_owned_pid() {
   if [[ -z "${pid}" ]] || ! [[ "${pid}" =~ ^[0-9]+$ ]]; then
     return 0
   fi
-  if ! kill -0 "${pid}" 2>/dev/null; then
-    return 0
-  fi
-  if python3 -c "import sys; sys.path.insert(0,'${ROOT}/infra'); from staging_preflight import pid_owned_by_booker_staging; sys.exit(0 if pid_owned_by_booker_staging(int('${pid}')) else 1)"; then
-    echo "staging-down: stopping owned ${name} pid ${pid}"
-    kill "${pid}" || true
-    sleep 1
-    if kill -0 "${pid}" 2>/dev/null; then
-      kill -9 "${pid}" || true
-    fi
+  if python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1] + "/infra"); from staging_preflight import stop_booker_staging_pid; sys.exit(not stop_booker_staging_pid(int(sys.argv[2]), sys.argv[3], Path(sys.argv[1])))' "${ROOT}" "${pid}" "${name}"; then
+    echo "staging-down: stopped owned ${name} pid ${pid}"
   else
     echo "staging-down: refuse to kill foreign pid ${pid} (stale ${name}.pid)" >&2
   fi

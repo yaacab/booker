@@ -47,9 +47,11 @@ export type VenueItem = {
 };
 
 export type BudgetHint = {
-  minRub: number;
-  maxRub: number;
-  isEstimate: true;
+  currency: "RUB";
+  /** Sum of available public starting tariffs, never an event quote. */
+  knownSubtotalRub: number | null;
+  pricedCount: number;
+  unknownCount: number;
 };
 
 export type SaveStatus = "saving" | "saved" | "error" | "offline" | "conflict";

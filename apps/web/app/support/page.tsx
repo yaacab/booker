@@ -91,6 +91,8 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   const [authReady, setAuthReady] = useState(false);
   const [hasToken, setHasToken] = useState(false);
   const [items, setItems] = useState<Ticket[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState("");
   const [humanError, setHumanError] = useState("");
   const [category, setCategory] = useState("other");
   const [subject, setSubject] = useState("");
@@ -104,6 +106,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   const [assistantMessages, setAssistantMessages] = useState<Exchange[]>([]);
   const [assistantInput, setAssistantInput] = useState("");
   const [assistantError, setAssistantError] = useState("");
+  const [restoreState, setRestoreState] = useState<"loading-session" | "session-error" | "loading-ticket" | "ticket-error" | null>("loading-session");
   const [assistantBusy, setAssistantBusy] = useState<"sending" | "escalating" | null>(null);
   const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
   const [feedbackComments, setFeedbackComments] = useState<Record<string, string>>({});
@@ -117,6 +120,8 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   const feedbackRequestInFlight = useRef<string | null>(null);
   const assistantInputRef = useRef<HTMLTextAreaElement | null>(null);
   const relatedBookingId = useRef(bookingId);
+  const restoreGeneration = useRef(0);
+  const listGeneration = useRef(0);
 
   function stableKey(ref: { current: StableRequestKey | null }, signature: string): string {
     if (!ref.current || ref.current.signature !== signature) {
@@ -127,16 +132,23 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
 
   async function load() {
     if (!getToken()) return;
+    const generation = ++listGeneration.current;
+    setListLoading(true);
+    setListError("");
     try {
       const data = await api<{ items: Ticket[] }>("/support/tickets");
+      if (listGeneration.current !== generation) return;
       setItems(data.items || []);
-      setHumanError("");
     } catch (e) {
-      setHumanError(e instanceof ApiError ? e.message : "Не удалось загрузить обращения");
+      if (listGeneration.current !== generation) return;
+      setListError(e instanceof ApiError ? e.message : "Попробуйте ещё раз.");
+    } finally {
+      if (listGeneration.current === generation) setListLoading(false);
     }
   }
 
   useEffect(() => {
+    let cancelled = false;
     const authenticated = Boolean(getToken());
     setHasToken(authenticated);
     setAuthReady(true);
@@ -145,31 +157,60 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
       void (async () => {
         try {
           const me = await api<{ id: string }>("/me");
+          if (cancelled) return;
           const key = assistantSessionStorageKey(me.id, relatedBookingId.current);
           setAssistantStorageKey(key);
           await restoreAssistantSession(key);
         } catch (err) {
+          if (cancelled) return;
+          setRestoreState(null);
           setAssistantError(
             err instanceof ApiError ? err.message : "Не удалось определить пользователя",
           );
         }
       })();
     }
+    return () => { cancelled = true; restoreGeneration.current++; listGeneration.current++; };
   }, []);
 
+  async function restoreLinkedTicket(ticketId: string) {
+    const generation = ++restoreGeneration.current;
+    setRestoreState("loading-ticket");
+    setAssistantError("");
+    try {
+      const ticket = await api<TicketDetail>(`/support/tickets/${ticketId}`);
+      if (restoreGeneration.current !== generation) return;
+      setSelectedTicket(ticket);
+      setEscalatedTicket(ticket);
+      setRestoreState(null);
+    } catch (err) {
+      if (restoreGeneration.current !== generation) return;
+      setRestoreState("ticket-error");
+      setAssistantError(`Не удалось загрузить связанное обращение. ${err instanceof ApiError ? err.message : "Попробуйте ещё раз."}`);
+    }
+  }
+
   async function restoreAssistantSession(storageKey: string) {
+    const generation = ++restoreGeneration.current;
+    setRestoreState("loading-session");
+    setAssistantError("");
     const legacyKey = legacyAssistantSessionStorageKey();
     const ownSessionId = localStorage.getItem(storageKey);
     const sessionId = ownSessionId || (relatedBookingId.current ? null : localStorage.getItem(legacyKey));
-    if (!sessionId) return;
+    if (!sessionId) {
+      setRestoreState(null);
+      return;
+    }
     try {
       const session = await api<AssistantSession>(
         `/support/assistant/sessions/${sessionId}`,
       );
+      if (restoreGeneration.current !== generation) return;
       if (relatedBookingId.current && (
         session.related_type !== "booking" || session.related_id !== relatedBookingId.current
       )) {
         localStorage.removeItem(storageKey);
+        setRestoreState(null);
         return;
       }
       setAssistantSession(session);
@@ -179,17 +220,21 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
         localStorage.removeItem(legacyKey);
       }
       if (session.ticket_id) {
-        const ticket = await api<TicketDetail>(`/support/tickets/${session.ticket_id}`);
-        setSelectedTicket(ticket);
-        setEscalatedTicket(ticket);
+        await restoreLinkedTicket(session.ticket_id);
+      } else {
+        setRestoreState(null);
       }
     } catch (err) {
-      if (ownSessionId) localStorage.removeItem(storageKey);
-      if (!(err instanceof ApiError && err.status === 404)) {
-        setAssistantError(
-          err instanceof ApiError ? err.message : "Не удалось восстановить диалог",
-        );
+      if (restoreGeneration.current !== generation) return;
+      // A transient read failure is not proof the stored conversation has disappeared.
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+        if (ownSessionId) localStorage.removeItem(storageKey);
+        setRestoreState(null);
+        if (err.status !== 404) setAssistantError(err.message);
+        return;
       }
+      setRestoreState("session-error");
+      setAssistantError(`Не удалось восстановить диалог. ${err instanceof ApiError ? err.message : "Попробуйте ещё раз."}`);
     }
   }
 
@@ -298,6 +343,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
 
   async function sendAssistantMessage(e: FormEvent) {
     e.preventDefault();
+    if (restoreState !== null) return;
     if (!assistantStorageKey) {
       setAssistantError("Не удалось определить пользователя. Обновите страницу.");
       return;
@@ -357,7 +403,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   }
 
   async function escalateAssistantSession() {
-    if (!assistantSession || assistantBusy) return;
+    if (!assistantSession || assistantBusy || restoreState !== null) return;
     const reasonCode = "user_requested_human";
     const requestKey = stableKey(
       escalationRequestKey,
@@ -392,7 +438,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
   }
 
   function startNewAssistantSession() {
-    if (!assistantStorageKey || assistantBusy || feedbackBusyId) return;
+    if (!assistantStorageKey || assistantBusy || feedbackBusyId || restoreState !== null) return;
     if (
       assistantInput.trim() &&
       !window.confirm("Несохранённый текст старого диалога исчезнет. Начать новый вопрос?")
@@ -512,7 +558,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
       <section
         className="card support-assistant"
         style={{ marginTop: 16, display: "grid", gap: 12 }}
-        aria-busy={assistantBusy !== null}
+        aria-busy={assistantBusy !== null || restoreState === "loading-session" || restoreState === "loading-ticket"}
       >
         <div>
           <h2 style={{ marginTop: 0 }}>Помощник Букера</h2>
@@ -526,7 +572,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
             </p>
           ) : null}
         </div>
-        {assistantMessages.length === 0 ? (
+        {assistantMessages.length === 0 && restoreState === null ? (
           <p>Опишите вопрос — сессия создастся при первой отправке.</p>
         ) : null}
         {assistantMessages.map((exchange, index) => (
@@ -617,6 +663,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
             minLength={3}
             disabled={
               !assistantStorageKey ||
+              restoreState !== null ||
               assistantBusy !== null ||
               (assistantSession !== null && assistantSession.status !== "active")
             }
@@ -627,6 +674,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
             type="submit"
             disabled={
               assistantBusy !== null ||
+              restoreState !== null ||
               !assistantStorageKey ||
               !assistantInput.trim() ||
               (assistantSession !== null && assistantSession.status !== "active")
@@ -643,6 +691,7 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
               onClick={() => void escalateAssistantSession()}
               disabled={
                 assistantBusy !== null ||
+                restoreState !== null ||
                 Boolean(escalatedTicket) ||
                 assistantSession.status !== "active" ||
                 assistantMessages.length === 0
@@ -667,13 +716,15 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
               className="btn"
               type="button"
               onClick={startNewAssistantSession}
-              disabled={!assistantStorageKey || assistantBusy !== null || feedbackBusyId !== null}
+              disabled={!assistantStorageKey || assistantBusy !== null || feedbackBusyId !== null || restoreState !== null}
             >
               Новый вопрос помощнику
             </button>
           </div>
         ) : null}
         <div aria-live="polite">
+          {restoreState === "loading-session" ? <p>Восстанавливаем диалог…</p> : null}
+          {restoreState === "loading-ticket" ? <p>Загружаем связанное обращение…</p> : null}
           {assistantBusy === "sending" ? <p>Помощник готовит ответ.</p> : null}
           {assistantBusy === "escalating" ? <p>Создаём человеческое обращение.</p> : null}
         </div>
@@ -681,6 +732,12 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
           <p role="alert" style={{ color: "var(--danger)" }}>
             {assistantError}
           </p>
+        ) : null}
+        {restoreState === "session-error" && assistantStorageKey ? (
+          <button className="btn secondary" type="button" onClick={() => void restoreAssistantSession(assistantStorageKey)}>Повторить загрузку диалога</button>
+        ) : null}
+        {restoreState === "ticket-error" && assistantSession?.ticket_id ? (
+          <button className="btn secondary" type="button" onClick={() => void restoreLinkedTicket(assistantSession.ticket_id!)}>Повторить загрузку обращения</button>
         ) : null}
       </section>
       <h2 style={{ marginTop: 24 }}>Человеческое обращение</h2>
@@ -730,9 +787,16 @@ function SupportInner({ bookingId }: { bookingId: string | null }) {
           {humanBusy ? "Отправляем…" : "Отправить обращение"}
         </button>
       </form>
-      <section style={{ marginTop: 24 }}>
-        <h2>Мои обращения</h2>
-        {items.length === 0 ? <p>Пока пусто.</p> : null}
+      <section style={{ marginTop: 24 }} aria-labelledby="support-ticket-list-heading" aria-busy={listLoading}>
+        <h2 id="support-ticket-list-heading">Мои обращения</h2>
+        {listLoading ? <p role="status">Загружаем обращения…</p> : null}
+        {listError ? (
+          <div>
+            <p role="alert">Не удалось загрузить обращения. {listError}</p>
+            <button className="btn secondary" type="button" disabled={listLoading} onClick={() => void load()}>Повторить загрузку обращений</button>
+          </div>
+        ) : null}
+        {!listLoading && !listError && items.length === 0 ? <p>Пока пусто.</p> : null}
         <ul>
           {items.map((t) => (
             <li key={t.id}>

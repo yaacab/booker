@@ -5,6 +5,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function CustomerMessagesPage() {
-  return <MessagesHubClient backHref="/cabinet/customer" />;
+export default async function CustomerMessagesPage({ searchParams }: { searchParams: Promise<{ request?: string | string[] }> }) {
+  const { request } = await searchParams;
+  return <MessagesHubClient role="customer" requestId={request} />;
 }

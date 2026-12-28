@@ -182,7 +182,21 @@
   .deal-reference-page .sticky-next .kicker { font-size: 9px; }
   .deal-reference-page .sticky-cta-row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; margin-top: 8px; }
   .deal-reference-page .sticky-cta-row button { min-height: 44px; font-size: 11px; }
+  /* Reserve space for the sticky deal actions and bottom navigation when scrolling to keyboard focus. */
+  .deal-reference-page :is(a[href], button, input, select, textarea, summary, [tabindex]):not(.sticky-cta *, .sheet *, .sheet-backdrop) {
+    scroll-margin-block-end: calc(232px + env(safe-area-inset-bottom, 0px));
+  }
   .event-control-body { gap: 20px; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  /* The tablet header stays sticky; reverse tabbing also needs clearance above the control. */
+  .deal-reference-page :is(a[href], button, input, select, textarea, summary, [tabindex]):not(.sticky-cta *, .sheet *, .sheet-backdrop) {
+    scroll-margin-block-start: 140px;
+  }
+}
+@media (max-width: 767px) {
+  /* Keep keyboard-focused role links above the fixed mobile navigation. */
+  .event-reference-page .event-role-search { scroll-margin-block-end: calc(72px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-width: 700px) {
   .site-content .deal-reference-page, .site-content .event-reference-page { padding-block: 0 34px; }

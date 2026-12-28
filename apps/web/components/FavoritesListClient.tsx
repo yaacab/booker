@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, getToken } from "@/lib/api";
+import { api, getActiveOrg, getToken } from "@/lib/api";
 import { loginHref } from "@/lib/next";
 import { FavoriteToggle } from "@/components/FavoriteToggle";
 import { ProfileMedia } from "@/components/ProfileMedia";
@@ -28,24 +28,33 @@ export function FavoritesListClient() {
   const [activeType, setActiveType] = useState<"artist" | "venue">("artist");
   const [compareMode, setCompareMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    if (!getToken()) {
-      setReady(true);
+    const token = getToken(), org = getActiveOrg();
+    setReady(!token);
+    setError("");
+    setItems([]);
+    if (!token) {
       setError("Войдите, чтобы видеть избранное.");
       return;
     }
     let cancelled = false;
-    api<{ items: FavoriteItem[] }>("/favorites")
+    const controller = new AbortController();
+    const sameScope = () => getToken() === token && getActiveOrg() === org;
+    api<{ items: FavoriteItem[] }>("/favorites", { signal: controller.signal })
       .then(async (res) => {
+        if (cancelled) return;
+        if (!sameScope()) throw new Error("Рабочее пространство изменилось. Повторите загрузку избранного.");
         const favorites = res.items || [];
         const enriched = await Promise.all(favorites.map(async (item) => {
           try {
-            const profile = await api<{ media_url?: string | null; category?: string; tariffs?: { honorarium_rub: number }[] }>(`/${item.target_type === "artist" ? "artists" : "venues"}/${encodeURIComponent(item.target_id)}`);
+            const profile = await api<{ media_url?: string | null; category?: string; tariffs?: { honorarium_rub: number }[] }>(`/${item.target_type === "artist" ? "artists" : "venues"}/${encodeURIComponent(item.target_id)}`, { signal: controller.signal });
             return { ...item, media_url: profile.media_url, category: profile.category, honorarium_rub: profile.tariffs?.[0]?.honorarium_rub };
           } catch { return item; }
         }));
         if (!cancelled) {
+          if (!sameScope()) throw new Error("Рабочее пространство изменилось. Повторите загрузку избранного.");
           setItems(enriched);
           if (!favorites.some((item) => item.target_type === "artist") && favorites.some((item) => item.target_type === "venue")) setActiveType("venue");
           setError("");
@@ -59,14 +68,16 @@ export function FavoritesListClient() {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, []);
+  }, [retry]);
 
   if (!ready) {
     return (
       <main className="saved-collection-reference">
         <p className="kicker">Букер</p>
         <h1>Избранное</h1>
+        <p role="status">Загрузка избранного…</p>
         <div className="grid">
           <div className="skeleton" />
           <div className="skeleton" />
@@ -100,7 +111,7 @@ export function FavoritesListClient() {
         <div><h1>Избранное</h1><p>Артисты и площадки, которые вам нравятся. Сравнивайте и выбирайте для своего события.</p></div>
         <Link className="btn saved-collection-add" href="/search">Найти ещё <span aria-hidden="true">↗</span></Link>
       </header>
-      <div className="saved-collection-toolbar">
+      {!error ? <div className="saved-collection-toolbar">
         <div className="saved-type-switch" role="group" aria-label="Тип избранного">
           {([{ type: "artist", label: "Артисты" }, { type: "venue", label: "Площадки" }] as const).map((tab) => <button key={tab.type} type="button" aria-pressed={activeType === tab.type} onClick={() => { setActiveType(tab.type); setSelectedIds([]); }}>{tab.label}<span>{items.filter((item) => item.target_type === tab.type).length}</span></button>)}
         </div>
@@ -108,11 +119,14 @@ export function FavoritesListClient() {
           <label><input type="checkbox" checked={compareMode} onChange={(event) => { setCompareMode(event.target.checked); setSelectedIds([]); }} />Режим сравнения</label>
           {compareIds.length >= 2 ? <Link className="btn secondary" href={compareHref}>{compareMode ? `Сравнить (${selectedIds.length})` : activeType === "artist" ? "Сравнить артистов" : "Сравнить площадки"}</Link> : <button type="button" className="btn secondary" disabled>Сравнить ({compareIds.length})</button>}
         </div>
-      </div>
-      {compareMode ? <p className="saved-comparison-hint" role="status">Выберите от 2 до 4 {activeType === "artist" ? "артистов" : "площадок"}. Выбрано: {selectedIds.length}.</p> : null}
-      {error ? <p className="profile-error" role="alert">{error}</p> : null}
+      </div> : null}
+      {!error && compareMode ? <p className="saved-comparison-hint" role="status">Выберите от 2 до 4 {activeType === "artist" ? "артистов" : "площадок"}. Выбрано: {selectedIds.length}.</p> : null}
+      {error ? <div>
+        <p className="profile-error" role="alert">{error}</p>
+        <button type="button" className="btn secondary" onClick={() => setRetry((value) => value + 1)}>Повторить загрузку избранного</button>
+      </div> : null}
       {!error && visibleItems.length === 0 ? <article className="card saved-empty-state"><span className="saved-empty-icon" aria-hidden="true">♡</span><h2>{items.length ? `В избранном пока нет ${activeType === "artist" ? "артистов" : "площадок"}` : "Здесь будут ваши любимые"}</h2><p>Нажмите на сердце в каталоге, чтобы сохранить подходящие варианты.</p><Link className="btn" href={`/search?kind=${activeType}`}>Открыть каталог <span aria-hidden="true">→</span></Link></article> : null}
-      {visibleItems.length > 0 ? <div className="saved-collection-grid">{visibleItems.map((item) => {
+      {!error && visibleItems.length > 0 ? <div className="saved-collection-grid">{visibleItems.map((item) => {
         const href = `/${item.target_type === "artist" ? "artists" : "venues"}/${item.target_id}`;
         const name = item.name || (item.target_type === "artist" ? "Профиль артиста" : "Профиль площадки");
         const selected = selectedIds.includes(item.target_id);

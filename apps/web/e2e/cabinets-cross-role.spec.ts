@@ -7,6 +7,7 @@ import {
   injectSession,
   login,
   postJson,
+  register,
   seedCrossRoleEvent,
 } from "./helpers";
 
@@ -23,32 +24,37 @@ test.describe("Cross-role E2E §7.5.11", () => {
     let artistBookingId = "";
     let venueBookingId = "";
     let artistOfferId = "";
+    let artistQuoteId = "";
 
     await test.step("performer: заявка и OfferVersion через UI", async () => {
       await injectSession(page, ctx.artist.token, ctx.artist.orgId);
       await page.goto("/cabinet/performer");
       await expect(page.getByRole("heading", { name: "Новые заявки" })).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText(ctx.eventTitle)).toBeVisible();
-      await page
-        .getByRole("article")
-        .filter({ hasText: ctx.eventTitle })
-        .getByRole("button", { name: "Отправить предложение" })
-        .click();
+      await page.getByRole("article").filter({ hasText: ctx.eventTitle })
+        .getByRole("link", { name: "Ответить на заявку" }).click();
+      await page.getByRole("list", { name: "Выбор заявки" })
+        .getByRole("button", { name: new RegExp(ctx.eventTitle) }).click();
+      const detail = page.getByTestId("performer-requests-inbox");
+      await expect(detail.getByRole("heading", { name: ctx.eventTitle })).toBeVisible();
+      await detail.getByRole("button", { name: "Создать предложение" }).click();
       await expect(page).toHaveURL(/\/deals\//, { timeout: 15_000 });
       artistBookingId = page.url().split("/deals/")[1]?.split(/[?#]/)[0] ?? "";
       expect(artistBookingId).toBeTruthy();
       await expect(page.getByTestId("deal-room-accents")).toBeVisible();
       await expect(page.getByRole("heading", { name: "Райдер" })).toBeVisible();
-      await expect(page.getByText("quote_id:").first()).toBeVisible();
+      await page.getByText("Реквизиты сделки", { exact: true }).click();
+      await expect(page.getByTestId("deal-room-ids")).toContainText(/quote_id: \S+/);
       await page.getByRole("button", { name: "Подтвердить условия" }).click();
       await expect(page.getByText("подтвердил только исполнитель").first()).toBeVisible({ timeout: 10_000 });
-      const room = await getJson<{ offer_id: string }>(
+      const room = await getJson<{ offer_id: string; quote: { quote_id: string } }>(
         request,
         `/deal-room/${artistBookingId}`,
         ctx.artist.token,
         ctx.artist.orgId,
       );
       artistOfferId = room.offer_id;
+      artistQuoteId = room.quote.quote_id;
     });
 
     await test.step("venue: заявка и OfferVersion через UI", async () => {
@@ -56,11 +62,13 @@ test.describe("Cross-role E2E §7.5.11", () => {
       await page.goto("/cabinet/venue");
       await expect(page.getByRole("heading", { name: "Новые заявки" })).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText(ctx.eventTitle)).toBeVisible();
-      await page
-        .getByRole("article")
-        .filter({ hasText: ctx.eventTitle })
-        .getByRole("button", { name: "Отправить предложение" })
-        .click();
+      await page.getByRole("article").filter({ hasText: ctx.eventTitle })
+        .getByRole("link", { name: "Ответить на заявку" }).click();
+      await page.getByRole("list", { name: "Выбор заявки" })
+        .getByRole("button", { name: new RegExp(ctx.eventTitle) }).click();
+      const detail = page.getByTestId("performer-requests-inbox");
+      await expect(detail.getByRole("heading", { name: ctx.eventTitle })).toBeVisible();
+      await detail.getByRole("button", { name: "Создать предложение" }).click();
       await expect(page).toHaveURL(/\/deals\//, { timeout: 15_000 });
       venueBookingId = page.url().split("/deals/")[1]?.split(/[?#]/)[0] ?? "";
       expect(venueBookingId).toBeTruthy();
@@ -71,19 +79,7 @@ test.describe("Cross-role E2E §7.5.11", () => {
     });
 
     await test.step("изоляция прав: viewer не может ack", async () => {
-      const viewer = await postJson<{ token: string; user_id: string }>(
-        request,
-        "/auth/register",
-        ctx.customer.token,
-        {
-          email: `e2e-viewer-${Date.now()}@booker.test`,
-          password: "password1",
-          full_name: "E2E Viewer",
-          phone: "+79000000001",
-          accept_offer: true,
-          accept_privacy: true,
-        },
-      );
+      const viewer = await register(request, `e2e-viewer-${Date.now()}@booker.test`, "E2E Viewer");
       await postJson(
         request,
         `/orgs/${ctx.customer.orgId}/members`,
@@ -97,7 +93,7 @@ test.describe("Cross-role E2E §7.5.11", () => {
           "Content-Type": "application/json",
           "X-Booker-Org": ctx.customer.orgId,
         },
-        data: { side: "customer" },
+        data: { side: "customer", quote_id: artistQuoteId },
       });
       expect(denied.status()).toBe(403);
     });
@@ -117,6 +113,11 @@ test.describe("Cross-role E2E §7.5.11", () => {
         ctx.artist.orgId,
       );
       expect(bumped.active).toBe(false);
+      const revisedRoom = await getJson<{
+        quote: { quote_id: string; customer_ack: boolean; supplier_ack: boolean };
+      }>(request, `/deal-room/${artistBookingId}`, ctx.artist.token, ctx.artist.orgId);
+      expect(revisedRoom.quote.quote_id).not.toBe(artistQuoteId);
+      expect(revisedRoom.quote).toMatchObject({ customer_ack: false, supplier_ack: false });
       await injectSession(page, ctx.artist.token, ctx.artist.orgId);
       await page.goto(`/deals/${artistBookingId}`);
       await page.getByRole("button", { name: "Подтвердить условия" }).click();
@@ -138,15 +139,15 @@ test.describe("Cross-role E2E §7.5.11", () => {
     await test.step("holds и статусы во всех кабинетах", async () => {
       await injectSession(page, ctx.customer.token, ctx.customer.orgId);
       await page.goto("/cabinet/customer");
-      await expect(page.getByRole("heading", { name: "Истекающие hold" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Срок удержания заканчивается" })).toBeVisible();
 
       await injectSession(page, ctx.artist.token, ctx.artist.orgId);
       await page.goto("/cabinet/performer");
-      await expect(page.getByRole("heading", { name: "Hold" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Даты удерживаются" })).toBeVisible();
 
       await injectSession(page, ctx.venue.token, ctx.venue.orgId);
       await page.goto("/cabinet/venue");
-      await expect(page.getByRole("heading", { name: "Hold" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Даты удерживаются" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Залы" })).toBeVisible();
     });
 
@@ -185,7 +186,7 @@ test.describe("Cross-role E2E §7.5.11", () => {
 
       await injectSession(page, ctx.venue.token, ctx.venue.orgId);
       await page.goto("/cabinet/venue");
-      await expect(page.getByRole("heading", { name: "Hold" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Даты удерживаются" })).toBeVisible();
       await expect(page.getByText(ctx.eventTitle).first()).toBeVisible();
 
       await injectSession(page, ctx.artist.token, ctx.artist.orgId);

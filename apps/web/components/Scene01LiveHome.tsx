@@ -2,10 +2,11 @@
 
 import { installSceneRecovery } from "@/lib/scene01Recovery";
 import { saveHandoff } from "@/lib/motion";
+import { moscowToday } from "@/lib/format";
 
 import {
   useCallback, useEffect, useMemo, useRef, useState,
-  type CSSProperties, type ReactNode,
+  type CSSProperties, type ReactNode, type SyntheticEvent,
 } from "react";
 
 /* ================================================================
@@ -233,13 +234,30 @@ const I_RING = "M12 8l2-3h-4l2 3zM12 21a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z";
 const I_GLASS = "M7 3h10l-1 7a4 4 0 0 1-8 0L7 3zM12 14v6M8.5 21h7";
 
 /* ---------- board content (one continuous composition) ---------- */
+function hideUnavailableImage(event: SyntheticEvent<HTMLImageElement | SVGImageElement>) {
+  event.currentTarget.setAttribute("data-unavailable", "");
+}
 function Photo({ src, pos }: { src: string; pos?: string }) {
-  return <img className="bk-img" src={src} alt="" draggable={false} style={pos ? { objectPosition: pos } : undefined} />;
+  return <img className="bk-img" src={src} alt="" draggable={false} onError={hideUnavailableImage} style={pos ? { objectPosition: pos } : undefined} />;
 }
 function Chip({ children }: { children: ReactNode }) {
   return <span className="bk-chip">{children}</span>;
 }
-function CardBody({ kind }: { kind: Kind }) {
+function calendarIllustration(today: string) {
+  const [year, month, day] = today.split("-").map(Number);
+  const start = new Date(Date.UTC(year, month - 1, 1));
+  const offset = (start.getUTCDay() + 6) % 7;
+  const length = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const rawMonth = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" }).format(start);
+  const title = rawMonth[0].toUpperCase() + rawMonth.slice(1) + " " + year;
+  const days = Array.from({ length: Math.ceil((offset + length) / 7) * 7 }, (_, i) => {
+    const n = i - offset + 1;
+    return { n: new Date(Date.UTC(year, month - 1, n)).getUTCDate(), muted: n < 1 || n > length };
+  });
+  return { title, days, day };
+}
+type CalendarIllustration = ReturnType<typeof calendarIllustration>;
+function CardBody({ kind, calendar }: { kind: Kind; calendar: CalendarIllustration }) {
   switch (kind) {
     case "artist":
       return (<div className="bk-card bk-photo"><Photo src={PHOTO.performer} pos="50% 30%" /><Heart />
@@ -272,19 +290,15 @@ function CardBody({ kind }: { kind: Kind }) {
       return (<div className="bk-card bk-paper bk-guests">
         <span className="bk-kicker">Гости</span>
         <div className="bk-guests-n"><Ico d={I_PEOPLE} /><span>150</span></div>
-        <div className="bk-avatars">{AVATARS.map((a) => <img key={a} src={a} alt="" draggable={false} />)}<span>+</span></div>
+        <div className="bk-avatars">{AVATARS.map((a) => <img key={a} src={a} alt="" draggable={false} onError={hideUnavailableImage} />)}<span>+</span></div>
       </div>);
     case "calendar": {
-      const days: { n: number; muted?: boolean }[] = [
-        { n: 28, muted: true }, { n: 29, muted: true }, { n: 30, muted: true },
-        ...Array.from({ length: 31 }, (_, k) => ({ n: k + 1 })), { n: 1, muted: true },
-      ];
       return (<div className="bk-card bk-paper bk-cal">
-        <span className="bk-kicker">Дата</span>
-        <div className="bk-cal-head"><span>‹</span><b>Октябрь 2026</b><span>›</span></div>
+        <span className="bk-kicker">Дата · пример</span>
+        <div className="bk-cal-head"><span>‹</span><b>{calendar.title}</b><span>›</span></div>
         <div className="bk-cal-grid">
           {["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((d) => <i key={d}>{d}</i>)}
-          {days.map((d, k) => <span key={k} className={d.muted ? "m" : d.n === 18 && !d.muted ? "on" : undefined}>{d.n}</span>)}
+          {calendar.days.map((d, k) => <span key={k} className={d.muted ? "m" : d.n === calendar.day ? "on" : undefined}>{d.n}</span>)}
         </div>
       </div>);
     }
@@ -293,7 +307,7 @@ function CardBody({ kind }: { kind: Kind }) {
   }
 }
 
-function BoardContent({ geo }: { geo: Geo }) {
+function BoardContent({ geo, calendar }: { geo: Geo; calendar: CalendarIllustration }) {
   const { W, H } = geo;
   const centers = geo.cells.filter((c) => c.kind === "centerA" || c.kind === "centerB");
   const minX = Math.min(...centers.map((c) => c.x)), maxX = Math.max(...centers.map((c) => c.x + c.w));
@@ -317,7 +331,7 @@ function BoardContent({ geo }: { geo: Geo }) {
               left: c.x + m, top: c.y + m, width: c.w - 2 * m, height: c.h - 2 * m,
               transform: `translate(calc(var(--mx, 0) * ${d * 5}px), calc(var(--my, 0) * ${d * 4}px)) rotate(${CARD_ROT[c.kind] ?? 0}deg)`,
             }}>
-            <CardBody kind={c.kind} />
+            <CardBody kind={c.kind} calendar={calendar} />
           </div>
         );
       })}
@@ -352,11 +366,20 @@ type Phase = "intro" | "ready" | "transition" | "reg";
 type StartAt = "intro" | "ready" | "reg";
 
 interface ChooseInfo { role: number; card: DOMRect; photo: DOMRect; stacked: boolean }
+function HomeNav() {
+  return (
+    <nav className="bk-live-nav" aria-label="Основная навигация" onKeyDown={event => event.stopPropagation()}>
+      <a href="/search?kind=artist">Артисты</a><a href="/events/new">Создать событие</a><a href="/login">Войти</a>
+    </nav>
+  );
+}
 function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
   orient: Orientation; startAt: StartAt; onPhase: (p: Phase) => void; onReplay: () => void;
   onChoose: (info: ChooseInfo) => void;
 }) {
   const geo = useMemo(() => buildGeo(LAYOUTS[orient]), [orient]);
+  // Scene mounts client-side; all clipped copies share one Moscow date snapshot.
+  const calendar = useMemo(() => calendarIllustration(moscowToday()), []);
   const rootRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<Phase>("intro");
   const [selected, setSelected] = useState<number | null>(null);
@@ -482,10 +505,10 @@ function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
       if (tq !== null) return;
       t = Math.max(t, T_END);
       started = true;
-      tq = 0;
+      tq = reduce ? 9000 : 0;
       tmx = 0; tmy = 0;
-      phaseNow = "transition";
-      setPhase("transition");
+      phaseNow = reduce ? "reg" : "transition";
+      setPhase(phaseNow);
       pieceEls.forEach((el, i) => { el.style.zIndex = plan[i].role >= 0 ? "80" : String(20 + (plan[i].depth + 1) * 10); });
     };
     const choose = (k: number) => {
@@ -811,6 +834,7 @@ function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
   const { W, H, pad, cells, seams } = geo;
   return (
     <div ref={rootRef} className={`bk-root bk-${phase}${stacked ? " bk-stacked" : ""}`}>
+      <HomeNav />
       <div className="bk-world">
         {/* pieces of the puzzle — each is a clipped window onto the same continuous composition */}
         {cells.map((c) => {
@@ -819,7 +843,7 @@ function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
             <div key={c.i} className="bk-piece" style={{ width: c.w + 2 * pad, height: c.h + 2 * pad }}>
               <div className="bk-piece-clip">
                 <div className="bk-piece-board" style={{ left: pad - c.x, top: pad - c.y }}>
-                  <BoardContent geo={geo} />
+                  <BoardContent geo={geo} calendar={calendar} />
                 </div>
                 <svg className="bk-piece-edge" width={c.w + 2 * pad} height={c.h + 2 * pad} aria-hidden>
                   <path className="hi" /><path className="lo" />
@@ -833,7 +857,7 @@ function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
                       role="button" tabIndex={phase === "reg" && selected === null ? 0 : -1} aria-disabled={phase !== "reg" || selected !== null} aria-pressed={selected === role}
                       aria-label={`${ROLES[role].title} — ${ROLES[role].kicker}`}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(role, e.currentTarget); } }}>
-                      <div className="bk-role-photo"><img src={ROLES[role].photo} alt="" draggable={false} /></div>
+                      <div className="bk-role-photo"><img src={ROLES[role].photo} alt="" draggable={false} onError={hideUnavailableImage} /></div>
                       <div className="bk-role-body">
                         <span className="bk-kicker">{ROLES[role].kicker}</span>
                         <span className="bk-role-title">{ROLES[role].title}</span>
@@ -855,7 +879,7 @@ function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
             {seams.map((s, k) => <path key={`s${k}`} className="soft" d={s.d} />)}
             {seams.map((s, k) => <path key={`c${k}`} className="core" d={s.d} />)}
           </svg>
-          <div className="bk-unified"><BoardContent geo={geo} /></div>
+          <div className="bk-unified"><BoardContent geo={geo} calendar={calendar} /></div>
         </div>
 
         <svg className="bk-lines" aria-hidden>
@@ -867,7 +891,7 @@ function Scene({ orient, startAt, onPhase, onReplay, onChoose }: {
           <div key={k} className="bk-sat" aria-hidden>
             <svg viewBox="-18 -18 136 136" width="100%" height="100%">
               <defs><clipPath id={`bk-sat-${k}`}><path d={s.d} /></clipPath></defs>
-              <image href={s.img} x="-18" y="-18" width="136" height="136" preserveAspectRatio="xMidYMid slice" clipPath={`url(#bk-sat-${k})`} />
+              <image href={s.img} x="-18" y="-18" width="136" height="136" preserveAspectRatio="xMidYMid slice" clipPath={`url(#bk-sat-${k})`} onError={hideUnavailableImage} />
             </svg>
           </div>
         ))}
@@ -950,9 +974,7 @@ export default function LiveSceneHome() {
   return <main className="bk-live-home" data-release="scene01-v5-live">
     {mounted && <Scene key={`${orient}-${run}`} orient={orient} startAt={startAt} onPhase={onPhase} onChoose={onChoose}
       onReplay={() => { recoveryRef.current?.clearReturn(); phaseRef.current = "intro"; setStartAt("intro"); setRun(n => n + 1); }} />}
-    <nav className="bk-live-nav" aria-label="Основная навигация" onKeyDown={event => event.stopPropagation()}>
-      <a href="/search?kind=artist">Артисты</a><a href="/events/new">Создать событие</a><a href="/login">Войти</a>
-    </nav>
+    {!mounted && <HomeNav />}
     <noscript><div className="bk-live-fallback"><h1>Букер</h1><p>Артисты и площадки для вашего события.</p><a href="/search">Открыть каталог</a></div></noscript>
     <a className="bk-live-legal" href="/legal" onKeyDown={event => event.stopPropagation()}>Пилот · Платежи отключены · Правила</a>
   </main>;

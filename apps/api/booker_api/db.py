@@ -2,7 +2,7 @@ from collections.abc import Generator
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import VARCHAR, Text, create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -40,11 +40,50 @@ def _add_column_if_missing(bind, table: str, column: str, ddl: str) -> None:
         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
 
 
+def _ensure_sqlite_tariff_package_columns(bind) -> None:
+    inspector = inspect(bind)
+    tables = set(inspector.get_table_names())
+    missing = []
+    for table in ("artist_tariffs", "venue_tariffs"):
+        if table not in tables:
+            continue
+        columns = {column["name"]: column for column in inspector.get_columns(table)}
+        for name, ddl, length in (
+            ("public_package_json", "public_package_json TEXT", None),
+            ("package_disclosure_sha256", "package_disclosure_sha256 VARCHAR(64)", 64),
+            ("package_disclosure_revision", "package_disclosure_revision VARCHAR(36)", 36),
+        ):
+            column = columns.get(name)
+            if column is None:
+                missing.append((table, name, ddl))
+                continue
+            column_type = column["type"]
+            expected_type = (
+                isinstance(column_type, Text)
+                if length is None
+                else isinstance(column_type, VARCHAR) and column_type.length == length
+            )
+            if not expected_type or column["nullable"] is not True or column["default"] is not None:
+                raise RuntimeError(f"incompatible {table}.{name}")
+    for table, name, ddl in missing:
+        _add_column_if_missing(bind, table, name, ddl)
+
+
 def ensure_missing_columns(bind) -> None:
     """Backfill columns on existing SQLite or Postgres tables. create_all does not ALTER."""
     dialect = bind.dialect.name
     if dialect not in {"sqlite", "postgresql"}:
         return
+    if dialect == "sqlite":
+        _ensure_sqlite_tariff_package_columns(bind)
+    if dialect == "sqlite" and "events" in inspect(bind).get_table_names():
+        for column in ("create_key_hash", "create_fingerprint"):
+            _add_column_if_missing(bind, "events", column, f"{column} VARCHAR(64)")
+        with bind.begin() as conn:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_events_org_create_key "
+                "ON events (organization_id, create_key_hash)"
+            ))
     has_services = "services" in inspect(bind).get_table_names()
     _add_column_if_missing(bind, "services", "resource_type", "resource_type VARCHAR(16)")
     _add_column_if_missing(bind, "services", "resource_id", "resource_id VARCHAR(36)")

@@ -1,8 +1,10 @@
 import hashlib
 import hmac
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -17,17 +19,29 @@ from starlette.responses import Response
 
 from booker_api.booking_holds import expire_holds
 from booker_api.calendar import overlapping_slots, slot_is_bookable
-from booker_api.composition import ensure_requirements, replace_requirements, requirement_payload
+from booker_api.composition import (
+    ensure_requirements,
+    initial_requirement_fields,
+    replace_requirements,
+    requirement_payload,
+)
 from booker_api.config import settings
 from booker_api.db import get_db
-from booker_api.disputes import ACTIVE_DISPUTE_STATUSES, create_dispute, dispute_payload
+from booker_api.disputes import (
+    ACTIVE_DISPUTE_STATUSES,
+    create_dispute,
+    dispute_payload,
+    queue_dispute_party_notices,
+)
 from booker_api.event_day import (
     build_day_status,
     check_in_booking,
     check_in_event,
     check_out_booking,
     check_out_event,
+    resource_name,
 )
+from booker_api.event_estimate import load_event_estimate_context, request_estimate_evidence
 from booker_api.event_readiness import build_event_readiness
 from booker_api.external_evidence import effective_review_state
 from booker_api.file_scan import safe_media_type, scan_upload
@@ -408,37 +422,104 @@ def _transition(booking: Booking, to: str) -> None:
     booking.status = to
 
 
+def _create_digest(values: dict) -> str:
+    canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _event_create_collision(exc: IntegrityError) -> bool:
+    diag = getattr(exc.orig, "diag", None)
+    return (
+        getattr(exc.orig, "sqlstate", None) == "23505"
+        and getattr(diag, "constraint_name", None) == "uq_events_org_create_key"
+        and getattr(diag, "table_name", None) == "events"
+    ) or str(exc.orig) == "UNIQUE constraint failed: events.organization_id, events.create_key_hash"
+
+
+def _event_replay(db: Session, org_id: str, key_hash: str, fingerprint: str) -> dict | None:
+    existing = db.query(Event).filter_by(organization_id=org_id, create_key_hash=key_hash).one_or_none()
+    if existing is None:
+        return None
+    if existing.create_fingerprint != fingerprint:
+        raise HTTPException(409, "Этот Idempotency-Key уже использован для другого события")
+    rows = (
+        db.query(EventTeamRequirement)
+        .filter_by(event_id=existing.id)
+        .order_by(EventTeamRequirement.sort_order, EventTeamRequirement.id)
+        .all()
+    )
+    return {"id": existing.id, "status": existing.status, "replayed": True,
+            "requirements": [requirement_payload(row) for row in rows]}
+
+
 @router.post("/events")
-def create_event(body: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_event(
+    body: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128)
+    ] = None,
+):
     organization_id = body.get("organization_id")
     title = body.get("title")
     event_date = body.get("event_date")
     if not organization_id or not title or not event_date:
         raise HTTPException(400, "organization_id, title и event_date обязательны")
     require_org_writer(db, user, organization_id)
-    event = Event(
-        organization_id=organization_id,
-        title=title,
-        city=body.get("city", "Москва"),
-        event_date=datetime.fromisoformat(event_date)
-        if isinstance(event_date, str)
-        else event_date,
-        guest_count=body.get("guest_count", 50),
-        budget_rub=body.get("budget_rub"),
-        notes=body.get("notes", ""),
-        status="Draft",
-    )
+    fields = {
+        "organization_id": organization_id,
+        "title": title,
+        "city": body.get("city", "Москва"),
+        "event_date": datetime.fromisoformat(event_date) if isinstance(event_date, str) else event_date,
+        "guest_count": body.get("guest_count", 50),
+        "budget_rub": body.get("budget_rub"),
+        "notes": body.get("notes", ""),
+    }
+    explicit = body.get("requirements")
+    explicit = explicit if isinstance(explicit, list) else None
+    key_hash = fingerprint = None
+    if idempotency_key is not None:
+        if not idempotency_key.strip():
+            raise HTTPException(422, "Пустой Idempotency-Key")
+        key_hash = _create_digest({
+            "domain": "event.create", "actor": user.id, "org": organization_id, "key": idempotency_key,
+        })
+        date = fields["event_date"]
+        if isinstance(date, datetime):
+            if date.tzinfo is not None:
+                date = date.astimezone(timezone.utc)
+            date = date.isoformat()
+        effective = initial_requirement_fields(explicit, fields["notes"]) if settings.composition_v2 else []
+        fingerprint = _create_digest({**fields, "event_date": date, "requirements": effective})
+        replay = _event_replay(db, organization_id, key_hash, fingerprint)
+        if replay is not None:
+            return replay
+
+    event = Event(**fields, status="Draft", create_key_hash=key_hash, create_fingerprint=fingerprint)
     db.add(event)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        if key_hash is None or not _event_create_collision(exc):
+            raise
+        db.rollback()
+        require_org_writer(db, user, organization_id)
+        replay = _event_replay(db, organization_id, key_hash, fingerprint)
+        if replay is None:
+            raise
+        return replay
     requirements = []
     if settings.composition_v2:
-        explicit = body.get("requirements")
         requirements = ensure_requirements(
-            db, event, explicit if isinstance(explicit, list) else None, actor_user_id=user.id
+            db, event, explicit, actor_user_id=user.id
         )
     db.commit()
     db.refresh(event)
-    return {"id": event.id, "status": event.status, "requirements": requirements}
+    response = {"id": event.id, "status": event.status, "requirements": requirements}
+    if key_hash is not None:
+        response["replayed"] = False
+    return response
 
 
 def _org_ids(db: Session, user: User) -> list[str]:
@@ -483,28 +564,37 @@ def get_event(event_id: str, user: User = Depends(current_user), db: Session = D
     requirements = (
         ensure_requirements(db, event, actor_user_id=user.id) if settings.composition_v2 else []
     )
+    estimate_context = load_event_estimate_context(db, event)
     requests = []
     for req in db.query(Request).filter(Request.event_id == event.id).all():
         offer = db.query(Offer).filter(Offer.request_id == req.id).one_or_none()
         booking = None
-        quote_id = None
+        version = None
         if offer:
             booking = db.query(Booking).filter(Booking.offer_id == offer.id).one_or_none()
             if offer.active_version_id:
                 version = db.get(OfferVersion, offer.active_version_id)
-                if version:
-                    quote_id = version.id
+                if version and version.offer_id != offer.id:
+                    version = None
         item = {
             "id": req.id,
             "status": req.status,
             "resource_type": req.resource_type,
             "resource_id": req.resource_id,
+            "resource_name": resource_name(db, req),
             "requirement_id": getattr(req, "requirement_id", None),
             "booking_id": booking.id if booking else None,
             "booking_status": booking.status if booking else None,
         }
-        if quote_id:
-            item["quote_id"] = quote_id
+        if version:
+            item["quote_id"] = version.id
+        inactive = {"Cancelled", "Declined", "Expired"}
+        if not offer or req.status in inactive or (booking and booking.status in inactive):
+            item["offer_total_rub"] = None
+        elif version and version.total_rub > 0:
+            item["offer_total_rub"] = version.total_rub
+        # An unresolved active version is unknown, not a zero-price/no-offer response.
+        item["estimate"] = request_estimate_evidence(estimate_context, event, req, offer, booking, version)
         requests.append(item)
     db.commit()
     return {
@@ -514,6 +604,7 @@ def get_event(event_id: str, user: User = Depends(current_user), db: Session = D
         "city": event.city,
         "event_date": event.event_date.isoformat(),
         "guest_count": event.guest_count,
+        "budget_rub": event.budget_rub,
         "notes": event.notes,
         "organization_id": event.organization_id,
         "requirements": requirements,
@@ -1821,6 +1912,7 @@ async def upload_booking_attachment(
     booking_id: str,
     request: HttpRequest,
     file: UploadFile = File(...),
+    x_booker_org: str | None = Header(default=None, alias="X-Booker-Org"),
     ctx: AuthContext = Depends(auth_context),
     db: Session = Depends(get_db),
 ):
@@ -1832,14 +1924,16 @@ async def upload_booking_attachment(
     if not booking:
         raise HTTPException(404, "Бронь не найдена")
     cust_org, sup_org = _booking_participant_orgs(db, booking)
-    if not (membership_ok(db, user, cust_org) or membership_ok(db, user, sup_org)):
-        raise HTTPException(403, "Нет доступа")
-    if user.is_platform_admin:
-        pass
-    elif membership_ok(db, user, cust_org):
-        require_org_writer(db, user, cust_org)
-    else:
-        require_org_writer(db, user, sup_org)
+    if not user.is_platform_admin:
+        _resolve_acting_party(
+            db,
+            user,
+            cust_org,
+            sup_org,
+            x_booker_org=x_booker_org,
+            claimed_side=None,
+            writer_required=True,
+        )
     raw = await file.read(settings.max_upload_bytes + 1)
     if len(raw) > settings.max_upload_bytes:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Файл слишком большой")
@@ -2107,6 +2201,13 @@ def deal_room(
         if booking.status in {"AwaitingPayment", "Confirmed", "InProgress"}
         else None
     )
+    next_step_label = _next_step(booking.status)
+    if payment_action:
+        next_step_label = (
+            "Погасить просроченный платёж"
+            if payment_action["effective_state"] == "overdue"
+            else "Оплатить по графику"
+        )
     offer_versions = (
         db.query(OfferVersion)
         .filter(OfferVersion.offer_id == offer.id)
@@ -2223,23 +2324,15 @@ def deal_room(
             supplier_org_id=supplier_org_id,
             role=role,
         ),
-        "next_step": (
-            "Погасить обязательный просроченный платёж"
-            if blocking_obligation
-            else _next_step(booking.status)
-        ),
+        "next_step": next_step_label,
         "next_action": (
             {
                 "kind": "pay_obligation",
                 "obligation_id": payment_action["id"],
-                "label": (
-                    "Погасить просроченный платёж"
-                    if payment_action["effective_state"] == "overdue"
-                    else "Оплатить по графику"
-                ),
+                "label": next_step_label,
             }
             if payment_action
-            else {"kind": "booking_stage", "label": _next_step(booking.status)}
+            else {"kind": "booking_stage", "label": next_step_label}
         ),
         "participants": [
             {
@@ -2428,6 +2521,12 @@ def open_booking_dispute(
             "ai_decides": False,
         },
     )
+    queue_dispute_party_notices(
+        db,
+        dispute=dispute,
+        participant_org_ids=(customer_org_id, supplier_org_id),
+        template="dispute.opened",
+    )
     db.commit()
     db.refresh(dispute)
     return {**dispute_payload(db, dispute), "ai_decides": False}
@@ -2515,16 +2614,34 @@ def add_dispute_evidence(
 @router.get("/requests/{request_id}/conversation")
 def request_conversation(
     request_id: str,
+    response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    x_booker_org: str | None = Header(default=None, alias="X-Booker-Org"),
 ):
-    req = db.get(Request, request_id)
-    if not req:
-        raise HTTPException(404, "Заявка не найдена")
-    conv = db.query(Conversation).filter(Conversation.request_id == req.id).one_or_none()
-    if not conv:
-        raise HTTPException(404, "Диалог не найден")
-    _req, customer_org_id, supplier_org_id = _require_conversation_access(db, user, conv)
+    private_headers = {"Cache-Control": "private, no-store", "Vary": "Authorization, X-Booker-Org"}
+    try:
+        req = db.get(Request, request_id)
+        if not req:
+            raise HTTPException(404, "Заявка не найдена")
+        conv = db.query(Conversation).filter(Conversation.request_id == req.id).one_or_none()
+        if not conv:
+            raise HTTPException(404, "Диалог не найден")
+        _req, customer_org_id, supplier_org_id = _require_conversation_access(db, user, conv)
+        side, acting_org_id, member = _resolve_acting_party(
+            db,
+            user,
+            customer_org_id,
+            supplier_org_id,
+            x_booker_org=x_booker_org,
+            claimed_side=None,
+            writer_required=False,
+        )
+    except HTTPException as exc:
+        # In particular, don't cache a denial for another authenticated workspace.
+        exc.headers = {**(exc.headers or {}), **private_headers}
+        raise
+    response.headers.update(private_headers)
     messages = (
         db.query(Message)
         .filter(Message.conversation_id == conv.id)
@@ -2534,9 +2651,13 @@ def request_conversation(
     return {
         "conversation_id": conv.id,
         "request_id": req.id,
+        "request_status": req.status,
         "booking_id": conv.booking_id,
         "customer_org_id": customer_org_id,
         "supplier_org_id": supplier_org_id,
+        "viewer_org_id": acting_org_id,
+        "viewer_side": side,
+        "can_write": member.role in {"owner", "admin", "manager"},
         "messages": [
             _message_payload(message)
             for message in messages
@@ -2635,6 +2756,9 @@ def post_request_message(
 
 @router.get("/messages/inbox")
 def messages_inbox(
+    request: HttpRequest,
+    response: Response,
+    request_id: str | None = None,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
     x_booker_org: str | None = Header(default=None, alias="X-Booker-Org"),
@@ -2642,23 +2766,57 @@ def messages_inbox(
     """Message hub: deal-room threads the user can access (§19 / W4-MSG-HUB)."""
     from booker_api.models import TeamMember
 
+    private_headers = (
+        {"Cache-Control": "private, no-store", "Vary": "Authorization, X-Booker-Org"}
+        if request_id is not None else None
+    )
+    if private_headers:
+        response.headers.update(private_headers)
     org_ids = [
         m.organization_id
         for m in db.query(TeamMember).filter(TeamMember.user_id == user.id).all()
     ]
     active_org_id = (x_booker_org or "").strip() or None
     if active_org_id and active_org_id not in org_ids:
-        raise HTTPException(403, "Нет доступа к выбранной организации")
+        raise HTTPException(403, "Нет доступа к выбранной организации", headers=private_headers)
     if not org_ids:
         return {"items": []}
-    convs = db.query(Conversation).all()
+    query = db.query(Conversation)
+    if request_id is not None:
+        if (
+            len(request.query_params.getlist("request_id")) != 1
+            or re.fullmatch(r"[A-Za-z0-9_-]{1,36}", request_id) is None
+        ):
+            return {"items": []}
+        scoped_orgs = [active_org_id] if active_org_id else org_ids
+        # Keep historical participant snapshots and the existing booking fallback.
+        # Exact lookup must filter before the default recent-activity limit.
+        legacy_bookings = (
+            select(Booking.id)
+            .join(Offer, Booking.offer_id == Offer.id)
+            .where(Offer.request_id == request_id)
+        )
+        query = query.filter(
+            or_(
+                Conversation.request_id == request_id,
+                and_(
+                    Conversation.request_id.is_(None),
+                    Conversation.booking_id.in_(legacy_bookings),
+                ),
+            ),
+            or_(
+                Conversation.customer_org_id.in_(scoped_orgs),
+                Conversation.supplier_org_id.in_(scoped_orgs),
+            ),
+        )
+    convs = query.all()
 
     items: list[dict] = []
     activity_order: dict[str, tuple[float, str]] = {}
     for conv in convs:
         booking = db.get(Booking, conv.booking_id) if conv.booking_id else None
         req = _conversation_request(db, conv)
-        if not req:
+        if not req or (request_id is not None and req.id != request_id):
             continue
         cust_org, sup_org = conv.customer_org_id, conv.supplier_org_id
         if not cust_org or not sup_org:
@@ -2671,7 +2829,7 @@ def messages_inbox(
         elif not participant_orgs:
             continue
         elif len(participant_orgs) > 1:
-            raise HTTPException(409, "Выберите действующую организацию")
+            raise HTTPException(409, "Выберите действующую организацию", headers=private_headers)
         else:
             viewer_org_id = participant_orgs[0]
         viewer_side = "customer" if viewer_org_id == cust_org else "supplier"
@@ -2746,6 +2904,9 @@ def messages_inbox(
             }
         )
 
+    if request_id is not None:
+        # Corrupt historical associations must not choose an arbitrary thread.
+        return {"items": items if len(items) == 1 else []}
     items.sort(key=lambda row: activity_order[row["conversation_id"]], reverse=True)
     return {"items": items[:50]}
 

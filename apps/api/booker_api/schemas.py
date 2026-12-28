@@ -5,6 +5,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StrictBool,
     StrictInt,
     field_validator,
@@ -237,12 +238,25 @@ class TariffIn(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     honorarium_rub: int = Field(ge=1)
     hours: int = Field(default=2, ge=1, le=24)
+    # Validate the versioned object only after scoped writer authorization,
+    # so malformed nested/free-text data never appears in a validation response.
+    public_package: JsonValue = None
 
 
 class TariffPatchIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     honorarium_rub: int | None = Field(default=None, ge=1)
     hours: int | None = Field(default=None, ge=1, le=24)
+    public_package: JsonValue = None
+
+
+class TariffDisclosureIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+    # Malformed/stale bindings are checked after authorization and return one generic 409.
+    expected_preview_digest: JsonValue = None
+    expected_revision: JsonValue = None
 
 
 class SlotIn(BaseModel):
@@ -463,6 +477,13 @@ class DisputeResolutionIn(BaseModel):
     decision_note: str = Field(min_length=3, max_length=8000)
     state_version: int = Field(ge=0)
     totp: str | None = None
+
+    @field_validator("decision_note")
+    @classmethod
+    def decision_note_requires_reason(cls, value: str) -> str:
+        if len(value.strip()) < 3:
+            raise ValueError("Обоснование решения должно содержать не менее 3 символов")
+        return value
 
 
 class RefundRequestIn(BaseModel):

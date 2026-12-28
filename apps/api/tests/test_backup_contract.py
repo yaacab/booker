@@ -237,7 +237,7 @@ def test_sealed_v2_wrong_key_cannot_write_restore_success(tmp_path):
     assert _restore(env, archive, tmp_path / "sealed-target").returncode == 0
 
 
-def test_postgres_contract_never_uses_sqlite_restore_drill(tmp_path):
+def test_postgres_contract_never_uses_sqlite_restore_drill(tmp_path, monkeypatch):
     staging = tmp_path / "staging"
     staging.mkdir()
     (staging / "booker.dump").write_bytes(b"synthetic pg_dump placeholder")
@@ -270,6 +270,20 @@ def test_postgres_contract_never_uses_sqlite_restore_drill(tmp_path):
     restore = json.loads((backup_dir / ".ops-restore.json").read_text())
     assert restore["status"] == "unknown"
     assert restore["reason"] == "postgresql_restore_unverified"
+
+    monkeypatch.setattr("booker_api.ops_monitor.settings.database_url", "postgresql://unused/test")
+    snapshot = evidence_snapshot(backup_dir, datetime.now(timezone.utc))
+    assert snapshot["backup_status"] == "ok"
+    assert snapshot["backup_binding"] == "ok"
+    assert snapshot["db_engine_mismatch"] == 0
+    assert snapshot["restore_status"] == "unknown"
+    assert snapshot["restore_mismatch"] == 0
+    assert snapshot["backup_not_restored"] == 1
+    signals = {signal.key: signal for signal in snapshot_signals(snapshot)}
+    assert signals["restore_evidence_legacy"].severity == "warning"
+    assert signals["backup_not_restored"].severity == "warning"
+    assert "restore_mismatch" not in signals
+    assert "db_engine_mismatch" not in signals
 
 
 def test_postgres_contract_harness_is_opt_in():
