@@ -278,21 +278,53 @@ for (const width of [320, 390, 393, 720, 1440]) {
       expect(geometry.inside).toBe(true);
       expect(geometry.ring.ringInsidePuzzleCore).toBe(true);
       expect(geometry.overlaps).toBe(false);
-      const warningDraft={...draft,guests:200,assemblyV5:{...draft.assemblyV5,guests:200}};
-      await page.evaluate(value=>localStorage.setItem("booker.eventStudioMapDraft",JSON.stringify({draft:value,savedAt:new Date().toISOString()})),
-        warningDraft);
+      // Edit through the current app instance, never overwrite its storage
+      // while the debounced autosave from the previous draft may still run.
+      const savedDraft=()=>page.evaluate(()=>{
+        const raw=localStorage.getItem("booker.eventStudioMapDraft");
+        if(!raw)return null;
+        const saved=JSON.parse(raw).draft;
+        return {version:saved.version,guests:saved.guests,visualGuests:saved.assemblyV5?.guests,
+          hallId:saved.assemblyV5?.hallId,venueId:saved.venueId,visualVenue:saved.assemblyV5?.venue,
+          date:saved.date,visualDate:saved.assemblyV5?.dateISO,visualBudget:saved.assemblyV5?.budget??null};
+      });
+      const expectedState=(guests:number,budget:number|null)=>({guests,visualGuests:guests,
+        hallId:coreSummaryFixture.hallId,venueId:coreSummaryFixture.venueId,visualVenue:coreSummaryFixture.venueId,
+        date:day,visualDate:day,visualBudget:budget});
+      const savedStatus=page.getByText("сохранено на этом устройстве",{exact:true});
+      await expect.poll(savedDraft).toMatchObject(expectedState(80,null));
+      await expect(savedStatus).toBeVisible();
+      const originalVersion=(await savedDraft())!.version;
+      const params=page.getByRole("navigation",{name:"Части события"});
+      const changeNumber=async(name:RegExp,value:string)=>{
+        await params.getByRole("button",{name}).click();
+        await page.locator(".m4-sub input[type=number]").fill(value);
+        await page.locator(".m4-sub").getByRole("button",{name:"Выбрать"}).click();
+      };
+      await changeNumber(/Гости/,"200");
+      await expect(core.locator(".m4-core-warn .m4-sr")).toHaveText("проверьте: зал на 180 — гостей 200");
+      await expect.poll(savedDraft).toMatchObject(expectedState(200,null));
+      await expect(savedStatus).toBeVisible();
+      const warningVersion=(await savedDraft())!.version;
+      expect(warningVersion).toBeGreaterThan(originalVersion);
       await page.reload();
       await expect(core.locator(".m4-core-warn .m4-sr")).toHaveText("проверьте: зал на 180 — гостей 200");
+      await expect.poll(savedDraft).toMatchObject({version:warningVersion,...expectedState(200,null)});
       await expect(core.locator(".m4-core-warn .m4-core-s-compact")).toHaveText("200/180 мест");
       await expect(core.locator(".m4-core-warn .m4-core-s-compact")).toBeVisible();
       const warningGeometry=await measure();
       console.log(JSON.stringify({width, warningGeometry}));
+      await page.screenshot({path:info.outputPath(`core-warning-${width}.png`)});
       expect(warningGeometry.ring.ringInsidePuzzleCore).toBe(true);
       expect(warningGeometry.inside).toBe(true);
       expect(warningGeometry.overlaps).toBe(false);
-      await page.evaluate(value=>localStorage.setItem("booker.eventStudioMapDraft",JSON.stringify({draft:value,savedAt:new Date().toISOString()})),
-        {...warningDraft,budget:50_000,assemblyV5:{...warningDraft.assemblyV5,budget:50_000}});
+      await changeNumber(/Бюджет/,"50000");
+      await expect.poll(savedDraft).toMatchObject(expectedState(200,50_000));
+      await expect(savedStatus).toBeVisible();
+      const readyVersion=(await savedDraft())!.version;
+      expect(readyVersion).toBeGreaterThan(warningVersion);
       await page.reload();
+      await expect.poll(savedDraft).toMatchObject({version:readyVersion,...expectedState(200,50_000)});
       await expect(core.locator(".m4-send")).toBeVisible();
       await expect(core.locator(".m4-core-warn")).toBeVisible({timeout:15000});
       await expect(core.locator(".m4-core-warn .m4-sr")).toHaveText("проверьте: зал на 180 — гостей 200");
