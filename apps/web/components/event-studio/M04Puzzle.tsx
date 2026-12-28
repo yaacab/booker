@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { EventStudioMapProps } from "./EventStudioMap";
 import type { TalentItem, VenueItem } from "./types";
 import { toVisual, fromVisual, type VisualDraft } from "./v5Adapter";
-import { M04Engine, RING, PIECE_LABEL, FINALE_IMAGE, type Face, type PieceId } from "./m04Engine";
+import { M04Engine, RING, PIECE_LABEL, type Face, type PieceId } from "./m04Engine";
 import { PILOT_CITIES } from "@/lib/copy";
 import { apiBase } from "@/lib/api";
+import { resolveFinaleArt } from "./m04FinaleArt";
 import "./m04-puzzle.css";
 
 type V = VisualDraft;
@@ -418,10 +419,19 @@ export default function M04Puzzle(p: Props) {
   useEffect(() => {
     if (!p.submitted || fin !== "none") return;
     let alive = true;
+    const format = vRef.current.format;
     (async () => {
       setFin("run");
       const e = eng.current;
-      if (e) await e.assemble();
+      const art = resolveFinaleArt(format).then((src) => {
+        if (alive) for (const layer of [finMuted.current, finVivid.current]) {
+          if (layer) layer.style.backgroundImage = `url("${src}")`;
+        }
+        return src;
+      });
+      if (e) await e.assemble(art);
+      else await art;
+      if (!alive) return;
       const box = e?.screenRectOfBoard(), c = e?.centerScreen(), F = finRef.current;
       if (F && box && c) {
         for (const L of [finMuted.current, finVivid.current]) if (L) Object.assign(L.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
@@ -590,8 +600,8 @@ export default function M04Puzzle(p: Props) {
       )}
 
       <div ref={finRef} className="m4-fin" aria-hidden={fin === "none"}>
-        <div ref={finMuted} className="m4-fin-img is-muted" style={{ backgroundImage: `url("${FINALE_IMAGE}")` }} />
-        <div ref={finVivid} className="m4-fin-img" style={{ backgroundImage: `url("${FINALE_IMAGE}")` }} />
+        <div ref={finMuted} className="m4-fin-img is-muted" />
+        <div ref={finVivid} className="m4-fin-img" />
         <div ref={finGlow} className="m4-fin-glow" />
       </div>
       {(fin === "title" || fin === "buttons") && (

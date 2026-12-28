@@ -21,4 +21,4 @@ Card art 490/508 px square; each cropped from source atlas with no baked labels 
 - `finale-concert.webp`: `exec-07fddb1a-7e97-42f6-a9b5-eb76322fa50e.png`
 - `finale-other.webp`: `exec-8e149fd2-5f70-4c0d-89db-13ccd1872d13.png`
 
-All hashes in `SHA256SUMS`. Do not put original generated atlas PNGs into web bundle. Existing provider cards and runtime photos only receive appropriate UI contrast; artist/venue placeholders are decorative and never a real profile photo.
+The authored abstract `finale-fallback.svg` is used on missing or stalled photo loads. All generated WebP hashes are in `SHA256SUMS`. Do not put original generated atlas PNGs into web bundle. Existing provider cards and runtime photos only receive appropriate UI contrast; artist/venue placeholders are decorative and never a real profile photo.

@@ -18,7 +18,6 @@ const NS = "http://www.w3.org/2000/svg";
 const C0: [number, number] = [360, 305];
 const R0 = 165, R1 = 330, N = 7, GAP = 16, FS = 1.3;
 export const VIEW = { x: -70, y: -60, w: 860, h: 730 };
-export const FINALE_IMAGE = "https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&fit=crop&w=1600&q=75";
 const IMG_BOX = { x: -90, y: -90, w: 900, h: 790 };
 
 const TH = (k: number) => ((-90 - 180 / N + (k * 360) / N) * Math.PI) / 180;
@@ -108,7 +107,7 @@ export class M04Engine {
     const cg = el("g", { "clip-path": `url(#${uid}-c-core)` }, this.coreBob);
     const cb = bbox(ARC.flat());
     el("rect", { x: cb.x - 90, y: cb.y - 90, width: cb.w + 180, height: cb.h + 180, fill: `url(#${uid}-paper)`, opacity: 0.95 }, cg);
-    this.coreCont = el("image", { href: FINALE_IMAGE, ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
+    this.coreCont = el("image", { ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
     this.coreBev = el("path", { d: piecePath("core"), class: "m4-bevel", stroke: `url(#${uid}-bevel)` }, cg);
     for (const id of RING) this.buildPiece(id);
     this.outHalo = el("circle", { cx: C0[0], cy: C0[1], r: R1 + GAP + 5, fill: "none", stroke: "#ffd98f", "stroke-width": 22, opacity: 0, filter: `url(#${uid}-soft)` }, this.board);
@@ -124,7 +123,7 @@ export class M04Engine {
     const cg = el("g", { "clip-path": `url(#${this.uid}-c-${id})` }, bob);
     el("rect", { x: c.x - 90, y: c.y - 90, width: c.w + 180, height: c.h + 180, fill: "#f4eee5" }, cg);
     const face = el("g", { class: "m4-face" }, cg);
-    const cont = el("image", { href: FINALE_IMAGE, ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
+    const cont = el("image", { ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
     const bevel = el("path", { d, class: "m4-bevel", stroke: `url(#${this.uid}-bevel)` }, cg);
     const seam = el("path", { d, class: "m4-seam" }, bob);
     const [cx, cy] = centerOf(id);
@@ -277,13 +276,16 @@ export class M04Engine {
   }
 
   /** finale part 1: settle, close the air gaps, dissolve seams into one muted picture */
-  async assemble() {
+  async assemble(art: Promise<string>) {
     const settle = (b: SVGGElement) => {
       const m = getComputedStyle(b).transform; b.classList.add("is-still"); b.style.transform = "";
       return m && m !== "none" ? this.anim(b, [{ transform: m }, { transform: "none" }], 420, "ease-out") : Promise.resolve();
     };
     await Promise.all([...RING.map((id) => settle(this.pieces[id].bob)), settle(this.coreBob)]);
     await Promise.all(RING.map((id) => this.move(id, this.sockPose(id, 0), 700, { ease: "cubic-bezier(.3,.7,.2,1)" })));
+    const src = await art;
+    this.coreCont.setAttribute("href", src);
+    for (const id of RING) this.pieces[id].cont.setAttribute("href", src);
     await Promise.all([
       this.anim(this.coreCont, [{ opacity: 0 }, { opacity: 1 }], 600, "ease-out"), this.anim(this.coreBev, [{ opacity: 1 }, { opacity: 0 }], 600),
       ...RING.map((id, i) => this.anim(this.pieces[id].cont, [{ opacity: 0 }, { opacity: 1 }], 600, "ease-out", reduced() ? 0 : i * 60)),
