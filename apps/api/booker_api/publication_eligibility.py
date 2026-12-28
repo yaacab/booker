@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from booker_api.models import (
@@ -85,8 +86,8 @@ def _artist_checks(
 def _venue_checks(
     venue: Venue,
     *,
-    hall_ids: set[str],
-    halls_with_entries: set[str],
+    has_halls: bool,
+    all_halls_have_entries: bool,
     has_tariff: bool,
     has_media: bool,
     has_representative: bool,
@@ -100,14 +101,14 @@ def _venue_checks(
         "tariff": has_tariff,
         "media": has_media,
         "representative": has_representative,
-        "halls": bool(hall_ids),
+        "halls": has_halls,
         "calendar_30d": bool(
             venue.calendar_confirmed_through
             and aware(venue.calendar_confirmed_through) >= _required_horizon(required_through)
             and venue.calendar_confirmed_at
             and venue.calendar_confirmed_by_user_id
         ),
-        "calendar_entries": bool(hall_ids) and hall_ids <= halls_with_entries,
+        "calendar_entries": has_halls and all_halls_have_entries,
     }
 
 
@@ -165,10 +166,48 @@ def venue_publication_eligibility(
         .distinct()
         .all()
     }
+    return _venue_publication_checks(
+        db, venue, has_halls=bool(hall_ids),
+        all_halls_have_entries=set(hall_ids) <= halls_with_entries,
+        required_through=required_through,
+    )
+
+
+def bounded_venue_publication_eligibility(
+    db: Session,
+    venue: Venue,
+    *,
+    required_through: datetime | None = None,
+) -> PublicationEligibility:
+    """Canonical gate without materializing hall/calendar IDs.
+
+    Two first-row probes give exactly the existing non-empty/all-halls
+    coverage predicates, including the same future-state status set.
+    """
+    has_halls = db.query(VenueHall.id).filter(VenueHall.venue_id == venue.id).first() is not None
+    covered = select(AvailabilitySlot.id).where(
+        AvailabilitySlot.resource_type == "hall",
+        AvailabilitySlot.resource_id == VenueHall.id,
+        AvailabilitySlot.status.in_(("open", "held", "confirmed")),
+        AvailabilitySlot.ends_at >= now(),
+    ).correlate(VenueHall).exists()
+    missing = db.query(VenueHall.id).filter(
+        VenueHall.venue_id == venue.id, ~covered,
+    ).first() is not None
+    return _venue_publication_checks(
+        db, venue, has_halls=has_halls, all_halls_have_entries=not missing,
+        required_through=required_through,
+    )
+
+
+def _venue_publication_checks(
+    db: Session, venue: Venue, *, has_halls: bool, all_halls_have_entries: bool,
+    required_through: datetime | None,
+) -> PublicationEligibility:
     checks = _venue_checks(
         venue,
-        hall_ids=set(hall_ids),
-        halls_with_entries=halls_with_entries,
+        has_halls=has_halls,
+        all_halls_have_entries=all_halls_have_entries,
         has_tariff=(
             db.query(VenueTariff.id)
             .filter(VenueTariff.venue_id == venue.id, VenueTariff.honorarium_rub > 0)
@@ -298,8 +337,8 @@ def batch_publication_eligibility(
     for venue in venues:
         checks = _venue_checks(
             venue,
-            hall_ids=halls_by_venue[venue.id],
-            halls_with_entries=hall_entries,
+            has_halls=bool(halls_by_venue[venue.id]),
+            all_halls_have_entries=halls_by_venue[venue.id] <= hall_entries,
             has_tariff=venue.id in positive_venue_tariffs,
             has_media=venue.id in venue_media,
             has_representative=venue.organization_id in representatives,

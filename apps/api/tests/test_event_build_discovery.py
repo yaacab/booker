@@ -219,3 +219,79 @@ def test_composition_evaluation_limit_no_silent_cutoff(SessionLocal, candidate, 
     )
     with SessionLocal() as db, pytest.raises(EnumerationLimitExceeded):
         evaluate_public_candidates(db, r, criteria, result)
+
+
+def test_private_oversized_pin_indistinguishable_from_absent(
+    SessionLocal, candidate,  # noqa: F811
+):
+    from booker_api.models import AvailabilitySlot, VenueHall
+    from booker_api.publication_eligibility import (
+        bounded_venue_publication_eligibility,
+        venue_publication_eligibility,
+    )
+
+    ctx, _, _ = candidate
+    criteria = discovery(ctx)
+    absent = request(pins=(PinnedItem("space", "venue", "missing", "h"),))
+    pinned = request(pins=(PinnedItem("space", "venue", ctx.venue_id, ctx.hall_id),))
+    with SessionLocal() as db:
+        venue = db.get(Venue, ctx.venue_id)
+        for i in range(7):
+            hall = VenueHall(venue_id=venue.id, name=f"Extra {i}", capacity=100)
+            db.add(hall)
+            db.flush()
+            db.add(AvailabilitySlot(
+                resource_type="hall", resource_id=hall.id, starts_at=ctx.starts_at,
+                ends_at=ctx.ends_at, status="open",
+            ))
+        venue.publication_enabled = False
+        db.commit()
+        private_result = discover_public_pools(db, pinned, criteria)
+        absent_result = discover_public_pools(db, absent, criteria)
+        assert private_result.complete == absent_result.complete
+        assert private_result.pools == absent_result.pools
+        # A genuinely public over-cap profile may be marked incomplete.
+        venue.publication_enabled = True
+        db.commit()
+        assert bounded_venue_publication_eligibility(
+            db, venue, required_through=ctx.ends_at,
+        ) == venue_publication_eligibility(db, venue, required_through=ctx.ends_at)
+        public_result = discover_public_pools(db, pinned, criteria)
+        assert not public_result.complete
+        assert not {p.slot: p.items for p in public_result.pools}["space"]
+        # A guessed hall is not a valid pin even when the venue itself is public.
+        bad_hall = replace(pinned, pins=(PinnedItem("space", "venue", venue.id, "missing"),))
+        bad_result = discover_public_pools(db, bad_hall, criteria)
+        assert bad_result.complete == absent_result.complete
+        assert bad_result.pools == absent_result.pools
+        # Necessary flags alone do not prove full eligibility.
+        venue.calendar_confirmed_through = ctx.starts_at
+        db.commit()
+        ineligible = discover_public_pools(db, pinned, criteria)
+        assert ineligible.complete == absent_result.complete
+        assert ineligible.pools == absent_result.pools
+        assert bounded_venue_publication_eligibility(
+            db, venue, required_through=ctx.ends_at,
+        ) == venue_publication_eligibility(db, venue, required_through=ctx.ends_at)
+        venue.calendar_confirmed_through = ctx.starts_at + timedelta(days=90)
+        qa = db.query(User).filter(User.email == "compatibility-venue@booker.test").one()
+        qa.email = "synthetic-venue@qa.bukergo.ru"
+        db.commit()
+        qa_result = discover_public_pools(db, pinned, criteria)
+        assert qa_result.complete == absent_result.complete
+        assert qa_result.pools == absent_result.pools
+
+
+@pytest.mark.parametrize("category", ["arbitrary", "DJ", "venue"])
+def test_category_code_must_be_supported(SessionLocal, candidate, category):  # noqa: F811
+    ctx, _, _ = candidate
+    with SessionLocal() as db, pytest.raises(ValueError):
+        discover_public_pools(
+            db, request(), replace(discovery(ctx), artist_categories=(("music", category),)),
+        )
+
+
+def test_equipment_requirements_cannot_be_ignored(SessionLocal, candidate):  # noqa: F811
+    ctx, _, _ = candidate
+    with SessionLocal() as db, pytest.raises(ValueError):
+        discover_public_pools(db, request(), replace(discovery(ctx), requires_equipment=False))

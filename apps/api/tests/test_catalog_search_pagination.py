@@ -20,6 +20,7 @@ from booker_api.models import (
 from booker_api.publication_eligibility import (
     artist_publication_eligibility,
     batch_publication_eligibility,
+    bounded_venue_publication_eligibility,
     venue_publication_eligibility,
 )
 from booker_api.security import now
@@ -346,6 +347,9 @@ def test_venue_batch_checks_match_canonical_for_all_halls_media_and_30d(client, 
             for venue in venues:
                 canonical = venue_publication_eligibility(db, venue, required_through=required)
                 assert batch[("venue", venue.id)] == canonical, venue.id
+                assert bounded_venue_publication_eligibility(
+                    db, venue, required_through=required,
+                ) == canonical, venue.id
             assert batch[("venue", rows[0].id)].eligible is (required is None)
             assert batch[("venue", rows[9].id)].checks["calendar_entries"] is False
             assert batch[("venue", rows[10].id)].checks["calendar_entries"] is True

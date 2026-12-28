@@ -12,6 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from booker_api.compatibility_evidence import load_public_compatibility_evidence
+from booker_api.composition import PILOT_CATEGORIES
 from booker_api.event_build_candidates import (
     MAX_PER_SLOT,
     EnumerationLimitExceeded,
@@ -27,12 +28,16 @@ from booker_api.event_compatibility import (
     evaluate_compatibility,
 )
 from booker_api.models import Artist, ArtistTariff, Venue, VenueHall
-from booker_api.publication_eligibility import batch_publication_eligibility
+from booker_api.publication_eligibility import (
+    batch_publication_eligibility,
+    bounded_venue_publication_eligibility,
+)
 from booker_api.routers.catalog import _org_account_flags, _search_page_candidates
 from booker_api.routers.shortlists import MSK, _guest_fit_halls
 from booker_api.security import now
 
 MAX_EVALUATIONS = 16
+ARTIST_CATEGORY_CODES = frozenset(code for code, *_ in PILOT_CATEGORIES if code != "venue")
 
 
 @dataclass(frozen=True)
@@ -83,6 +88,8 @@ def _validate(db: Session, request: RankRequest, context: DiscoveryContext) -> N
     except (ValueError, OverflowError) as exc:
         raise ValueError("Invalid Moscow time boundary") from exc
     equipment = context.equipment_requirements
+    if equipment and not context.requires_equipment:
+        raise ValueError("Nonempty equipment requirements require a compatibility check")
     if equipment is not None and (
         type(equipment) is not tuple or len(equipment) > 16
         or not all(
@@ -100,8 +107,7 @@ def _validate(db: Session, request: RankRequest, context: DiscoveryContext) -> N
         or not all(
             type(entry) is tuple and len(entry) == 2
             and type(entry[0]) is str and type(entry[1]) is str
-            and 0 < len(entry[1]) <= 64 and entry[1].strip() == entry[1]
-            and entry[1] != "venue"
+            and entry[1] in ARTIST_CATEGORY_CODES
             for entry in context.artist_categories
         )
         or {slot for slot, _ in context.artist_categories} != artist_slots
@@ -133,6 +139,7 @@ def _pool(
     category = dict(context.artist_categories).get(slot)
     pin = next((pin for pin in request.pins if pin.slot == slot), None)
     candidates: list[Artist | Venue] = []
+    oversized: list[Venue] = []
     halls_by_venue: dict[str, list[VenueHall]] = {}
     seen: set[str] = set()
     for item in raw:
@@ -153,7 +160,9 @@ def _pool(
                 .order_by(VenueHall.id).limit(MAX_PER_SLOT + 1).populate_existing().all()
             )
             if len(halls) > MAX_PER_SLOT:
-                complete = False
+                # A private row's count must not influence the public completion
+                # signal. Defer the cap decision to the bounded canonical gate.
+                oversized.append(row)
                 continue
             eligible_halls = set(_guest_fit_halls(row, halls, 1))
             halls_by_venue[row.id] = [
@@ -169,7 +178,24 @@ def _pool(
         db, candidates if kind == "artist" else [], candidates if kind == "venue" else [],
         required_through=end,
     )
-    accounts, qa_only = _org_account_flags(db, [row.organization_id for row in candidates])
+    accounts, qa_only = _org_account_flags(
+        db, [row.organization_id for row in [*candidates, *oversized]],
+    )
+    for venue in oversized:
+        if (
+            venue.organization_id in qa_only or venue.listing_origin != "owner"
+            or venue.availability_mode != "owner" or venue.is_claimed is not True
+            or venue.source_type != "owner_submission"
+            or not bounded_venue_publication_eligibility(
+                db, venue, required_through=end,
+            ).eligible
+        ):
+            continue
+        if pin is not None:
+            hall = db.get(VenueHall, pin.hall_id, populate_existing=True)
+            if hall is None or hall.venue_id != venue.id or not _guest_fit_halls(venue, [hall], 1):
+                continue
+        complete = False
     allowed = [
         row for row in candidates
         if eligibility[(kind, row.id)].eligible and row.organization_id not in qa_only
