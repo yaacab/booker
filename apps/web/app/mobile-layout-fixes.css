@@ -214,3 +214,42 @@ body:has(main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabine
   position: relative;
   top: auto;
 }
+
+/* Calendar-only control hierarchy and status readability; no change to dates or availability. */
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.month-navigation button, .calendar-view-switch button, .month-details .month-manage-action, .venue-calendar-toolbar > button, .venue-hall-filter select, .calendar-holds-toggle) {
+  min-height: 44px;
+}
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-navigation .month-arrow { width: 44px; }
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.month-legend, .month-timezone, .month-details .month-details-empty, .month-details li p, .calendar-holds-toggle, .venue-week-table thead th > span) {
+  font-size: 11px;
+}
+.site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-details .month-manage-action {
+  gap: 8px;
+  font-size: 12px;
+  white-space: normal;
+}
+@layer booker-scene {
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.month-legend, .month-timezone, .month-details .month-details-empty, .month-details li p, .calendar-holds-toggle, .venue-week-table thead th > span) {
+    color: var(--bk-ink-2) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .calendar-view-switch button[aria-pressed="true"] {
+    background: var(--bk-gold-ink) !important;
+    color: var(--bk-paper) !important;
+    border: 1px solid var(--bk-gold-ink) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .calendar-view-switch button[aria-pressed="false"] {
+    background: var(--bk-paper) !important;
+    color: var(--bk-ink) !important;
+    border: 1px solid var(--bk-line) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] :is(.calendar-view-switch button, .month-navigation button, .month-manage-action, .venue-calendar-toolbar > button, .venue-hall-filter select):focus-visible {
+    outline: 2px solid var(--bk-gold-ink) !important;
+    outline-offset: 3px !important;
+  }
+}
+@media (max-width: 430px) {
+  .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-details :is(.month-manage-action, .month-timezone) {
+    grid-column: 1 / -1;
+  }
+  .site-content main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"] .month-details .month-manage-action { justify-self: stretch; }
+}

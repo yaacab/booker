@@ -70,6 +70,7 @@ export default defineConfig(isolated, {
     "request-inbox-truth-copy.spec.ts",
     "performer-requests-header.spec.ts",
     "calendar-header.spec.ts",
+    "calendar-polish.spec.ts",
     "artist-publication-ready-off.spec.ts",
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",

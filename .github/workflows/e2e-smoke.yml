@@ -143,7 +143,7 @@ jobs:
       - name: Isolated extended comparison, package, and keyboard coverage
         working-directory: apps/web
         run: |
-          for spec in compare-guests compare-guests-real performer-package-disclosure venue-consent-wiring performer-package-disclosure-real venue-package-disclosure-real performer-completed-profile-fact venue-private-completed-metric catalog-focus-bottom-nav compare-keyboard-focus public-profile-secondary-focus deal-room-keyboard-focus performer-multi-artist-contract performer-multi-artist-real performer-readiness-scope catalog-empty-copy request-inbox-truth-copy performer-requests-header calendar-header artist-publication-ready-off messages-preoffer search-nojs-fallback brand-scroll-menu preoffer-chat preoffer-chat-older; do
+          for spec in compare-guests compare-guests-real performer-package-disclosure venue-consent-wiring performer-package-disclosure-real venue-package-disclosure-real performer-completed-profile-fact venue-private-completed-metric catalog-focus-bottom-nav compare-keyboard-focus public-profile-secondary-focus deal-room-keyboard-focus performer-multi-artist-contract performer-multi-artist-real performer-readiness-scope catalog-empty-copy request-inbox-truth-copy performer-requests-header calendar-header calendar-polish artist-publication-ready-off messages-preoffer search-nojs-fallback brand-scroll-menu preoffer-chat preoffer-chat-older; do
             dir=$(mktemp -d /tmp/booker-extended-smoke-XXXXXX)
             export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
             export BOOKER_UPLOAD_DIR="$dir/uploads"
