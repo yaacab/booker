@@ -1,3 +1,6 @@
+/* Preserve the shared important-layer order before this file uses booker-cream. */
+@layer booker-scene, booker-cream;
+
 /* Authentication pages: generous story panel, aligned form, readable role states. */
 .site-content[data-section="login"] { max-width:1240px; width:100%; }
 .site-content .login-layout { max-width:none; width:100%; grid-template-columns:minmax(0,1.1fr) minmax(360px,.9fr); gap:clamp(28px,3vw,48px); align-items:center; }
