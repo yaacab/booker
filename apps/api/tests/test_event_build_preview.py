@@ -25,6 +25,7 @@ def request(**changes):
     return RankRequest(**{
         "required_slots": ("host", "venue"),
         "optional_slots": ("dj",),
+        "slot_types": (("host", "artist"), ("venue", "venue"), ("dj", "artist")),
         "pins": (PinnedItem("venue", "venue", "v", "h"),),
         "budget_rub": 100,
         **changes,
@@ -141,3 +142,41 @@ def test_bad_request_rejected(changes):
 def test_same_venue_without_exact_hall_rejected():
     with pytest.raises(ValueError):
         venue("v", None, 30)
+
+
+def test_resource_type_must_match_explicit_role_even_without_pins():
+    swapped = PlanCandidate((
+        BuildItem("host", "venue", "v", "h", 10),
+        artist("venue", "a", 10),
+    ), "match")
+    assert rank_plans(request(pins=()), (swapped,)) == ()
+
+
+@pytest.mark.parametrize("slot_types", [
+    (("host", "artist"), ("venue", "venue"), ("host", "artist")),
+    (("host", "artist"), ("venue", "venue")),
+    (("host", "artist"), ("venue", "venue"), ("unknown", "artist")),
+    (("host", "service"), ("venue", "venue"), ("dj", "artist")),
+    (("host", "artist"), ("venue", "venue"), ("dj", "artist"), ("extra", "artist")),
+    [("host", "artist"), ("venue", "venue"), ("dj", "artist")],
+])
+def test_bad_slot_type_mapping_rejected(slot_types):
+    with pytest.raises(ValueError):
+        request(slot_types=slot_types)
+
+
+def test_pinned_type_incompatible_with_declared_role_rejected():
+    with pytest.raises(ValueError):
+        request(pins=(PinnedItem("host", "venue", "v", "h"),))
+
+
+def test_opaque_labels_use_explicit_mapping_not_role_name_inference():
+    r = RankRequest(
+        required_slots=("venue", "artist"), optional_slots=(), pins=(), budget_rub=100,
+        slot_types=(("venue", "artist"), ("artist", "venue")),
+    )
+    correct = PlanCandidate((
+        artist("venue", "a", 20),
+        BuildItem("artist", "venue", "v", "h", 30),
+    ), "match")
+    assert len(rank_plans(r, (correct,))) == 1

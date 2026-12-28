@@ -75,6 +75,7 @@ class RankRequest:
     optional_slots: tuple[str, ...]
     pins: tuple[PinnedItem, ...]
     budget_rub: int
+    slot_types: tuple[tuple[str, ResourceType], ...]
 
     def __post_init__(self) -> None:
         if type(self.required_slots) is not tuple or type(self.optional_slots) is not tuple:
@@ -84,11 +85,28 @@ class RankRequest:
             raise ValueError("Unexpected role count")
         if not all(_identifier(slot) for slot in slots) or len(set(slots)) != len(slots):
             raise ValueError("Invalid or duplicate slots")
+        # Caller must bind each opaque role slot to its authoritative resource type.
+        # Neither the label nor a candidate's claimed type is authoritative.
+        if (
+            type(self.slot_types) is not tuple
+            or len(self.slot_types) != len(slots)
+            or not all(
+                type(entry) is tuple and len(entry) == 2
+                and _identifier(entry[0]) and entry[1] in ("artist", "venue")
+                for entry in self.slot_types
+            )
+            or {slot for slot, _ in self.slot_types} != set(slots)
+        ):
+            raise ValueError("Invalid or incomplete slot type mapping")
+        slot_types = dict(self.slot_types)
         if type(self.budget_rub) is not int or not 0 < self.budget_rub <= 2_147_483_647:
             raise ValueError("Invalid budget")
         if type(self.pins) is not tuple or len(self.pins) > len(slots):
             raise ValueError("Invalid pins")
-        if not all(isinstance(pin, PinnedItem) and pin.slot in slots for pin in self.pins):
+        if not all(
+            isinstance(pin, PinnedItem) and slot_types.get(pin.slot) == pin.resource_type
+            for pin in self.pins
+        ):
             raise ValueError("Unexpected pin")
         if len({pin.slot for pin in self.pins}) != len(self.pins):
             raise ValueError("Duplicate pinned slot")
@@ -137,6 +155,7 @@ def rank_plans(
     required = set(request.required_slots) | {pin.slot for pin in request.pins}
     optional = set(request.optional_slots) - required
     allowed = required | optional
+    slot_types = dict(request.slot_types)
     seen: dict[tuple[tuple[str, str, str, str], ...], PlanCandidate] = {}
     base: list[PlanCandidate] = []
     expanded: list[PlanCandidate] = []
@@ -159,6 +178,7 @@ def rank_plans(
             or venue_count > 1
             or len(items) - venue_count > 3
             or not required <= slots <= allowed
+            or any(slot_types.get(item.slot) != item.resource_type for item in items)
             or not all(pin in {item.identity for item in items} for pin in request.pins)
             or row.compatibility == "conflict"
             or _cost(row)[1] > request.budget_rub
