@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from booker_api.db import get_db
@@ -168,14 +169,45 @@ def patch_service(
     body: ServicePatchIn,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    draft_only: bool = False,
 ):
     row = db.get(Service, service_id)
     if not row:
         raise HTTPException(404, "Услуга не найдена")
     require_org_writer(db, user, row.organization_id)
     patch = body.model_dump(exclude_unset=True)
-    for key, value in patch.items():
-        setattr(row, key, value.strip() if isinstance(value, str) else value)
+    if draft_only:
+        organization_id = row.organization_id
+        if set(patch) - {"title", "description", "honorarium_rub"}:
+            raise HTTPException(422, "Можно изменить только название, описание и цену черновика")
+        patch = {key: value.strip() if isinstance(value, str) else value for key, value in patch.items()}
+        if ("title" in patch and not patch["title"]) or ("description" in patch and patch["description"] is None):
+            raise HTTPException(422, "Укажите название и текст описания")
+        if patch.get("honorarium_rub") is not None and patch["honorarium_rub"] > 2_147_483_647:
+            raise HTTPException(422, "Цена не помещается в поддерживаемый диапазон")
+        # A stale UI cannot edit an already public service. The write predicate,
+        # not a preceding read of the flag, is the concurrency boundary.
+        differences = [getattr(Service, key).is_distinct_from(value) for key, value in patch.items()]
+        result = db.execute(
+            update(Service)
+            .where(Service.id == service_id, Service.organization_id == organization_id,
+                   Service.published.is_(False), or_(*differences))
+            .values(**patch)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            current = db.get(Service, service_id, populate_existing=True)
+            if current is None:
+                raise HTTPException(404, "Услуга не найдена")
+            if current.published is not False or current.organization_id != organization_id:
+                raise HTTPException(409, "Услуга больше не является черновиком")
+            # An identical request (e.g. after a lost response) is a no-op.
+            if any(getattr(current, key) != value for key, value in patch.items()):
+                raise HTTPException(409, "Черновик изменился — обновите список")
+            return _out(current)
+    else:
+        for key, value in patch.items():
+            setattr(row, key, value.strip() if isinstance(value, str) else value)
     audit(
         db,
         actor_user_id=user.id,
