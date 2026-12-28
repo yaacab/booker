@@ -208,3 +208,9 @@ body:has(.public-profile-reference) header.top { position: relative; top: auto; 
     outline-offset: 3px;
   }
 }
+
+/* Supplier calendars: keep scrolled dates and management controls unobscured. */
+body:has(main:is([data-cabinet="performer"], [data-cabinet="venue"])[data-cabinet-section="calendar"]) header.top {
+  position: relative;
+  top: auto;
+}

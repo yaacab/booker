@@ -69,6 +69,7 @@ export default defineConfig(isolated, {
     "catalog-empty-copy.spec.ts",
     "request-inbox-truth-copy.spec.ts",
     "performer-requests-header.spec.ts",
+    "calendar-header.spec.ts",
     "artist-publication-ready-off.spec.ts",
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",
