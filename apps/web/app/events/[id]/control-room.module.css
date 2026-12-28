@@ -135,3 +135,33 @@
   color: var(--edition-muted);
   overflow-wrap: anywhere;
 }
+
+/* Passive, separate estimate counts; not actions or status controls. */
+.route .estimateCounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.route .estimateCounts > span:not(.estimateSeparator) {
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--edition-line);
+  border-radius: 8px;
+  background: var(--edition-panel);
+  color: var(--edition-text);
+  font-weight: 600;
+}
+.route .estimateSeparator {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.route :global(.event-readiness) > strong > span {
+  color: #586b47;
+}

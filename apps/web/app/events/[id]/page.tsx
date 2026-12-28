@@ -602,7 +602,7 @@ export default function EventPage() {
           <div className={styles.budget}><dt>Бюджет (лимит)</dt><dd>{budgetKnown ? `до ${money(budget)}` : budget === null ? "не указан" : "не загружен"}</dd></div>
           <div><dt>Подтверждённые суммы сделок</dt><dd>{estimate.kind === "inactive" ? "Событие отменено" : estimate.kind !== "known" ? "не загружены" : estimate.contractedSubtotalRub !== null ? money(estimate.contractedSubtotalRub) : "пока нет"}</dd>
             {estimate.kind === "known" ? <ul className={styles.estimateMeta} aria-label="Что ещё уточняется">
-              <li>Предложения: {estimate.alternativeCount} · Принятые офферы: {estimate.acceptedCount}</li>
+              <li className={styles.estimateCounts}><span>Предложения: {estimate.alternativeCount}</span><span className={styles.estimateSeparator}>{" · "}</span><span>Принятые офферы: {estimate.acceptedCount}</span></li>
               <li>Обязательных позиций без подтверждённой суммы: {estimate.unfilledPositions}</li>
               {estimate.unknownCount > 0 ? <li>Суммы для уточнения: {estimate.unknownCount}</li> : null}
               <li>Доплаты и остальные расходы уточняются.</li>
