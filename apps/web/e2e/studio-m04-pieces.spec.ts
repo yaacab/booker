@@ -99,7 +99,7 @@ const coreSummaryFixture = {
   hallName: "Большой церемониальный зал",
 };
 
-for (const width of [320, 390, 720, 1440]) {
+for (const width of [320, 390, 393, 720, 1440]) {
   test(`M04 central summary stays inside the gold circle at ${width}px`, async ({browser,request,baseURL}, info) => {
     expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
     expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
@@ -152,11 +152,16 @@ for (const width of [320, 390, 720, 1440]) {
       const core=page.locator("#m4 .m4-core");
       await expect(core.locator(".m4-core-t")).toHaveText("Частная вечеринка");
       const summary=`${coreSummaryFixture.artistName} · ${coreSummaryFixture.venueName} · ${coreSummaryFixture.hallName}`;
-      await expect(core.locator(".m4-core-s")).toHaveText(summary);
+      await expect(core.locator(".m4-core-s .m4-sr")).toHaveText(summary);
+      expect(await core.ariaSnapshot()).toContain(summary);
+      await expect(core.locator(".m4-core-s-compact")).toHaveText("1 артист · зал");
+      await expect(core.locator(".m4-core-s-compact")).toBeVisible();
       await expect(core.locator(".m4-core-n")).toHaveText("6 из 7");
-      const geometry=await core.evaluate(el=>{
+      const measure=()=>core.evaluate(el=>{
         const coreBox=el.getBoundingClientRect(),ring=el.querySelector(".m4-ring-bg")!.getBoundingClientRect(),cx=ring.left+ring.width/2,cy=ring.top+ring.height/2,radius=Math.min(ring.width,ring.height)/2-1;
-        const labels=[".m4-core-t",".m4-core-s",".m4-core-n"].map(selector=>{
+        const summarySelector=el.querySelector(".m4-core-warn")?".m4-core-warn .m4-core-s-compact":el.querySelector(".m4-core-s-compact")?".m4-core-s-compact":null;
+        const selectors=[".m4-k",".m4-core-t",summarySelector,".m4-core-n",".m4-send"].filter((selector):selector is string=>!!selector&&!!el.querySelector(selector)&&getComputedStyle(el.querySelector(selector)!).display!=="none"&&getComputedStyle(el.querySelector(selector)!).clip==="auto");
+        const labels=selectors.map(selector=>{
           const node=el.querySelector(selector)!;const range=document.createRange();range.selectNodeContents(node);
           const lines=Array.from(range.getClientRects()).map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom}));
           return {selector,display:getComputedStyle(node).display,lines,box:(()=>{const r=node.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom}})()};
@@ -165,16 +170,75 @@ for (const width of [320, 390, 720, 1440]) {
           [rect.left,rect.top],[rect.right,rect.top],[rect.left,rect.bottom],[rect.right,rect.bottom],
         ].map(([x,y])=>Math.hypot(x-cx,y-cy)));
         const inside=Math.max(...cornerDistances)<=radius;
+        const svg=el.closest("#m4")!.querySelector(".m4-svg") as SVGSVGElement;
+        const corePath=svg.querySelector("clipPath#m4-c-core path") as SVGPathElement;
+        const ringNode=el.querySelector(".m4-ring-fg") as SVGCircleElement,ringMatrix=ringNode.getScreenCTM()!;
+        const outerRadius=Math.min(ring.width,ring.height)/2+parseFloat(getComputedStyle(ringNode).strokeWidth)*Math.hypot(ringMatrix.a,ringMatrix.b)/2;
+        const svgInverse=(svg.querySelector(".m4-pc .m4-bob") as SVGGElement).getScreenCTM()!.inverse();
+        const angles=Array.from({length:360},(_,i)=>i*Math.PI/180);
+        const outsidePoint=(outsideAngle:number|undefined)=>{
+          if(outsideAngle===undefined)return null;
+          const point=new DOMPoint(cx+outerRadius*Math.cos(outsideAngle),cy+outerRadius*Math.sin(outsideAngle)).matrixTransform(svgInverse);
+          return {x:point.x,y:point.y,centerX:360,centerY:305,distance:Math.hypot(point.x-360,point.y-305)};
+        };
+        const outsideAngle=angles.find(angle=>{
+          const point=new DOMPoint(cx+outerRadius*Math.cos(angle),cy+outerRadius*Math.sin(angle)).matrixTransform(svgInverse);
+          return !corePath.isPointInFill(point);
+        });
+        const ringInsidePuzzleCore=outsideAngle===undefined;
         const overlap=(a:{left:number;top:number;right:number;bottom:number},b:{left:number;top:number;right:number;bottom:number})=>
           a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1;
-        return {width:coreBox.width,height:coreBox.height,ring:{cx,cy,radius,maxLabelDistance:Math.max(...cornerDistances)},inside,labels,overlaps:labels.some((a,i)=>labels.slice(i+1).some(b=>overlap(a.box,b.box))),documentWidth:document.documentElement.scrollWidth};
+        const readyButton=el.querySelector<HTMLButtonElement>(".m4-send");
+        const buttonBox=readyButton?.getBoundingClientRect();
+        const buttonHit=readyButton&&buttonBox ? readyButton.contains(document.elementFromPoint(buttonBox.x+buttonBox.width/2,buttonBox.y+buttonBox.height/2)) : null;
+        return {centered:Math.abs(cx-innerWidth/2)<=1,buttonHit,buttonWidth:buttonBox?.width??null,mainScrollX:el.closest(".m4-main")?.scrollLeft,width:coreBox.width,height:coreBox.height,ring:{cx,cy,radius,maxLabelDistance:Math.max(...cornerDistances),ringInsidePuzzleCore,outsideAngle:outsideAngle===undefined?null:outsideAngle,outsidePoint:outsidePoint(outsideAngle),corePathBox:(()=>{const b=corePath.getBBox();return {x:b.x,y:b.y,width:b.width,height:b.height};})()},inside,labels,overlaps:labels.some((a,i)=>labels.slice(i+1).some(b=>overlap(a.box,b.box))),documentWidth:document.documentElement.scrollWidth};
       });
+      const geometry=await measure();
       console.log(JSON.stringify({width,geometry}));
       await page.screenshot({path:info.outputPath(`core-summary-${width}.png`)});
       expect(geometry.documentWidth).toBe(width);
+      expect(geometry.centered).toBe(true);
       expect(geometry.labels.every(label=>label.display!=="none"&&label.lines.length>0)).toBe(true);
       expect(geometry.inside).toBe(true);
+      expect(geometry.ring.ringInsidePuzzleCore).toBe(true);
       expect(geometry.overlaps).toBe(false);
+      const warningDraft={...draft,guests:200,assemblyV5:{...draft.assemblyV5,guests:200}};
+      await page.evaluate(value=>localStorage.setItem("booker.eventStudioMapDraft",JSON.stringify({draft:value,savedAt:new Date().toISOString()})),
+        warningDraft);
+      await page.reload();
+      await expect(core.locator(".m4-core-warn .m4-sr")).toHaveText("проверьте: зал на 180 — гостей 200");
+      await expect(core.locator(".m4-core-warn .m4-core-s-compact")).toHaveText("200/180 мест");
+      await expect(core.locator(".m4-core-warn .m4-core-s-compact")).toBeVisible();
+      const warningGeometry=await measure();
+      console.log(JSON.stringify({width, warningGeometry}));
+      expect(warningGeometry.ring.ringInsidePuzzleCore).toBe(true);
+      expect(warningGeometry.inside).toBe(true);
+      expect(warningGeometry.overlaps).toBe(false);
+      await page.evaluate(value=>localStorage.setItem("booker.eventStudioMapDraft",JSON.stringify({draft:value,savedAt:new Date().toISOString()})),
+        {...warningDraft,budget:50_000,assemblyV5:{...warningDraft.assemblyV5,budget:50_000}});
+      await page.reload();
+      await expect(core.locator(".m4-send")).toBeVisible();
+      await expect(core.locator(".m4-core-warn")).toBeVisible({timeout:15000});
+      await expect(core.locator(".m4-core-warn .m4-sr")).toHaveText("проверьте: зал на 180 — гостей 200");
+      expect(await core.ariaSnapshot()).toContain("проверьте: зал на 180 — гостей 200");
+      await expect(core.locator(".m4-core-warn .m4-core-s-compact")).toHaveText("Мало мест");
+      await expect(core.locator(".m4-send")).toHaveAccessibleName(/^Отправить/);
+      await expect.poll(async()=>{
+        const g=await measure();
+        return {inside:g.inside, overlap:g.overlaps, ring:g.ring.ringInsidePuzzleCore, centered:g.centered, buttonHit:g.buttonHit};
+      }).toEqual({inside:true, overlap:false, ring:true, centered:true, buttonHit:true});
+      const readyGeometry=await measure();
+      console.log(JSON.stringify({width,readyGeometry}));
+      await page.screenshot({path:info.outputPath(`core-ready-${width}.png`)});
+      expect(readyGeometry.ring.ringInsidePuzzleCore).toBe(true);
+      expect(readyGeometry.inside).toBe(true);
+      expect(readyGeometry.overlaps).toBe(false);
+      expect(readyGeometry.centered).toBe(true);
+      expect(readyGeometry.buttonHit).toBe(true);
+      expect(readyGeometry.buttonWidth).toBeLessThan(2*(readyGeometry.ring.radius+1));
+      await core.locator(".m4-send").focus();
+      await expect(core.locator(".m4-send")).toBeFocused();
+      expect((await measure()).centered).toBe(true);
     } finally {await context.close();}
   });
 }

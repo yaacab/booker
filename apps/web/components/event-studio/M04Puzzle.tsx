@@ -473,12 +473,19 @@ export default function M04Puzzle(p: Props) {
   const coreTitle = FORMATS.find((f) => f.id === v.format)?.title ?? "Новое событие";
   const summary = [v.artists.length ? v.artists.map((a) => talentById(a)?.name ?? known.artists[a] ?? "артист").join(" + ") : v.artistsDeferred ? "артиста подберём" : null,
     v.venue ? `${venueById(v.venue)?.name ?? "площадка"}${v.hall ? ` · ${v.hall}` : ""}` : v.venueDeferred ? "площадку подберём" : null].filter(Boolean).join(" · ");
+  const compactSummary = [v.artists.length ? `${v.artists.length} ${v.artists.length === 1 ? "артист" : "артиста"}` : v.artistsDeferred ? "артист позже" : null,
+    v.venue ? (v.hall ? "зал" : "площадка") : v.venueDeferred ? "площадка позже" : null].filter(Boolean).join(" · ");
   const warnText = (() => { if (hallNeedsChoice) return "выберите зал заново"; if (selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity) return `зал на ${selectedHall.capacity} — гостей ${v.guests}`; return dateStale && (v.artists.length || v.venue) ? "дата изменилась — проверим артиста и зал" : null; })();
   const coreMode = p.submitting ? "sending" : allFilled && !editing ? "ready" : "build";
+  const compactWarnText = hallNeedsChoice ? "Выберите зал" : selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity
+    ? (coreMode === "ready" ? "Мало мест" : `${v.guests}/${selectedHall.capacity} мест`) : dateStale ? "Проверьте дату" : warnText;
+  const coreWarning = warnText && <span className="m4-core-warn"><span className="m4-sr">проверьте: {warnText}</span><span className="m4-core-s-compact" aria-hidden="true">{compactWarnText}</span></span>;
   const carouselHidden = (allFilled && !editing) || fin !== "none";
   const dTalent = detail?.kind === "artist" ? talentById(detail.id) : undefined, dVenue = detail?.kind === "venue" ? venueById(detail.id) : undefined;
   const detailHall = dVenue?.halls?.find((h) => h.id === detailHallId);
-  const ringC = 2 * Math.PI * 49.15;
+  // Keep the stroke within the SVG core even at the inward tabs and at peak bob.
+  const ringRadius = 35;
+  const ringC = 2 * Math.PI * ringRadius;
 
   return (
     <div id="m4" className={`m4-root${fin !== "none" ? " is-finale" : ""}${coreMode === "ready" || coreMode === "sending" || fin !== "none" ? " is-ready" : ""}`}>
@@ -492,11 +499,11 @@ export default function M04Puzzle(p: Props) {
         <div className="m4-puzzle">
           <svg ref={svgRef} className="m4-svg" aria-label="Пазл события: семь частей вокруг центра" role="group" />
           <div className={`m4-core is-${coreMode}`}>
-            <svg className="m4-core-ring" viewBox="0 0 100 100" aria-hidden><circle cx="50" cy="50" r="49.15" className="m4-ring-bg" /><circle cx="50" cy="50" r="49.15" className="m4-ring-fg" style={{ strokeDasharray: coreMode === "sending" ? `${ringC * 0.18} ${ringC}` : `${(ringC * filledCount) / 7} ${ringC}` }} /></svg>
+            <svg className="m4-core-ring" viewBox="0 0 100 100" aria-hidden><circle cx="50" cy="50" r={ringRadius} className="m4-ring-bg" /><circle cx="50" cy="50" r={ringRadius} className="m4-ring-fg" style={{ strokeDasharray: coreMode === "sending" ? `${ringC * 0.18} ${ringC}` : `${(ringC * filledCount) / 7} ${ringC}` }} /></svg>
             <span className="m4-k">Моё событие</span>
             <b className="m4-core-t">{coreTitle}</b>
-            {coreMode === "build" && <>{warnText ? <span className="m4-core-warn">проверьте: {warnText}</span> : <span className="m4-core-s">{summary || "выберите в карусели"}</span>}<span className="m4-core-n">{filledCount} из 7</span></>}
-            {coreMode === "ready" && <><button type="button" className="m4-send" onClick={p.onContinue}>{p.submitError ? "Повторить" : <>Отправить<span className="m4-send-x">запрос</span></>}</button>{warnText ? <span className="m4-core-warn">проверьте: {warnText}</span> : <span className="m4-core-n">7 из 7 собрано</span>}</>}
+            {coreMode === "build" && <>{coreWarning ?? <span className="m4-core-s"><span className="m4-sr">{summary || "выберите в карусели"}</span><span className="m4-core-s-compact" aria-hidden="true">{compactSummary || "выберите в карусели"}</span></span>}<span className="m4-core-n">{filledCount} из 7</span></>}
+            {coreMode === "ready" && <><button type="button" className="m4-send" onClick={p.onContinue}>{p.submitError ? "Повторить" : <>Отправить<span className="m4-send-x">запрос</span></>}</button>{coreWarning ?? <span className="m4-core-n">7 из 7 собрано</span>}</>}
             {coreMode === "sending" && <><span className="m4-core-s">Отправляем…</span><span className="m4-core-n">ждём ответ сервера</span></>}
           </div>
         </div>
