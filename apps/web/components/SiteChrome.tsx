@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { DemoBanner } from "./DemoBanner";
 import { EditionToggle } from "./EditionToggle";
 import { useCallback, useEffect, useRef, useState } from "react";
 import brandStyles from "./SiteBrandMenu.module.css";
@@ -120,7 +119,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setAuthed(Boolean(getToken()));
-    setAdmin(sessionStorage.getItem("booker.demo.token") ? sessionStorage.getItem("booker.demo.admin") === "1" : localStorage.getItem(ADMIN_KEY) === "1");
+    setAdmin(localStorage.getItem(ADMIN_KEY) === "1");
     setNotificationsOpen(null);
     closeBrandMenu();
   }, [path, closeBrandMenu]);
@@ -324,14 +323,13 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   if (fullScreenStudio) {
     return (
       <div id="content" key="event-studio-fullscreen" className="studio-fullscreen-root">
-        <DemoBanner /><EditionToggle />{children}
+        <EditionToggle />{children}
       </div>
     );
   }
 
   return (
     <>
-      <DemoBanner />
       <div id="scroll-progress" className="scroll-progress" aria-hidden />
       <a className="skip" href="#content">
         К содержанию
@@ -477,7 +475,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
         </div>
         <footer className="site-footer reference-footer">
           <Link href="/" className="footer-brand" aria-label="Букер. Люди. Места. События."><BrandLockup /><span>Люди. Места. События.</span></Link>
-          <nav aria-label="Информация о сервисе">{process.env.NEXT_PUBLIC_DEMO_CABINETS === "1" && <Link href="/dev/cabinets">Демо-кабинеты</Link>}<Link href="/legal/privacy">Конфиденциальность</Link><Link href="/legal">Документы</Link><Link href="/faq">Вопросы и ответы</Link><Link href="/support">Поддержка</Link></nav>
+          <nav aria-label="Информация о сервисе"><Link href="/legal/privacy">Конфиденциальность</Link><Link href="/legal">Документы</Link><Link href="/faq">Вопросы и ответы</Link><Link href="/support">Поддержка</Link></nav>
         </footer>
       </div>
       {path !== "/for-artists" && <nav className="bottom-nav" aria-label="Мобильная навигация">

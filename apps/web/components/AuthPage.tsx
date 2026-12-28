@@ -631,7 +631,6 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
           </>
         )}
       </p>
-      {!artistWelcome && process.env.NEXT_PUBLIC_DEMO_CABINETS === "1" && <p className="login-demo-note"><a href="/dev/cabinets">Тестовые кабинеты и данные для проверки ↗</a></p>}
       </section>
     </main>
   );

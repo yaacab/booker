@@ -23,7 +23,6 @@ export async function generateMetadata({
 }
 
 const API =
-  (process.env.BOOKER_DEMO_GATEWAY === "1" ? "http://127.0.0.1:8031" : undefined) ||
   process.env.BOOKER_INTERNAL_API_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://127.0.0.1:8000";

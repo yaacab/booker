@@ -206,24 +206,9 @@ test("вход и регистрация: ширина блоков и конт�
   }
 });
 
-test("подсказки тестовых кабинетов и первый шаг артиста",async({page,context},info)=>{
-  await context.grantPermissions(["clipboard-read","clipboard-write"]);
+test("первый шаг артиста",async({page},info)=>{
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});
-    await page.goto("/dev/cabinets");
-    const cards=page.locator(".demo-cabinets-page .assembly-editor");
-    await expect(cards).toHaveCount(4);
-    const boxes=await cards.evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}}));
-    for(let a=0;a<boxes.length;a++)for(let b=a+1;b<boxes.length;b++)expect(boxes[a].x+boxes[a].w<=boxes[b].x||boxes[b].x+boxes[b].w<=boxes[a].x||boxes[a].y+boxes[a].h<=boxes[b].y||boxes[b].y+boxes[b].h<=boxes[a].y).toBe(true);
-    await cards.first().getByText("Логин и пароль для проверки",{exact:true}).click();
-    await expect(cards.first().locator("code").first()).toHaveText("customer@booker.test");
-    await cards.first().getByRole("button",{name:"Скопировать логин: Заказчик",exact:true}).click();
-    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe("customer@booker.test");
-    await cards.first().getByRole("button",{name:"Скопировать пароль: Заказчик",exact:true}).click();
-    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe("password1");
-    await expect(page.getByRole("button",{name:"Открыть кабинет →",exact:true})).toHaveCount(0);
-    await noOverflow(page);
-    await page.screenshot({path:info.outputPath(`demo-${width}.png`),fullPage:true,animations:"disabled"});
     await page.goto("/briefs");
     await expect(page.getByRole("heading",{level:1})).toContainText("Ты артист?");
     await expect(page.locator(".brief-list")).toHaveCount(0);

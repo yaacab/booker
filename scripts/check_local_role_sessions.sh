@@ -2,6 +2,15 @@
 # One-shot local-only proof. Does not launch a persistent service or expose LAN.
 set -euo pipefail
 umask 077
+# Deliberate obsolete settings only in a freshly retired isolated proof. No
+# gateway exists to enable. Ordinary proof remains the default.
+legacy_flag=0
+case "${1:-}" in
+  "") ;;
+  --retirement-misconfig) legacy_flag=1 ;;
+  *) echo 'Unknown proof option.'; exit 1 ;;
+esac
+[[ $# -le 1 ]] || { echo 'Unexpected proof arguments.'; exit 1; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 for source in "$root" "$root/apps/api" "$root/apps/web"; do
   for dotenv in .env .env.local .env.test .env.test.local .env.development .env.development.local .env.production .env.production.local; do
@@ -27,7 +36,7 @@ cd "$root/apps/web"
 if flock -w 300 /tmp/booker-dec26-ux-ci.lock env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 \
   NEXT_TELEMETRY_DISABLED=1 BOOKER_RUNTIME_ENV=test BOOKER_ALLOW_DEMO_SEED=1 \
   BOOKER_PAYMENT_PROVIDER=stub BOOKER_EMAIL_PROVIDER=disabled BOOKER_SMS_PROVIDER=disabled BOOKER_PUSH_PROVIDER=disabled \
-  BOOKER_DEMO_GATEWAY=0 NEXT_PUBLIC_DEMO_CABINETS=0 BOOKER_EVENT_BUILD_PREVIEW_ENABLED=0 \
+  BOOKER_DEMO_GATEWAY="$legacy_flag" NEXT_PUBLIC_DEMO_CABINETS="$legacy_flag" BOOKER_RETIRED_GATEWAY_MISCONFIG_PROOF="$legacy_flag" BOOKER_EVENT_BUILD_PREVIEW_ENABLED=0 \
   NEXT_PUBLIC_BOOKER_EVENT_BUILD_PREVIEW_ENABLED=0 BOOKER_LOCAL_ROLE_SESSION_PROOF=1 \
   BOOKER_ROLE_SESSION_PROOF_DIR="$scratch" BOOKER_API_URL=http://127.0.0.1:48956 \
   NEXT_PUBLIC_API_URL=http://127.0.0.1:48956 BOOKER_INTERNAL_API_URL=http://127.0.0.1:48956 \
@@ -37,7 +46,7 @@ if flock -w 300 /tmp/booker-dec26-ux-ci.lock env -i HOME="$HOME" PATH="$PATH" LA
   PYTHONPATH="$root/apps/api" E2E_REQUIRE_API=1 node_modules/.bin/playwright test \
   --config=playwright.local-role-sessions.config.ts --output="$scratch/results" --reporter=line \
   >"$scratch/private-run.log" 2>&1; then
-  echo 'PASS: 2 browser scenarios (three separate ordinary role sessions reopened; legacy demo gateway default off); private state removed.'
+  echo 'PASS: 3 browser scenarios (three ordinary role sessions restored despite stale demo keys; staff MFA, public catalogue, retired gateway); private state removed.'
 else
   # Raw errors may include fixture values; never print them to terminal/chat.
   echo 'FAIL: local session proof did not complete; private scratch removed.'

@@ -29,7 +29,7 @@ test("normal local login once per role, separate private saved contexts and reus
  const contexts: Awaited<ReturnType<typeof browser.newContext>>[]=[];
  const fingerprints=new Set<string>();
  const seen=new Set<string>();
- let ordinaryLogins=0,unexpectedWrites=0;
+ let ordinaryLogins=0,unexpectedWrites=0,legacyCalls=0;
 
  async function isolatedContext(storageState?:string){
    const context=await browser.newContext({baseURL,storageState,viewport:{width:390,height:844},serviceWorkers:"block",
@@ -37,7 +37,10 @@ test("normal local login once per role, separate private saved contexts and reus
    contexts.push(context);
    await context.route(url=>url.protocol==="http:"||url.protocol==="https:",async route=>{
      const u=new URL(route.request().url()),method=route.request().method();
-     if(u.origin===new URL(baseURL!).origin)return route.continue();
+     if(u.origin===new URL(baseURL!).origin){
+       if(u.pathname.startsWith("/development-api/")||u.pathname==="/dev/session"){legacyCalls++;return route.abort();}
+       return route.continue();
+     }
      if(u.origin!==new URL(API_BASE).origin)return route.abort();
      if(method==="POST"&&u.pathname==="/auth/login"){ordinaryLogins++;return route.continue();}
      if(method==="POST"&&u.pathname==="/analytics/events")return route.fulfill({status:204,headers:{"access-control-allow-origin":new URL(baseURL!).origin}});
@@ -79,8 +82,20 @@ test("normal local login once per role, separate private saved contexts and reus
      await context.close();
      const prior=ordinaryLogins;
      const resumed=await isolatedContext(file);
+     // Stale storage from the retired gateway cannot select API, org or admin.
+     await resumed.addInitScript(()=>{
+       sessionStorage.setItem("booker.demo.token","stale-demo-marker");
+       sessionStorage.setItem("booker.demo.org","stale-org-marker");
+       sessionStorage.setItem("booker.demo.admin","1");
+     });
      const page2=await resumed.newPage();
+     const appMe=page2.waitForRequest(r=>r.url()===API_BASE+"/me");
      await page2.goto(fixture.route);
+     const actualAppHeaders=await (await appMe).allHeaders();
+     const usesOrdinary=await page2.evaluate(({authorization,org})=>authorization===`Bearer ${localStorage.getItem("booker.token")}`&&org===localStorage.getItem("booker.org"),{authorization:actualAppHeaders.authorization,org:actualAppHeaders["x-booker-org"]});
+     expect(usesOrdinary).toBe(true);
+     await expect(page2.locator('a[href="/admin"]')).toHaveCount(0);
+     await expect(page2.locator('.demo-session-banner')).toHaveCount(0);
      await expect(page2).toHaveURL(new RegExp(fixture.route+"$"));
      await expect(page2.getByRole("button",{name:"Выйти",exact:true})).toBeVisible();
      // Same server-backed account after restart, not merely a visible cached button.
@@ -102,8 +117,34 @@ test("normal local login once per role, separate private saved contexts and reus
    expect(fingerprints.size).toBe(3);
    expect(ordinaryLogins).toBe(3);
    expect(unexpectedWrites).toBe(0);
+   expect(legacyCalls).toBe(0);
  }finally{
    for(const context of contexts)await context.close().catch(()=>{});
    fs.rmSync(stateDir,{recursive:true,force:true});
  }
+});
+
+
+test("public catalogue uses ordinary fixture; staff login still requires MFA",async({page,request})=>{
+ if(!fixturePassword)throw new Error("Missing synthetic fixture password");
+ const adminWithoutFactor=await request.post(API_BASE+"/auth/login",{data:{email:"admin@booker.test",password:fixturePassword}});
+ expect(adminWithoutFactor.status()).toBe(401);
+ const denial=await adminWithoutFactor.json();
+ expect(denial.detail).toBe("Нужен код второго фактора");
+ expect(Boolean(denial.token)).toBe(false);
+ const catalogue=await request.get(API_BASE+"/catalog/search-page?kind=artist&limit=24");
+ expect(catalogue.ok()).toBe(true);
+ const {items}=await catalogue.json();
+ expect(items.length).toBeGreaterThan(0);
+ await page.addInitScript(()=>{
+   sessionStorage.setItem("booker.demo.token","stale-demo-marker");
+   sessionStorage.setItem("booker.demo.org","stale-org-marker");
+   sessionStorage.setItem("booker.demo.admin","1");
+ });
+ await page.goto("/search?kind=artist");
+ const main=page.locator("main.catalog-reference");
+ await expect(main.locator(".catalog-result")).toHaveCount(items.length);
+ await expect(main.locator(".catalog-query-summary")).toContainText("Москва");
+ await expect(page.locator('a[href="/admin"]')).toHaveCount(0);
+ await expect(page.locator('a[href="/dev/cabinets"]')).toHaveCount(0);
 });
