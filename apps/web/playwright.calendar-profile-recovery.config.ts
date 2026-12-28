@@ -20,6 +20,7 @@ export default defineConfig(isolated, {
     "control-room-hierarchy.spec.ts",
     "control-room-viewer-boundary.spec.ts",
     "deal-room-clarity.spec.ts",
+    "deal-room-read-retry.spec.ts",
     "deal-room-version-read-review.spec.ts",
     "promo-share-owner.spec.ts",
     "dashboard-primary-details.spec.ts",

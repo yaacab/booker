@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import { DealRoomSummary } from "@/components/deal-room/DealRoomSummary";
 import { DealReviewPanel, type DealReviewsState } from "@/components/deal-room/DealReviewPanel";
 import { HoldCountdown } from "@/components/HoldCountdown";
-import { api, getActiveOrg, getToken, trackClientEvent } from "@/lib/api";
+import { api, ApiError, getActiveOrg, getToken, trackClientEvent } from "@/lib/api";
 import { orgKindToDealRoomAccentKind } from "@/lib/dealRoomAccents";
 import { money, formatWhen } from "@/lib/format";
 import { nextAction, STAGE_ORDER, STATUS_LABEL } from "@/lib/status";
@@ -103,6 +103,10 @@ export default function DealPage() {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("summary");
   const [room, setRoom] = useState<Room | null>(null);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [readPending, setReadPending] = useState(false);
+  const readInFlight = useRef(false);
+  const readGeneration = useRef(0);
   const [message, setMessage] = useState("");
   const [disputeCategory, setDisputeCategory] = useState("no_show");
   const [quoteOpen, setQuoteOpen] = useState(false);
@@ -115,11 +119,22 @@ export default function DealPage() {
   const messageSending = useRef(false);
 
   async function load() {
+    const generation = ++readGeneration.current;
+    setReadPending(true);
+    readInFlight.current = true;
     try {
-      setRoom(await api<Room>(`/deal-room/${params.id}`));
+      const next = await api<Room>(`/deal-room/${params.id}`);
+      if (generation !== readGeneration.current) return;
+      setRoom(next);
+      setReadError(null);
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Нет доступа");
+      if (generation === readGeneration.current) setReadError({ message: err instanceof Error ? err.message : "Нет доступа", retryable: err instanceof ApiError ? err.status >= 500 : err instanceof TypeError });
+    } finally {
+      if (generation === readGeneration.current) {
+        readInFlight.current = false;
+        setReadPending(false);
+      }
     }
   }
 
@@ -175,11 +190,18 @@ export default function DealPage() {
     }
   }
 
+  const readRecovery = readError ? <>
+    <p role="alert" style={{ color: "var(--danger)" }}>{readError.message}</p>
+    {readError.retryable ? <button type="button" className="secondary" disabled={readPending || busy} onClick={() => {
+      if (!readInFlight.current && !busy) void load();
+    }}>{readPending ? "Загружаем сделку…" : "Повторить загрузку сделки"}</button> : null}
+  </> : null;
+
   if (!room) {
     return (
       <main>
         <h1>Deal Room</h1>
-        {error ? <p>{error}</p> : <div className="skeleton" style={{ minHeight: 220 }} />}
+        {readRecovery || <div className="skeleton" style={{ minHeight: 220 }} role="status" aria-label="Загрузка сделки" />}
       </main>
     );
   }
@@ -329,6 +351,7 @@ export default function DealPage() {
       <ol className="deal-progress" aria-label="Этапы сделки" tabIndex={0} onFocus={(event) => revealFocusedProgress(event.currentTarget)}>
         {journal.map((row, index) => <li key={row.s} className={row.cls} aria-current={row.cls === "now" ? "step" : undefined}><span className="deal-progress-dot" aria-hidden="true">{row.cls === "done" ? "✓" : index + 1}</span><strong>{row.result}</strong><small>{row.state}</small></li>)}
       </ol>
+      {readRecovery}
       {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
       {notice ? (
         <p className="timeline" role="status">
