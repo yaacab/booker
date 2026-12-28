@@ -6,7 +6,7 @@ const SUBMIT_KEY = "booker.eventStudioSubmitKey";
 type Requirement = { id: string; category_code: string; qty: number };
 type Requested = { id: string; resource_type: string; resource_id: string; requirement_id: string; status: string };
 
-async function checkNormalCreation({ page, request }: { page: Page; request: APIRequestContext }) {
+async function checkNormalCreation({ page, request }: { page: Page; request: APIRequestContext }, retiredMarker = false) {
   expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
   expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
   expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
@@ -53,6 +53,20 @@ async function checkNormalCreation({ page, request }: { page: Page; request: API
     key, JSON.stringify({ draft, savedAt: new Date().toISOString() }),
   ), { key: DRAFT_KEY, draft });
 
+  const oldMap = "old-map-draft-bytes";
+  const oldClassic = "old-classic-draft-bytes";
+  if (retiredMarker) await page.evaluate(({key, oldMap, oldClassic}) => {
+    sessionStorage.setItem("booker.demo.token", "retired-marker");
+    sessionStorage.setItem("booker.demo.org", "retired-org");
+    sessionStorage.setItem("booker.demo.admin", "1");
+    sessionStorage.setItem(key, oldMap);
+    sessionStorage.setItem("booker.eventDraft", oldClassic);
+  }, {key:DRAFT_KEY,oldMap,oldClassic});
+  async function checkOldAliasesRetired() {
+    const result = await page.evaluate(key=>({map:sessionStorage.getItem(key),classic:sessionStorage.getItem("booker.eventDraft"),
+      obsolete:["token","org","admin"].map(suffix=>sessionStorage.getItem(`booker.demo.${suffix}`))}),DRAFT_KEY);
+    expect(result).toEqual({map:oldMap,classic:oldClassic,obsolete:[null,null,null]});
+  }
   const posts: { path: string; key?: string; body: Record<string, unknown> }[] = [];
   page.on("request", req => {
     const url = new URL(req.url());
@@ -63,6 +77,7 @@ async function checkNormalCreation({ page, request }: { page: Page; request: API
   });
   await page.goto("/events/new?event_studio_map_v1=1&m04=0#review");
   await expect(page.getByLabel("Название события")).toHaveValue(draft.title, { timeout: 15_000 });
+  if (retiredMarker) await checkOldAliasesRetired();
   await expect(page.getByRole("button", { name: new RegExp(`Артист:.*${artist!.name}.*изменить`) })).toBeVisible({ timeout: 15_000 });
   if (venue) {
     await expect(page.getByRole("button", { name: `Площадка: ${venue.name} — изменить` })).toBeVisible();
@@ -136,10 +151,23 @@ async function checkNormalCreation({ page, request }: { page: Page; request: API
   await expect(page).toHaveURL(new RegExp(`/events/${created.id}$`));
   await checkStored();
   expect(posts.map(p => p.path)).toEqual(exactPaths);
+  if (retiredMarker) {
+    // New ordinary submission proof must not be reclassified as old metadata.
+    await checkOldAliasesRetired();
+    await page.goto("/events/new");
+    await expect(page.locator(".m4-core-t")).toHaveText("Новое событие");
+    await expect(page.getByRole("heading", {name:"Проверьте предыдущую отправку"})).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(".m4-core-t")).toHaveText("Новое событие");
+    await checkOldAliasesRetired();
+    await checkStored();
+    expect(posts.map(p => p.path)).toEqual(exactPaths);
+  }
 }
 
-test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", checkNormalCreation);
+test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", ({page,request}) => checkNormalCreation({page,request}));
+test("retired marker alone permits real ordinary create, then new draft without duplicate", ({page,request}) => checkNormalCreation({page,request}, true));
 test.describe("mobile 390×844 viewport", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", checkNormalCreation);
+  test("first keyed Studio creation sends exactly the selected real requests and completes without duplicates", ({page,request}) => checkNormalCreation({page,request}));
 });

@@ -7,7 +7,7 @@ import { categoryLabel } from "@/lib/copy";
 import { CityField } from "@/components/CityField";
 import EventStudioShell from "@/components/event-studio/EventStudioShell";
 import LegacySubmissionReview from "@/components/event-studio/LegacySubmissionReview";
-import { legacySubmissionNeedsReview } from "@/components/event-studio/adapter";
+import { legacySubmissionNeedsReview, prepareOrdinaryDraftSession } from "@/components/event-studio/adapter";
 import { isEventStudioMapV1 } from "@/lib/features";
 import { moscowToday } from "@/lib/format";
 import { loginHref } from "@/lib/next";
@@ -80,7 +80,7 @@ export default function NewEventPage() {
   }, [searchParams]);
 
   useEffect(() => {
-    if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
+    if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (raw) {
@@ -190,7 +190,7 @@ export default function NewEventPage() {
   }
 
   async function submit() {
-    if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
+    if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
     if (!getToken()) {
       router.push(loginHref("/events/new"));
       return;
@@ -213,7 +213,7 @@ export default function NewEventPage() {
       if (!unknown.venue && draft.venue !== "unknown") {
         requirements.push({ category_code: "venue", qty: 1 });
       }
-      if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
+      if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
       await api("/events", {
         method: "POST",
         body: JSON.stringify({

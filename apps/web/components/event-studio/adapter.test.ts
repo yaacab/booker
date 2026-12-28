@@ -5,6 +5,7 @@ import {
   clearSubmitIdempotency,
   clearStoredDraft,
   legacySubmissionNeedsReview,
+  prepareOrdinaryDraftSession,
   getOrCreateSubmitIdempotencyKey,
   isDraftVersionConflict,
   mapCatalogTalent,
@@ -469,6 +470,8 @@ test("ambiguous old submission markers block before cached return or network; or
    session.set(`${key}:${suffix}`,"legacy-marker");
    assert.equal(legacySubmissionNeedsReview(),true);
    const snapshot=JSON.stringify([...session]);
+   assert.equal(prepareOrdinaryDraftSession(),false);
+   assert.equal(JSON.stringify([...session]),snapshot);
    await assert.rejects(submitEventStudioDraft(baseDraft,[],"legacy-key"),/Проверьте свои события/);
    assert.equal(JSON.stringify([...session]),snapshot);assert.equal(network,0);
    session.delete(`${key}:${suffix}`);
@@ -477,5 +480,24 @@ test("ambiguous old submission markers block before cached return or network; or
   assert.equal(legacySubmissionNeedsReview(),false);
   const outcome=await submitEventStudioDraft(baseDraft,[],"legacy-key");
   assert.equal(outcome.eventId,"ordinary-event");assert.equal(network,0);
+ } finally {for(const [k,v] of Object.entries(previous)){if(v===undefined)delete (globalThis as Record<string,unknown>)[k];else Reflect.set(globalThis,k,v);}}
+});
+
+
+test("unambiguous dead aliases retire before ordinary metadata is created, preserving old drafts and real auth", () => {
+ const local=new Map<string,string>([["booker.token","ordinary-marker"],["booker.org","real-org"],["booker.admin","0"]]);
+ const session=new Map<string,string>([["booker.demo.token","stale-marker"],["booker.demo.org","old-org"],["booker.demo.admin","1"],
+ ["booker.eventStudioMapDraft","old-map-bytes"],["booker.eventDraft","old-classic-bytes"],["booker.eventStudioSubmitKey","old-bare-key"]]);
+ const storage=(m:Map<string,string>)=>({getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>m.set(k,v),removeItem:(k:string)=>m.delete(k)}) as Storage;
+ const previous={window:globalThis.window,localStorage:globalThis.localStorage,sessionStorage:globalThis.sessionStorage};
+ Object.assign(globalThis,{window:globalThis,localStorage:storage(local),sessionStorage:storage(session)});
+ try {
+  const real=JSON.stringify([...local]);
+  assert.equal(prepareOrdinaryDraftSession(),true);
+  assert.deepEqual([...session],[["booker.eventStudioMapDraft","old-map-bytes"],["booker.eventDraft","old-classic-bytes"],["booker.eventStudioSubmitKey","old-bare-key"]]);
+  session.set("booker.eventStudioSubmitKey:complete","new-ordinary-proof");
+  assert.equal(legacySubmissionNeedsReview(),false);assert.equal(prepareOrdinaryDraftSession(),true);
+  assert.equal(session.get("booker.eventStudioSubmitKey:complete"),"new-ordinary-proof");
+  assert.equal(JSON.stringify([...local]),real);
  } finally {for(const [k,v] of Object.entries(previous)){if(v===undefined)delete (globalThis as Record<string,unknown>)[k];else Reflect.set(globalThis,k,v);}}
 });

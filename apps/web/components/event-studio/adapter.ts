@@ -29,6 +29,23 @@ export function legacySubmissionNeedsReview(): boolean {
   }
 }
 
+// These three aliases are dead after gateway retirement. Leaving an
+// unambiguous old marker behind would misclassify the next real submission.
+// Never alter old drafts or any submit metadata, and never retire aliases
+// when there is an ambiguous earlier submission to review.
+export function prepareOrdinaryDraftSession(): boolean {
+  if (typeof window === "undefined") return true;
+  if (legacySubmissionNeedsReview()) return false;
+  try {
+    if (sessionStorage.getItem("booker.demo.token")) {
+      sessionStorage.removeItem("booker.demo.org");
+      sessionStorage.removeItem("booker.demo.admin");
+      sessionStorage.removeItem("booker.demo.token");
+    }
+    return true;
+  } catch { return false; }
+}
+
 type CatalogItem = {
   media_url?: string;
   cover_photo?: { url?: string };
@@ -310,7 +327,7 @@ export async function submitEventStudioDraft(
   talents: TalentItem[],
   idempotencyKey: string,
 ): Promise<SubmitOutcome> {
-  if (legacySubmissionNeedsReview()) throw new Error(LEGACY_SUBMISSION_REVIEW_MESSAGE);
+  if (!prepareOrdinaryDraftSession()) throw new Error(LEGACY_SUBMISSION_REVIEW_MESSAGE);
   let pending = readPendingCreate();
   if (pending && (pending.key !== idempotencyKey || stableDraft(pending.draft) !== stableDraft(draft))) {
     throw new Error("Предыдущая попытка создания события ещё не подтверждена. Восстановите исходный черновик или проверьте свои события.");
@@ -338,7 +355,7 @@ export async function submitEventStudioDraft(
   const workspaceId = me.active_organization_id ?? null;
 
   // Re-check storage after awaited reads; another submit may have persisted a pending operation.
-  if (legacySubmissionNeedsReview()) throw new Error(LEGACY_SUBMISSION_REVIEW_MESSAGE);
+  if (!prepareOrdinaryDraftSession()) throw new Error(LEGACY_SUBMISSION_REVIEW_MESSAGE);
   pending = readPendingCreate();
   if (pending && (pending.key !== idempotencyKey || pending.actorId !== me.id ||
       pending.orgId !== org.id || pending.workspaceId !== workspaceId ||

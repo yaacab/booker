@@ -17,6 +17,7 @@ import {
   isDraftVersionConflict,
   loadCatalog,
   legacySubmissionNeedsReview,
+  prepareOrdinaryDraftSession,
   loadStoredDraft,
   mapCatalogTalent,
   mapCatalogVenue,
@@ -55,7 +56,7 @@ export default function EventStudioShell() {
   const completedRef = useRef(false);
 
   useEffect(() => {
-    if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
+    if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
     const stored = loadStoredDraft();
     const pendingDraft = pendingCreateDraft();
     const cached = peekSubmitOutcome(getOrCreateSubmitIdempotencyKey());
@@ -160,7 +161,7 @@ export default function EventStudioShell() {
 
   async function handleContinue() {
     if (submitLockRef.current || partialEventId || completedRef.current) return;
-    if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
+    if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
     try { saveStoredDraft(draft); } catch { setSubmitError("Не удалось сохранить черновик. Проверьте доступ к хранилищу браузера."); return; }
     if (!getToken()) {
       router.push(loginHref("/events/new?event_studio_map_v1=1"));

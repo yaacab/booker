@@ -54,7 +54,7 @@ for(const mode of ["no-preference","reduce"] as const){
    await page.reload();await expect(page.locator(".m4-core-t")).toHaveText("Свадьба");await expect(time).toHaveValue("18:00");
    await expect(page.locator(".m4-send")).toBeVisible();await page.locator(".m4-send").click();
    await expect(page).toHaveURL(url=>url.pathname==="/login"&&url.searchParams.get("next")==="/events/new?event_studio_map_v1=1");
-   const after=await stores(page);expect(after.session[MAP]).toBe(oldMap);expect(after.session[CLASSIC]).toBe(oldClassic);
+   const after=await stores(page);expect(after.session[MAP]).toBe(oldMap);expect(after.session[CLASSIC]).toBe(oldClassic);expect(after.session["booker.demo.token"]).toBeUndefined();
    expect(JSON.parse(after.local[MAP]!).draft.startsAt).toBe("18:00");expect(writes()).toBe(0);
   }finally{await context.close();}
  });
@@ -69,7 +69,7 @@ test("classic wizard reads, edits and reloads only ordinary local draft; no reco
    const what=page.getByPlaceholder("Например, выпускной или презентация");await expect(what).toHaveValue(existing?"Обычный черновик":"");
    await what.fill("Обычная правка");await expect.poll(async()=>JSON.parse((await stores(page)).local[CLASSIC]||"{}").draft?.what).toBe("Обычная правка");
    await page.reload();await expect(what).toHaveValue("Обычная правка");
-   const after=await stores(page);expect(after.session[CLASSIC]).toBe(oldClassic);expect(after.session[MAP]).toBe(oldMap);expect(writes()).toBe(0);
+   const after=await stores(page);expect(after.session[CLASSIC]).toBe(oldClassic);expect(after.session[MAP]).toBe(oldMap);expect(after.session["booker.demo.token"]).toBeUndefined();expect(writes()).toBe(0);
   }finally{await context.close();}
  }
 });
