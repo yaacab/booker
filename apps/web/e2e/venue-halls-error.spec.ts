@@ -94,3 +94,21 @@ test("venue viewer sees failures, then truthful empty states without write contr
   await expect(panel.getByRole("button", { name: "Добавить тариф" })).toHaveCount(0);
   expect(mock.mutations()).toBe(0);
 });
+
+for (const [role, width] of [["owner", 320], ["viewer", 1440]] as const) {
+  test(`venue no-hall review ${role}, ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const mock = await mockVenue(page, role, true);
+    mock.recoverHalls();
+    mock.recoverTariffs();
+    await page.goto("/cabinet/venue/halls");
+    const panel = page.getByRole("region", { name: "Залы площадки" });
+    await expect(panel.getByText(role === "owner" ? "Пока нет залов — добавьте первый ниже." : "Залы ещё не заведены.", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(panel.getByText("Тарифов пока нет.")).toBeVisible();
+    if (role === "owner") await expect(panel.getByRole("button", { name: "Добавить зал" })).toBeEnabled();
+    else await expect(panel.getByRole("button", { name: "Добавить зал" })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.screenshot({ path: info.outputPath(`${role}-${width}-no-halls.png`), fullPage: true });
+    expect(mock.mutations()).toBe(0);
+  });
+}
