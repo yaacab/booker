@@ -21,7 +21,7 @@ test("artist profile shows organization deal count truthfully, including absent 
       const reply = (json: unknown) => route.fulfill({ status: 200, headers, json });
       if (url.pathname === profilePath) return reply({
         id, name: "Демо-артист", city: "Москва", category: "dj", verified: true,
-        facts: { note: "Синтетический профиль", reviews: 0, response: "в пилоте обычно за пару часов", ...facts },
+        facts: { note: "Синтетический профиль", reviews: 0, ...facts },
         slots: [], tariffs: [],
       });
       if (url.pathname.endsWith("/reviews")) return reply({ items: [], reputation: { review_count: 0, show_rating: false } });
@@ -48,7 +48,7 @@ test("artist profile shows organization deal count truthfully, including absent 
         await expect.soft(dealFact.locator("dt")).toHaveText("Сделок организации на платформе", { timeout: 600 });
         await expect.soft(dealFact.locator("dd")).toHaveText(expected, { timeout: 600 });
         await expect.soft(strip.locator(".profile-fact-response dt")).toHaveText("Ориентир ответа", { timeout: 600 });
-        await expect(strip.locator(".profile-fact-response dd")).toHaveText("в пилоте обычно за пару часов");
+        await expect(strip.locator(".profile-fact-response dd")).toHaveText("Пока нет данных");
         await expect(main.getByRole("link", { name: "Перейти к заявке" })).toHaveAttribute("href", "#profile-booking");
         await expect(main.getByRole("link", { name: "Поделиться" })).toHaveAttribute("href", `${profilePath}/share`);
         const measure = await strip.evaluate(el => ({

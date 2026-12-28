@@ -2207,7 +2207,6 @@ def get_artist(
         "rider": rider,
         "facts": {
             "deals": _supplier_deals_count(db, artist.organization_id),
-            "response": "в пилоте обычно за пару часов",
             **_reputation_facts(db, artist.organization_id),
         },
         "tariffs": [

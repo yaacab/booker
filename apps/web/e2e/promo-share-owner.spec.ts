@@ -17,7 +17,7 @@ for (const kind of ["artist", "venue"] as const) {
         let qrFailed = width===390 || width===1440, profileFailed = false, writes = 0, profileReads = 0;
         const qrUrls: string[] = [];
         const preview = { name, city: "Москва", verified: true, capacity: 120, media_url: null,
-          facts: kind === "artist" ? { note: "Условия и детали события согласуются в заявке.", deals: 3, response: "в пилоте обычно за пару часов" } : { note: "Детали и доступность уточняются в заявке." } };
+          facts: kind === "artist" ? { note: "Условия и детали события согласуются в заявке.", deals: 3 } : { note: "Детали и доступность уточняются в заявке." } };
         await context.addInitScript(() => {
           const state = { text: "", fail: false };
           (window as typeof window & { syntheticClipboard: typeof state }).syntheticClipboard = state;
@@ -52,6 +52,7 @@ for (const kind of ["artist", "venue"] as const) {
         const input = main.getByLabel("Ссылка на профиль");
         const qr = card.getByRole("img", { name: "QR-код публичного профиля" });
         await expect(card.getByRole("heading", {name})).toBeVisible();
+        expect(await card.getByText("Время ответа").count()).toBe(0);
         const expectedUrl = (medium: string) => `https://bukergo.ru${profilePath}?${new URLSearchParams({utm_source:"booker_share",utm_medium:medium,utm_campaign:`${kind}_profile`,hall:"fixture-hall",tariff:"fixture-tariff"}).toString()}`;
         if(qrFailed){
           await expect(card.getByText("QR-код не загрузился. Воспользуйтесь ссылкой.")).toBeVisible();

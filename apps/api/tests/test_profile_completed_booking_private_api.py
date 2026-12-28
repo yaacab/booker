@@ -73,7 +73,6 @@ def test_private_profile_completed_count_is_exact_and_public_projection_unchange
                 (2, 1, 0),
                 {
                     "deals": 9,
-                    "response": "в пилоте обычно за пару часов",
                     "reviews": 0,
                     "show_rating": False,
                     "note": "После десяти отзывов покажем среднюю оценку. Пока — только факты.",
@@ -96,6 +95,10 @@ def test_private_profile_completed_count_is_exact_and_public_projection_unchange
             assert count == 0
             public = guest.json()
             assert public["facts"] == legacy_facts
+            if prefix == "artists":
+                # Until a consented, sufficiently sampled, forward-only statistic exists,
+                # the public API must not make up a response-time claim.
+                assert "response" not in public["facts"]
             assert "authorization" in guest.headers["vary"].lower()
             for nonwriter in (users["viewer"], users["outsider"], platform_admin):
                 response, count = read(path, nonwriter, scoped=org)
