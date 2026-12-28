@@ -6,6 +6,7 @@ export default defineConfig(isolated, {
   testMatch: [
     "artist-calendar-read-error.spec.ts",
     "performer-first-visit.spec.ts",
+    "artist-calendar-state-review.spec.ts",
     "favorites-list-read-error.spec.ts",
     "venue-profile-read-error.spec.ts",
     "venue-calendar-read-error.spec.ts",
