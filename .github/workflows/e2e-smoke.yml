@@ -151,6 +151,17 @@ jobs:
             mkdir "$BOOKER_UPLOAD_DIR"
             npx playwright test --config=playwright.calendar-profile-recovery.config.ts "e2e/$spec.spec.ts" --reporter=line
           done
+      - name: Verify legacy demo gateway remains default-off
+        working-directory: apps/web
+        run: |
+          umask 077
+          dir=$(mktemp -d /tmp/booker-extended-smoke-XXXXXX)
+          trap 'rm -rf -- "$dir"' EXIT
+          export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
+          export BOOKER_UPLOAD_DIR="$dir/uploads"
+          export BOOKER_E2E_TOKEN_CACHE="${dir}/unused-cache.json"
+          mkdir "$BOOKER_UPLOAD_DIR"
+          npx playwright test --config=playwright.demo-gateway-default-off.config.ts --reporter=line
       - name: Verify default-off preview and ordinary M04
         working-directory: apps/web
         run: |
