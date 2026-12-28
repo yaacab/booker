@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
@@ -2752,6 +2753,9 @@ def post_request_message(
 
 @router.get("/messages/inbox")
 def messages_inbox(
+    request: HttpRequest,
+    response: Response,
+    request_id: str | None = None,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
     x_booker_org: str | None = Header(default=None, alias="X-Booker-Org"),
@@ -2759,23 +2763,57 @@ def messages_inbox(
     """Message hub: deal-room threads the user can access (§19 / W4-MSG-HUB)."""
     from booker_api.models import TeamMember
 
+    private_headers = (
+        {"Cache-Control": "private, no-store", "Vary": "Authorization, X-Booker-Org"}
+        if request_id is not None else None
+    )
+    if private_headers:
+        response.headers.update(private_headers)
     org_ids = [
         m.organization_id
         for m in db.query(TeamMember).filter(TeamMember.user_id == user.id).all()
     ]
     active_org_id = (x_booker_org or "").strip() or None
     if active_org_id and active_org_id not in org_ids:
-        raise HTTPException(403, "Нет доступа к выбранной организации")
+        raise HTTPException(403, "Нет доступа к выбранной организации", headers=private_headers)
     if not org_ids:
         return {"items": []}
-    convs = db.query(Conversation).all()
+    query = db.query(Conversation)
+    if request_id is not None:
+        if (
+            len(request.query_params.getlist("request_id")) != 1
+            or re.fullmatch(r"[A-Za-z0-9_-]{1,36}", request_id) is None
+        ):
+            return {"items": []}
+        scoped_orgs = [active_org_id] if active_org_id else org_ids
+        # Keep historical participant snapshots and the existing booking fallback.
+        # Exact lookup must filter before the default recent-activity limit.
+        legacy_bookings = (
+            select(Booking.id)
+            .join(Offer, Booking.offer_id == Offer.id)
+            .where(Offer.request_id == request_id)
+        )
+        query = query.filter(
+            or_(
+                Conversation.request_id == request_id,
+                and_(
+                    Conversation.request_id.is_(None),
+                    Conversation.booking_id.in_(legacy_bookings),
+                ),
+            ),
+            or_(
+                Conversation.customer_org_id.in_(scoped_orgs),
+                Conversation.supplier_org_id.in_(scoped_orgs),
+            ),
+        )
+    convs = query.all()
 
     items: list[dict] = []
     activity_order: dict[str, tuple[float, str]] = {}
     for conv in convs:
         booking = db.get(Booking, conv.booking_id) if conv.booking_id else None
         req = _conversation_request(db, conv)
-        if not req:
+        if not req or (request_id is not None and req.id != request_id):
             continue
         cust_org, sup_org = conv.customer_org_id, conv.supplier_org_id
         if not cust_org or not sup_org:
@@ -2788,7 +2826,7 @@ def messages_inbox(
         elif not participant_orgs:
             continue
         elif len(participant_orgs) > 1:
-            raise HTTPException(409, "Выберите действующую организацию")
+            raise HTTPException(409, "Выберите действующую организацию", headers=private_headers)
         else:
             viewer_org_id = participant_orgs[0]
         viewer_side = "customer" if viewer_org_id == cust_org else "supplier"
@@ -2863,6 +2901,9 @@ def messages_inbox(
             }
         )
 
+    if request_id is not None:
+        # Corrupt historical associations must not choose an arbitrary thread.
+        return {"items": items if len(items) == 1 else []}
     items.sort(key=lambda row: activity_order[row["conversation_id"]], reverse=True)
     return {"items": items[:50]}
 
