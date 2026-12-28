@@ -13,6 +13,7 @@ import { FavoriteToggle } from "@/components/FavoriteToggle";
 import { PromoAttributionBeacon } from "@/components/promo/PromoAttributionBeacon";
 import { SlotList } from "@/components/SlotList";
 import { ProfileMedia } from "@/components/ProfileMedia";
+import galleryStyles from "./VenueProfileGallery.module.css";
 import { OrgReviewsBlock } from "@/components/profile/OrgReviewsBlock";
 import { HandoffArrival } from "@/components/scene/HandoffArrival";
 
@@ -56,6 +57,22 @@ type Venue = {
 type HallItem = { id: string; name: string; capacity: number };
 type EventOption = { id: string; title: string; event_date: string; city?: string };
 type Requirement = { id?: string; category_code: string };
+
+function VenueGalleryPhoto({ src, name }: { src: string; name: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const allowed = src.startsWith("https://") || (src.startsWith("/") && !src.startsWith("//"));
+  return (
+    <div className={galleryStyles.frame}>
+      {allowed && src !== failedSrc ? (
+        <img src={src} alt={name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedSrc(src)} />
+      ) : (
+        <div className={galleryStyles.placeholder} role="img" aria-label={`${name}: Фотография временно недоступна`}>
+          <span aria-hidden="true">Фотография временно недоступна</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function VenueProfileClient({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
@@ -277,7 +294,7 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
       <div className="public-profile-layout">
         <aside className="public-profile-rail">
           <HandoffArrival channel="profile" id={data.id} className="bk-profile-cover"><ProfileMedia src={data.photos?.[0]?.url || data.media_url} name={data.name} /></HandoffArrival>
-          {data.photos && data.photos.length > 1 ? <div className="venue-photo-gallery">{data.photos.slice(1).map(photo => <img key={photo.url} src={photo.url} alt={data.name} loading="lazy" referrerPolicy="no-referrer" />)}</div> : null}
+          {data.photos && data.photos.length > 1 ? <div className={`venue-photo-gallery ${galleryStyles.gallery}`}>{data.photos.slice(1).map(photo => <VenueGalleryPhoto key={photo.url} src={photo.url} name={data.name} />)}</div> : null}
           <section className="profile-calendar-panel" aria-labelledby="venue-calendar-heading">
             <div className="profile-section-heading"><h2 id="venue-calendar-heading">Ближайшие даты</h2><span>МСК</span></div>
             {synthetic ? <p className="profile-calendar-notice">Календарь ориентировочный. Доступность уточнит оператор.</p> : null}
