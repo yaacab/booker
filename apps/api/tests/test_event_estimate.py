@@ -1,6 +1,23 @@
 """Scoped estimate evidence is not a sum of competing proposals."""
 
-from booker_api.models import Booking, Event, Offer, OfferVersion
+import pytest
+
+from booker_api.contract_ack import (
+    EFFECT,
+    LEGAL_PACK_VERSION,
+    TEMPLATE_VERSION,
+    body_hash,
+    render_contract,
+)
+from booker_api.models import (
+    Booking,
+    Contract,
+    ContractSignature,
+    Event,
+    Offer,
+    OfferAcknowledgement,
+    OfferVersion,
+)
 from tests.conftest import auth_header, contract_otps, register
 from tests.test_offers import ack_both, setup_negotiation
 
@@ -178,3 +195,78 @@ def test_event_estimate_confirmed_without_exact_contract_stays_unknown(client, S
         booking.status = "Dispute"
         db.commit()
     assert _get(client, ctx)[req_id]["estimate"] == _expected("unknown", amount)
+
+
+@pytest.mark.parametrize("role", ["viewer", None, "unknown", "platform_admin"])
+def test_event_estimate_ack_actor_snapshot_requires_writer(client, SessionLocal, role):
+    ctx = setup_negotiation(client)
+    req_id = ctx["request"]["id"]
+    amount = ctx["offer"]["version"]["total_rub"]
+    version_id = ctx["offer"]["version"]["quote_id"]
+    response = client.post(f"/offers/{ctx['offer']['id']}/ack",
+                           headers=auth_header(ctx["customer"]["token"]),
+                           json={"side": "customer", "quote_id": version_id})
+    assert response.status_code == 200
+    # Construct a historical/malformed fixture row on initial insertion; the
+    # append-only ORM and DB constraints never get disabled.
+    with SessionLocal() as db:
+        db.add(OfferAcknowledgement(
+            offer_version_id=version_id, side="supplier",
+            organization_id=ctx["artist_org"]["id"], actor_user_id=ctx["owner"]["user_id"],
+            actor_role_snapshot=role, attribution_status="attributed",
+        ))
+        db.get(OfferVersion, version_id).supplier_ack = True
+        db.get(Booking, ctx["booking_id"]).accepted_offer_version_id = version_id
+        db.commit()
+    assert _get(client, ctx)[req_id]["estimate"] == _expected("unknown", amount)
+
+
+@pytest.mark.parametrize("fault", ["tampered_body", "nonhex_hash", "wrong_hash", "uppercase_hash",
+                                    "viewer", None, "unknown", "platform_admin"])
+def test_event_estimate_confirmed_contract_body_integrity_and_signature_writer(client, SessionLocal, fault):
+    ctx = setup_negotiation(client)
+    req_id = ctx["request"]["id"]
+    amount = ctx["offer"]["version"]["total_rub"]
+    ack_both(client, ctx)
+    ch = auth_header(ctx["customer"]["token"])
+    assert client.post(f"/bookings/{ctx['booking_id']}/hold", headers=ch).status_code == 200
+    with SessionLocal() as db:
+        booking = db.get(Booking, ctx["booking_id"])
+        booking.status = "Confirmed"
+        version = db.get(OfferVersion, booking.accepted_offer_version_id)
+        original_body = render_contract(version)
+        original_hash = body_hash(original_body)
+        body, digest = original_body, original_hash
+        if fault == "tampered_body":
+            body += "\nИзменённый текст"
+        elif fault == "nonhex_hash":
+            digest = "g" * 64
+        elif fault == "wrong_hash":
+            digest = "a" * 64
+        elif fault == "uppercase_hash":
+            digest = original_hash.upper()
+        # Construct storage corruption on initial insertion; contract snapshot
+        # and attestation triggers remain active throughout the fixture.
+        stored = Contract(
+            booking_id=booking.id, offer_version_id=version.id, body=body,
+            body_sha256=digest, effect=EFFECT, legal_pack_version=LEGAL_PACK_VERSION,
+            template_key=TEMPLATE_VERSION, customer_signed=True, supplier_signed=True,
+        )
+        db.add(stored)
+        db.flush()
+        # Insert historical/malformed attestations with matching stored hash.
+        # The valid actual signing path is covered by the existing positive test.
+        for side, org, actor, role in (
+            ("customer", ctx["cust_org"]["id"], ctx["customer"]["user_id"], "owner"),
+            ("supplier", ctx["artist_org"]["id"], ctx["owner"]["user_id"], "owner"),
+        ):
+            if side == "customer" and fault in {"viewer", None, "unknown", "platform_admin"}:
+                role = fault
+            db.add(ContractSignature(
+                contract_id=stored.id, side=side, organization_id=org,
+                actor_user_id=actor, actor_role_snapshot=role,
+                offer_version_id=stored.offer_version_id, body_sha256=stored.body_sha256,
+                effect=stored.effect, attribution_status="attributed",
+            ))
+        db.commit()
+    assert _get(client, ctx)[req_id]["estimate"] == _expected("unknown", amount, amount)

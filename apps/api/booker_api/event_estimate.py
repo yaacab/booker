@@ -4,6 +4,7 @@ from typing import Literal, TypedDict
 
 from sqlalchemy.orm import Session
 
+from booker_api.contract_ack import body_hash
 from booker_api.models import (
     Booking,
     Contract,
@@ -32,6 +33,7 @@ _CONFIRMED = frozenset({"Confirmed", "InProgress", "Completed"})
 _PENDING = frozenset({"Negotiation", "DateHeld", "AwaitingContract", "AwaitingPayment"})
 _EFFECT = "technical_draft_acknowledgement"
 _MAX_SAFE_INTEGER = 2**53 - 1
+_WRITER_ROLES = frozenset({"owner", "admin", "manager"})
 
 
 def _evidence(
@@ -70,6 +72,7 @@ def _both_attributed(rows, customer: str, supplier: str) -> bool:
         if row.organization_id == expected.get(row.side)
         and row.actor_user_id
         and row.attribution_status == "attributed"
+        and row.actor_role_snapshot in _WRITER_ROLES
     }
     return set(matched) == set(expected) and len(set(matched.values())) == 2
 
@@ -134,7 +137,9 @@ def request_estimate_evidence(
     if (
         contract is None
         or contract.offer_version_id != accepted.id
-        or not contract.body_sha256
+        or not isinstance(contract.body, str)
+        or not contract.body
+        or body_hash(contract.body) != contract.body_sha256
         or contract.effect != _EFFECT
         or not _both_attributed(
             db.query(ContractSignature).filter_by(
