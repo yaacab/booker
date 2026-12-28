@@ -106,6 +106,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
           {canManage ? (
             <>
               <form
+                key={profile.id}
                 className="cabinet-inline-form"
                 style={{ marginTop: 12 }}
                 onSubmit={(e) => void onEvidence(e)}
@@ -134,7 +135,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                 <label>
                   Права
                   <select name="media_rights_status" defaultValue="" required>
-                    <option value="" disabled>Выберите подтверждённые права</option>
+                    <option value="" disabled>Выберите права</option>
                     <option value="owned">Собственные</option>
                     <option value="licensed">Лицензия</option>
                     <option value="official_permission">Официальное разрешение</option>
