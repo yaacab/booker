@@ -13,12 +13,13 @@ PATH = "/event-build/preview"
 
 @pytest.fixture
 def access(client, monkeypatch):
+    from booker_api import event_build_http_guard
     from booker_api.routers import event_build
 
     monkeypatch.setattr(settings, "event_build_preview_enabled", True)
     monkeypatch.setattr(settings, "runtime_env", "test")
     monkeypatch.setattr(settings, "rate_limit_backend", "memory")
-    event_build.preview_global_limiter.reset()
+    event_build_http_guard.preview_global_limiter.reset()
     event_build.preview_user_limiter.reset()
     user = register(client, "preview-customer@booker.test")
     auth = auth_header(user["token"])
@@ -301,3 +302,214 @@ def test_supplier_active_workspace_and_duplicate_role_denied(client, candidate, 
     result = client.post(PATH, json=payload(ctx), headers=supplier_headers)
     assert result.status_code == 403
     private(result)
+
+
+def test_error_does_not_echo_arbitrary_values(client, candidate, access):  # noqa: F811
+    ctx, _, _ = candidate
+    _, _, headers = access
+    body = payload(ctx)
+    body["unsupported"] = "PRIVATE-UNSUPPORTED-MARKER"
+    response = client.post(PATH, json=body, headers=headers)
+    assert response.status_code == 422
+    assert "PRIVATE-UNSUPPORTED-MARKER" not in response.text
+    private(response)
+
+
+@pytest.mark.parametrize("far_future", [False, True])
+def test_preview_duration_and_horizon_capped(client, candidate, access, far_future):  # noqa: F811
+    ctx, _, _ = candidate
+    _, _, headers = access
+    body = payload(ctx)
+    if far_future:
+        body["starts_at"] = (ctx.now + timedelta(days=367)).isoformat()
+        body["ends_at"] = (ctx.now + timedelta(days=367, hours=2)).isoformat()
+    else:
+        body["ends_at"] = (ctx.starts_at + timedelta(hours=25)).isoformat()
+    response = client.post(PATH, json=body, headers=headers)
+    assert response.status_code == 422
+    private(response)
+
+
+def test_preparse_admission_rejects_without_body_parse(client, access):
+    from booker_api import event_build_http_guard
+
+    _, _, headers = access
+    assert event_build_http_guard._preview_admission.acquire(blocking=False)
+    try:
+        # Even malformed JSON/body never reaches parsing when the path is busy.
+        result = client.post(PATH, content=b"not json", headers=headers)
+        assert result.status_code == 429
+        private(result)
+    finally:
+        event_build_http_guard._preview_admission.release()
+    result = client.post(PATH, content=b"not json", headers=headers)
+    assert result.status_code == 422
+    private(result)
+    assert event_build_http_guard._preview_admission.acquire(blocking=False)
+    event_build_http_guard._preview_admission.release()
+
+
+def test_sqlite_lock_wait_bounded_and_connection_settings_restored(tmp_path, monkeypatch):
+    import sqlite3
+    import time
+
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from booker_api.routers import event_build
+
+    path = tmp_path / "lock-test.db"
+    with sqlite3.connect(path) as writer:
+        writer.execute("CREATE TABLE probe (id INTEGER PRIMARY KEY)")
+        writer.execute("INSERT INTO probe VALUES (1)")
+    engine = create_engine(f"sqlite:///{path}", connect_args={"timeout": 1})
+    monkeypatch.setattr(event_build, "SQL_DEADLINE_SECONDS", 0.12)
+    writer = sqlite3.connect(path)
+    try:
+        writer.execute("BEGIN EXCLUSIVE")
+        with Session(engine) as db:
+            raw = db.connection().connection.driver_connection
+            old_busy = raw.execute("PRAGMA busy_timeout").fetchone()[0]
+            start = time.monotonic()
+            with pytest.raises(Exception, match="locked|budget exceeded"), event_build._read_budget(db):
+                db.execute(select(User.id)).all()
+            waited = time.monotonic() - start
+            assert waited < 0.60, waited
+            assert raw.execute("PRAGMA busy_timeout").fetchone()[0] == old_busy
+            assert raw.execute("PRAGMA query_only").fetchone()[0] == 0
+    finally:
+        writer.rollback()
+        writer.close()
+        engine.dispose()
+
+
+def test_read_budget_setup_failure_restores_owned_connection(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from booker_api.routers import event_build
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'setup-fail.db'}")
+    try:
+        with Session(engine) as db:
+            raw = db.connection().connection.driver_connection
+            raw.execute("PRAGMA busy_timeout=777")
+            raw.execute("PRAGMA query_only=OFF")
+
+            def fail(*args, **kwargs):
+                raise RuntimeError("injected listener failure")
+
+            monkeypatch.setattr(event_build.event, "listen", fail)
+            with pytest.raises(RuntimeError, match="Unsafe read budget setup"), event_build._read_budget(db):
+                pytest.fail("No preview after setup failure")
+            assert raw.execute("PRAGMA query_only").fetchone()[0] == 0
+            assert raw.execute("PRAGMA busy_timeout").fetchone()[0] == 777
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("revoked", ["member", "workspace", "venue"])
+def test_separate_transaction_revoke_after_evaluation_has_no_ids(
+    client, candidate, access, SessionLocal, tmp_path, monkeypatch, revoked,  # noqa: F811
+):
+    import sqlite3
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from booker_api.db import get_db
+    from booker_api.models import Venue
+    from booker_api.routers import event_build
+
+    ctx, _, _ = candidate
+    _, org, headers = access
+    path = tmp_path / "race.db"
+    # Exact authorized synthetic fixture copied into a file DB, permitting an
+    # actual independent writer while preview owns its read-only connection.
+    with SessionLocal() as source, sqlite3.connect(path) as target:
+        source.connection().connection.driver_connection.backup(target)
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+    scratch = sessionmaker(bind=engine, autoflush=False, future=True)
+
+    def override():
+        with scratch() as db:
+            yield db
+
+    actual = event_build.evaluate_public_candidates
+
+    def change_after_evaluation(db, *args):
+        result = actual(db, *args)
+        assert result.candidates
+        with scratch() as writer:
+            if revoked == "venue":
+                writer.get(Venue, ctx.venue_id).publication_enabled = False
+            else:
+                user = writer.query(User).filter(User.email == "preview-customer@booker.test").one()
+                if revoked == "workspace":
+                    user.active_organization_id = None
+                else:
+                    writer.query(TeamMember).filter(
+                        TeamMember.user_id == user.id, TeamMember.organization_id == org["id"],
+                    ).one().role = "viewer"
+            writer.commit()
+        return result
+
+    monkeypatch.setattr(event_build, "evaluate_public_candidates", change_after_evaluation)
+    old = client.app.dependency_overrides[get_db]
+    client.app.dependency_overrides[get_db] = override
+    try:
+        response = client.post(PATH, json=payload(ctx), headers=headers)
+    finally:
+        client.app.dependency_overrides[get_db] = old
+        engine.dispose()
+    assert response.status_code == {"member": 403, "workspace": 409, "venue": 200}[revoked]
+    assert ctx.venue_id not in response.text and ctx.artist_ids[0] not in response.text
+    if revoked == "venue":
+        assert response.json()["variants"] == [] and response.json()["status"] == "incomplete"
+    private(response)
+
+
+def test_admission_released_on_disconnect_timeout_and_downstream_error(monkeypatch):
+    import anyio
+
+    from booker_api import event_build_http_guard as guard
+
+    monkeypatch.setattr(settings, "event_build_preview_enabled", True)
+    monkeypatch.setattr(settings, "runtime_env", "test")
+    monkeypatch.setattr(settings, "rate_limit_backend", "memory")
+    monkeypatch.setattr(guard, "BODY_RECEIVE_SECONDS", 0.02)
+    guard.preview_global_limiter.reset()
+    scope = {"type": "http", "path": PATH, "method": "POST", "headers": []}
+    sent = []
+
+    async def broken(*args):
+        raise RuntimeError("downstream failure")
+
+    async def send(message):
+        sent.append(message)
+
+    async def disconnect():
+        return {"type": "http.disconnect"}
+
+    async def slow():
+        await anyio.sleep(0.2)
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def good():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    middleware = guard.EventBuildPreviewMiddleware(broken)
+    anyio.run(middleware, scope, disconnect, send)
+    assert not sent
+    assert guard._preview_admission.acquire(blocking=False)
+    guard._preview_admission.release()
+    anyio.run(middleware, scope, slow, send)
+    assert sent[0]["status"] == 408
+    assert guard._preview_admission.acquire(blocking=False)
+    guard._preview_admission.release()
+    with pytest.raises(RuntimeError, match="downstream failure"):
+        anyio.run(middleware, scope, good, send)
+    assert guard._preview_admission.acquire(blocking=False)
+    guard._preview_admission.release()

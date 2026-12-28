@@ -4,10 +4,12 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from datetime import timezone
+from datetime import timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import (
     AwareDatetime,
@@ -37,12 +39,31 @@ from booker_api.models import Organization, User
 from booker_api.rate_limit import RateLimiter
 from booker_api.security import authenticate_token, bearer, membership, now
 
-router = APIRouter()
-preview_global_limiter = RateLimiter(20, 60)
+
+class PreviewRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def validated(request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                raise HTTPException(422, "Некорректный запрос предпросмотра") from None
+
+        return validated
+
+
+router = APIRouter(route_class=PreviewRoute)
 preview_user_limiter = RateLimiter(5, 60)
 _preview_slot = threading.BoundedSemaphore(1)
 MAX_SQL_STATEMENTS = 300
+# Execution budget begins after Session/QueuePool checkout. The existing
+# shared pool has its own acquisition timeout; this is not an end-to-end SLA.
+# SQLite waits are independently bounded below; PG controls are local/test
+# only and still need live PG verification before any deployed activation.
 SQL_DEADLINE_SECONDS = 2.0
+MAX_PREVIEW_DURATION = timedelta(hours=24)
+MAX_PREVIEW_HORIZON = timedelta(days=366)
 Timestamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)")
 
 Opaque = Annotated[str, Field(strict=True, min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")]
@@ -100,9 +121,17 @@ class PreviewInput(StrictModel):
 
     @model_validator(mode="after")
     def check_context(self):
+        current = now()
+        try:
+            start = self.starts_at.astimezone(timezone.utc)
+            end = self.ends_at.astimezone(timezone.utc)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("Invalid event time boundaries") from exc
         if (
             self.city.strip() != self.city
-            or not now() < self.starts_at.astimezone(timezone.utc) < self.ends_at.astimezone(timezone.utc)
+            or not current < start < end
+            or end - start > MAX_PREVIEW_DURATION
+            or end > current + MAX_PREVIEW_HORIZON
             or not any(r.required for r in self.roles)
             or len({r.slot for r in self.roles}) != len(self.roles)
             or sum(r.resource_type == "venue" for r in self.roles) > 1
@@ -147,11 +176,20 @@ def _read_budget(db: Session):
     connection = db.connection()
     deadline = time.monotonic() + SQL_DEADLINE_SECONDS
     statements = 0
+    raw_sqlite = None
+    previous_query_only = None
+    previous_busy_timeout = None
+
+    def remaining_ms():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PreviewBudgetExceeded("Preview budget exceeded")
+        return max(1, int(remaining * 1000))
 
     def check(conn, cursor, statement, params, execution_context, executemany):
         nonlocal statements
         statements += 1
-        if statements > MAX_SQL_STATEMENTS or time.monotonic() >= deadline:
+        if statements > MAX_SQL_STATEMENTS:
             raise PreviewBudgetExceeded("Preview budget exceeded")
         compiled = getattr(execution_context, "compiled", None)
         statement_model = getattr(compiled, "statement", None)
@@ -160,31 +198,59 @@ def _read_budget(db: Session):
             or not statement.lstrip().upper().startswith(("SELECT", "WITH"))
         ):
             raise PreviewBudgetExceeded("Preview accepts read statements only")
+        # A progress handler cannot interrupt SQLite's busy handler. Clip each
+        # busy wait to the remaining owned-connection budget. PostgreSQL uses
+        # transaction-local controls; only a bounded server-derived integer is
+        # interpolated. No global pool/server timeout has been changed.
+        milliseconds = remaining_ms()
+        try:
+            if raw_sqlite is not None:
+                raw_sqlite.execute(f"PRAGMA busy_timeout={milliseconds}")
+            else:
+                cursor.execute(f"SET LOCAL statement_timeout = '{milliseconds}ms'")
+        except Exception as exc:
+            raise PreviewBudgetExceeded("Unable to set remaining read budget") from exc
 
-    raw_sqlite = None
-    previous_query_only = None
-    if connection.dialect.name == "postgresql":
-        # Before any query: transaction-local controls, no persistent change.
-        connection.execute(text("SET TRANSACTION READ ONLY"))
-        connection.execute(text("SET LOCAL statement_timeout = '2000ms'"))
-    elif connection.dialect.name == "sqlite":
-        raw_sqlite = connection.connection.driver_connection
-        previous_query_only = raw_sqlite.execute("PRAGMA query_only").fetchone()[0]
-        raw_sqlite.execute("PRAGMA query_only=ON")
-        raw_sqlite.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
-    else:
-        raise PreviewBudgetExceeded("Unsupported read budget backend")
-    event.listen(connection, "before_cursor_execute", check)
     try:
+        try:
+            if connection.dialect.name == "postgresql":
+                connection.execute(text("SET TRANSACTION READ ONLY"))
+                connection.execute(text(f"SET LOCAL statement_timeout = '{remaining_ms()}ms'"))
+            elif connection.dialect.name == "sqlite":
+                raw_sqlite = connection.connection.driver_connection
+                previous_query_only = raw_sqlite.execute("PRAGMA query_only").fetchone()[0]
+                previous_busy_timeout = raw_sqlite.execute("PRAGMA busy_timeout").fetchone()[0]
+                raw_sqlite.execute("PRAGMA query_only=ON")
+                raw_sqlite.execute(f"PRAGMA busy_timeout={remaining_ms()}")
+                raw_sqlite.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+            else:
+                raise PreviewBudgetExceeded("Unsupported read budget backend")
+            event.listen(connection, "before_cursor_execute", check)
+        except Exception as exc:
+            raise PreviewBudgetExceeded("Unsafe read budget setup") from exc
         yield
-        if time.monotonic() >= deadline:
-            raise PreviewBudgetExceeded("Preview budget exceeded")
+        remaining_ms()
     finally:
-        event.remove(connection, "before_cursor_execute", check)
+        restoration_error = None
+        try:
+            # Even an injected partial listener setup must not leave the hook
+            # attached to a connection that will be returned to the pool.
+            if event.contains(connection, "before_cursor_execute", check):
+                event.remove(connection, "before_cursor_execute", check)
+        except Exception as exc:  # noqa: BLE001 - any restoration failure must invalidate
+            restoration_error = exc
         if raw_sqlite is not None:
-            raw_sqlite.set_progress_handler(None, 0)
-            if not previous_query_only:
-                raw_sqlite.execute("PRAGMA query_only=OFF")
+            try:
+                raw_sqlite.set_progress_handler(None, 0)
+                if previous_query_only is not None:
+                    raw_sqlite.execute(f"PRAGMA query_only={int(bool(previous_query_only))}")
+                if previous_busy_timeout is not None:
+                    raw_sqlite.execute(f"PRAGMA busy_timeout={int(previous_busy_timeout)}")
+            except Exception as exc:  # noqa: BLE001 - never return a partially restored connection
+                restoration_error = exc
+        if restoration_error is not None:
+            connection.invalidate()
+            raise PreviewBudgetExceeded("Read budget connection restoration failed") from restoration_error
 
 
 def _require_customer(
@@ -220,7 +286,6 @@ def preview(
 ):
     if not event_build_preview_allowed():
         raise HTTPException(404, "Предпросмотр недоступен")
-    preview_global_limiter.check("event-build-preview:global")
     if not _preview_slot.acquire(blocking=False):
         raise HTTPException(429, "Предпросмотр занят. Попробуйте позже.", headers={"Retry-After": "1"})
     authorized = False
@@ -236,13 +301,29 @@ def preview(
             discovery = discover_public_pools(db, rank_request, context)
             evaluated = evaluate_public_candidates(db, rank_request, context, discovery)
             variants = rank_plans(rank_request, evaluated.candidates)
+            # The evaluator already rechecks publication; validate returned
+            # variants again at the route boundary. If any selected exact fact
+            # changed, do not mix stale tiers or expose a revoked profile ID.
+            stale = False
+            if variants:
+                latest = discover_public_pools(db, rank_request, context)
+                current_items = {pool.slot: set(pool.items) for pool in latest.pools}
+                stale = any(
+                    item not in current_items.get(item.slot, set())
+                    for variant in variants for item in variant.items
+                )
+                if stale:
+                    variants = ()
             # Recheck real membership and exact active scope before returning
             # anything. Never rely on cached identity-map rows after discovery.
             db.expire_all()
             _require_customer(db, creds, x_booker_org)
             # Do not expose a raw prefilter count/cap: all unpinned bounded
             # discovery is conservatively incomplete, even on a small catalog.
-            complete = evaluated.complete and len(rank_request.pins) == len(rank_request.slot_types)
+            complete = (
+                not stale and evaluated.complete
+                and len(rank_request.pins) == len(rank_request.slot_types)
+            )
             status = "incomplete" if not complete else "preview" if variants else "insufficient_data"
             return {
                 "status": status,
@@ -268,7 +349,7 @@ def preview(
         original = getattr(exc, "orig", None)
         if authorized and (
             getattr(original, "sqlstate", None) == "57014"
-            or getattr(original, "sqlite_errorcode", None) == 9  # SQLITE_INTERRUPT
+            or getattr(original, "sqlite_errorcode", None) in {5, 6, 9}  # BUSY/LOCKED/INTERRUPT
         ):
             return _incomplete()
         raise HTTPException(503, "Предпросмотр временно недоступен") from None

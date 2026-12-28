@@ -1,15 +1,21 @@
 """Private, bounded pre-parse guard for the disabled-by-default local preview."""
 
 import json
+import threading
 
 import anyio
+from fastapi import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from booker_api.config import event_build_preview_allowed
+from booker_api.rate_limit import RateLimiter
 
 PREVIEW_PATH = "/event-build/preview"
 MAX_PREVIEW_BYTES = 8192
+BODY_RECEIVE_SECONDS = 2.0
+_preview_admission = threading.BoundedSemaphore(1)
+preview_global_limiter = RateLimiter(20, 60)
 PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "Vary": "Authorization, X-Booker-Org"}
 
 
@@ -36,8 +42,8 @@ class EventBuildPreviewMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        async def reject(status_code, detail):
-            response = JSONResponse({"detail": detail}, status_code=status_code)
+        async def reject(status_code, detail, headers=None):
+            response = JSONResponse({"detail": detail}, status_code=status_code, headers=headers)
             await response(scope, receive, private_send)
 
         if not event_build_preview_allowed() or scope.get("path") != PREVIEW_PATH:
@@ -46,6 +52,22 @@ class EventBuildPreviewMiddleware:
         if scope.get("method") != "POST":
             await self.app(scope, receive, private_send)
             return
+        # Acquire before reading any body or invoking model validation; slow or
+        # malformed requests cannot accumulate large parallel parser workloads.
+        if not _preview_admission.acquire(blocking=False):
+            await reject(429, "Предпросмотр занят. Попробуйте позже.", {"Retry-After": "1"})
+            return
+        try:
+            try:
+                preview_global_limiter.check("event-build-preview:global")
+            except HTTPException as exc:
+                await reject(exc.status_code, "Предпросмотр временно недоступен", exc.headers)
+                return
+            await self._body(scope, receive, private_send, reject)
+        finally:
+            _preview_admission.release()
+
+    async def _body(self, scope, receive, private_send, reject):
         if scope.get("query_string"):
             await reject(400, "Параметры запроса не поддерживаются")
             return
@@ -72,7 +94,7 @@ class EventBuildPreviewMiddleware:
 
         chunks = bytearray()
         try:
-            with anyio.fail_after(2):
+            with anyio.fail_after(BODY_RECEIVE_SECONDS):
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
