@@ -8,11 +8,6 @@ import { CATEGORY, KIND_LABEL, categoryLabel } from "@/lib/copy";
 import { formatWhen, guestsLabel, money, moscowDate } from "@/lib/format";
 import { loginHref } from "@/lib/next";
 import {
-  BLOCKER_LABEL,
-  buildNextSteps,
-  isClosedRequest,
-  openLooseRequests,
-  needsReplacement,
   qtyOf,
   requestsForRole,
   unmatchedRequests,
@@ -21,11 +16,12 @@ import {
   type EventRequestLite,
   type RequirementLite,
 } from "@/lib/eventDayOps";
+import { projectEventPreparation, type PreparationStage } from "@/lib/eventPreparation";
 import { STATUS_LABEL } from "@/lib/status";
 import styles from "./control-room.module.css";
 import { isConversationEntityId, requestConversationHref } from "@/lib/requestConversation";
 
-type Requirement = RequirementLite & { notes?: string };
+type Requirement = RequirementLite & { notes?: string; required?: boolean };
 
 type DraftItem = {
   id?: string;
@@ -54,6 +50,7 @@ type EventDetail = {
   organization_id?: string;
   requirements?: Requirement[];
   requests?: EventRequest[];
+  readiness?: unknown;
 };
 
 const WRITE_ROLES = new Set(["owner", "admin", "manager"]);
@@ -313,51 +310,18 @@ function ReplacementPanel({
   );
 }
 
-// a role is secured only by a confirmed deal; a held date or an accepted offer is still "in progress"
-const SECURED = new Set(["Confirmed", "Completed"]);
+const SECURED = new Set(["Confirmed", "InProgress", "Completed"]);
 function isSecured(item: EventRequest): boolean {
-  return SECURED.has(item.booking_status || "") || SECURED.has(item.status);
+  return isActiveOfferRequest(item) && isConversationEntityId(item.booking_id) && SECURED.has(item.booking_status || "");
 }
-
-// requests sent from a profile carry no role: attach them to the matching role so the team view is not "empty"
-function attachLoose(requests: EventRequest[], requirements: Requirement[]): EventRequest[] {
-  const ids = new Set(requirements.map((r) => r.id).filter(Boolean));
-  const venueRoles = requirements.filter((r) => r.category_code === "venue" && r.id);
-  const artistRoles = requirements.filter((r) => r.category_code !== "venue" && r.id);
-  return requests.map((item) => {
-    if (item.requirement_id && ids.has(item.requirement_id)) return item;
-    const pool = item.resource_type === "venue" || item.resource_type === "hall" ? venueRoles : item.resource_type === "artist" ? artistRoles : [];
-    return pool.length === 1 ? { ...item, requirement_id: pool[0].id } : item;
-  });
-}
-
-function securedRate(requirements: Requirement[], requests: EventRequest[]): { closed: number; total: number } {
-  let total = 0;
-  let closed = 0;
-  for (const req of requirements) {
-    const need = qtyOf(req.qty);
-    total += need;
-    closed += Math.min(need, requestsForRole(requests, req.id).filter((r) => isSecured(r as EventRequest)).length);
-  }
-  return { closed, total };
-}
-
-function fillRate(requirements: Requirement[], requests: EventRequest[]): { closed: number; total: number } {
-  let total = 0;
-  let closed = 0;
-  for (const req of requirements) {
-    const need = qtyOf(req.qty);
-    total += need;
-    const filled = requestsForRole(requests, req.id).filter(isClosedRequest).length;
-    closed += Math.min(need, filled);
-  }
-  return { closed, total };
-}
-
-function roleLabel(req: Requirement): string {
-  return categoryLabel(req.category_code) || req.role_label || req.category_code;
-}
-
+const PENDING_STAGES = new Set<PreparationStage>(["request_sent", "offer_received", "negotiation", "date_held", "awaiting_contract", "awaiting_payment", "dispute"]);
+const PREPARATION_ACTION_COPY: Partial<Record<PreparationStage, string>> = {
+  offer_received: "Предложение получено. Проверьте условия сделки.",
+  date_held: "Дата удерживается, но сделка ещё не подтверждена. Проверьте условия.",
+  awaiting_contract: "Договор ещё не оформлен. Проверьте условия сделки.",
+  awaiting_payment: "Ожидается оплата. Проверьте условия сделки.",
+  dispute: "По сделке открыт спор. Проверьте его состояние.",
+};
 function toDraft(items: Requirement[]): DraftItem[] {
   return items.map((item) => ({
     id: item.id,
@@ -375,13 +339,13 @@ function isOfferAmount(amount: unknown): amount is number {
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0;
 }
 function RequestDeal({ item, allowChat }: { item: EventRequest; allowChat: boolean }) {
-  const status = item.booking_status || item.status;
+  const status = INACTIVE_OFFERS.has(item.status) ? item.status : item.booking_status || item.status;
   return (
     <p className="timeline">
       {item.resource_name ? <strong>{item.resource_name} </strong> : null}
       <span className={`chip ${chipCls(status)} ${status === "DateHeld" ? styles.held : isSecured(item) ? styles.secured : ""}`}>{status === "DateHeld" ? "Дата удерживается — не подтверждено" : STATUS_LABEL[status] || status}</span>
       {isActiveOfferRequest(item) && isOfferAmount(item.offer_total_rub) ? <span> · предложение {money(item.offer_total_rub)}</span> : null}
-      {item.booking_id ? (
+      {isConversationEntityId(item.booking_id) ? (
         <>
           {" "}
           <Link href={`/deals/${item.booking_id}`}>Открыть Deal Room</Link>
@@ -466,7 +430,8 @@ export default function EventPage() {
         method: "PUT",
         body: JSON.stringify({ items }),
       });
-      setEvent((prev) => (prev ? { ...prev, requirements: res.requirements } : prev));
+      setEvent((prev) => (prev ? { ...prev, requirements: res.requirements, readiness: undefined } : prev));
+      setLoadAttempt(value => value + 1);
       setDraft(toDraft(res.requirements));
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "Не удалось сохранить");
@@ -532,13 +497,13 @@ export default function EventPage() {
   }
 
   const requirements = event.requirements ?? [];
-  const requests = attachLoose(event.requests ?? [], requirements);
+  const requests = event.requests ?? [];
   const allowRequestChat = Boolean(event.organization_id && event.organization_id === getActiveOrg());
   const looseRequests = unmatchedRequests(requests, requirements);
-  const looseOpen = openLooseRequests(requests, requirements);
-  const nextSteps = buildNextSteps(requirements, requests, roleLabel);
-  const { closed: inWorkPositions } = fillRate(requirements, requests);
-  const { closed: filledPositions, total: totalPositions } = securedRate(requirements, requests);
+  const preparation = projectEventPreparation(event);
+  const known = preparation.kind === "empty" || preparation.kind === "incomplete" || preparation.kind === "ready" ? preparation : null;
+  const nextSteps = known?.roles.filter(role => role.confirmed < role.needed) ?? [];
+  const looseOpen = looseRequests.filter(item => isActiveOfferRequest(item));
   const activeRequests = requests.filter(isActiveOfferRequest);
   const offersKnown = Array.isArray(event.requests) && activeRequests.every(r => r.offer_total_rub === null || isOfferAmount(r.offer_total_rub));
   const offersTotal = activeRequests.reduce((sum, r) => sum + (isOfferAmount(r.offer_total_rub) ? r.offer_total_rub : 0), 0);
@@ -548,50 +513,58 @@ export default function EventPage() {
   const notes = event.notes?.replace(/; idempotency:(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|esm-\d+-[a-z0-9]*)$/i, "");
   const date = moscowDate(event.event_date);
   const hasTeamData = Array.isArray(event.requirements) && Array.isArray(event.requests);
-  const canEditTeam = canWrite && hasTeamData;
-  const activeDeal = activeRequests.find(item => item.booking_id && ["Negotiation", "DateHeld", "AwaitingContract", "AwaitingPayment", "Dispute"].includes(item.booking_status || item.status));
-  const missingRole = nextSteps.find(step => step.blocker === "no_request" && !needsReplacement(step));
-  const terminal = event.status === "Cancelled" || event.status === "Completed";
+  const canEditTeam = canWrite && hasTeamData && known !== null;
   let actionText = "Состав пока не указан.";
   let actionControl = null;
-  if (terminal) {
-    actionText = event.status === "Cancelled" ? "Событие отменено." : "Событие завершено.";
-  } else if (!hasTeamData) {
-    actionText = "Данные состава не загружены — проверьте событие позже.";
-  } else if (activeDeal) {
-    actionText = activeDeal.booking_status === "DateHeld"
-      ? "Дата удерживается, но сделка ещё не подтверждена. Проверьте условия."
-      : "Проверьте условия и текущий этап сделки.";
-    actionControl = <Link className="btn" href={`/deals/${activeDeal.booking_id}`}>Открыть Deal Room</Link>;
-  } else if (missingRole) {
-    const venue = missingRole.requirement.category_code === "venue";
-    actionText = venue ? "Подберите площадку." : `Подберите исполнителя: ${missingRole.label}.`;
-    actionControl = <Link className="btn" href={searchHref(date, missingRole.requirement.category_code, event.city, event.id, missingRole.requirement.id)}>{venue ? "Подобрать площадку" : "Найти исполнителя"}</Link>;
-  } else if (nextSteps.length || looseOpen.length) {
-    actionText = "Проверьте открытые заявки и следующие шаги.";
-    actionControl = <Link className="btn" href="#event-next-steps">Проверить заявки</Link>;
-  } else if (!totalPositions && canWrite) {
-    actionText = "Добавьте роли, чтобы начать собирать команду.";
-    actionControl = <button type="button" className="btn" onClick={openRoleEditor}>Добавить роли</button>;
-  } else if (totalPositions && filledPositions === totalPositions) {
-    actionText = "Все позиции подтверждены. Можно сосредоточиться на дне события.";
-  } else if (totalPositions) {
-    actionText = "Проверьте состояние сделок в составе.";
-    actionControl = <Link className="btn" href="#event-team">Проверить состав</Link>;
-  }
-
-  if (!hasTeamData) {
+  const next = preparation.nextAction;
+  if (preparation.kind === "terminal") {
+    actionText = preparation.status === "Cancelled" ? "Событие отменено." : "Событие завершено.";
+  } else if (preparation.kind === "unknown") {
+    actionText = hasTeamData ? "Данные готовности не подтверждены — обновите событие." : "Данные состава не загружены — проверьте событие позже.";
     actionControl = <button type="button" className="btn" onClick={() => {
       setReady(false);
       setLoadAttempt(value => value + 1);
     }}>Повторить загрузку события</button>;
+  } else if (next.kind === "review_deal" || next.kind === "review_check_in_blocker") {
+    actionText = next.kind === "review_check_in_blocker"
+      ? "Проверить условия допуска к событию: есть незакрытые условия сделки."
+      : PREPARATION_ACTION_COPY[next.stage] || "Проверьте условия и текущий этап сделки.";
+    actionControl = <Link className="btn" href={`/deals/${next.bookingId}`}>Открыть Deal Room</Link>;
+  } else if (next.kind === "find_supplier") {
+    const role = known?.roles.find(item => item.requirementId === next.requirementId);
+    if (role) {
+      const venue = role.categoryCode === "venue";
+      actionText = venue ? "Подберите площадку." : `Подберите исполнителя: ${categoryLabel(role.categoryCode) || role.label}.`;
+      if (canEditTeam && allowRequestChat) actionControl = <Link className="btn" href={searchHref(date, role.categoryCode, event.city, event.id, role.requirementId)}>{venue ? "Подобрать площадку" : "Найти исполнителя"}</Link>;
+    }
+  } else if (next.kind === "wait_for_offer") {
+    actionText = "Заявка отправлена. Дождитесь предложения.";
+    if (allowRequestChat) actionControl = <Link className="btn" href={requestConversationHref("customer", next.requestId)}>Открыть диалог</Link>;
+  } else if (next.kind === "review_requests") {
+    actionText = "Проверьте открытые заявки и следующие шаги.";
+    actionControl = <Link className="btn" href="#event-next-steps">Проверить заявки</Link>;
+  } else if (next.kind === "add_roles") {
+    actionText = "Добавьте роли, чтобы начать собирать команду.";
+    if (canEditTeam) actionControl = <button type="button" className="btn" onClick={openRoleEditor}>Добавить роли</button>;
+  } else if (next.kind === "prepare_event_day") {
+    actionText = "Все позиции подтверждены. Проверьте остальные условия мероприятия перед его началом.";
   }
 
   return (
     <main className={`event-reference-page ${styles.route}`}>
       <header className="event-control-hero">
         <div><Link className="deal-back" href="/cabinet">← Мои события</Link><p className="studio-eyebrow">Событие / {event.id.slice(0, 8)}</p><h1>{event.title}</h1><p className="event-control-meta"><span>{formatWhen(event.event_date)}</span>{event.city ? <span>{event.city}</span> : null}{event.guest_count ? <span>{guestsLabel(event.guest_count)}</span> : null}</p><span className={`chip ${chipCls(event.status)}`}>{STATUS_LABEL[event.status] || event.status}</span></div>
-        <aside className={`event-readiness ${!hasTeamData || totalPositions === 0 ? styles.readinessNotice : ""}`}><span className="kicker">Команда события</span>{hasTeamData ? <><strong>{filledPositions}<span> / {totalPositions}</span></strong><p>{totalPositions === 0 ? "Добавьте роли для вашего события" : filledPositions === totalPositions ? "Все позиции подтверждены договором" : inWorkPositions > filledPositions ? `подтверждено договором · ещё ${inWorkPositions - filledPositions} в работе` : "подтверждено договором"}</p>{totalPositions > 0 ? <progress max={totalPositions} value={filledPositions} aria-label="Закрытие состава" /> : null}</> : <p>Данные состава не загружены</p>}</aside>
+        <aside className={`event-readiness ${!known || known.requiredTotal === 0 ? styles.readinessNotice : ""}`}>
+          <span className="kicker">Команда события</span>
+          {known ? <>
+            <strong>{known.confirmedTotal}<span> / {known.requiredTotal}</span></strong>
+            <p>{known.requiredTotal === 0 ? "Добавьте роли для вашего события" : "Подтверждённые обязательные позиции"}</p>
+            {known.requiredTotal > 0 ? <progress max={known.requiredTotal} value={known.confirmedTotal} aria-label="Закрытие состава" /> : null}
+            {known.requiredTotal > known.confirmedTotal ? <p>Осталось подтвердить: {known.requiredTotal - known.confirmedTotal}</p> : null}
+            {known.unassignedCount > 0 ? <p>Без роли: {known.unassignedCount}</p> : null}
+            {known.checkInBlocked ? <p>Есть незакрытые условия допуска к событию.</p> : null}
+          </> : <p>{preparation.kind === "terminal" ? (preparation.status === "Cancelled" ? "Событие отменено." : "Событие завершено.") : hasTeamData ? "Данные готовности не подтверждены" : "Данные состава не загружены"}</p>}
+        </aside>
       </header>
       <section className={`event-brief card tint ${styles.brief}`} aria-label="Параметры события">
         <dl className="request-detail-facts">
@@ -707,86 +680,58 @@ export default function EventPage() {
             const code = req.category_code;
             const label = categoryLabel(code) || req.role_label || code;
             const roleRequests = requestsForRole(requests, req.id);
+            const role = known?.roles.find(item => item.requirementId === req.id);
+            const pending = role?.requests.filter(item => PENDING_STAGES.has(item.stage)).length ?? 0;
             return (
               <article className="card event-role-card" key={req.id || `${code}-${i}`}>
-                <div className="event-role-name"><span className="event-role-symbol" aria-hidden="true">{code === "dj" ? "♫" : code === "photo" ? "◎" : code === "host" ? "♧" : "✧"}</span><strong>{label}</strong><span className="event-role-quantity">{roleRequests.filter(isSecured).length} / {qtyOf(req.qty)}{roleRequests.some((r) => isClosedRequest(r) && !isSecured(r)) ? " · в работе" : ""}</span></div>
+                <div className="event-role-name"><span className="event-role-symbol" aria-hidden="true">{code === "dj" ? "♫" : code === "photo" ? "◎" : code === "host" ? "♧" : "✧"}</span><strong>{label}</strong><span className="event-role-quantity">{role ? `${role.confirmed} / ${role.needed}${pending > 0 ? ` · в работе: ${pending}` : ""}` : req.required === false ? "Необязательная позиция" : "Статус не подтверждён"}</span></div>
 
                 {req.notes && roleRequests.length === 0 ? <p className="timeline">{req.notes}</p> : null}
                 {roleRequests.map((item) => (
                   <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
                 ))}
-                <p>
+                {canEditTeam && allowRequestChat ? <p>
                   <Link className="event-role-search" href={searchHref(date, code, event.city, event.id, req.id)}>{code === "venue" ? "Подобрать площадку на эту дату" : "Найти на эту дату"} <span aria-hidden="true">→</span></Link>
-                </p>
+                </p> : null}
               </article>
             );
           })}
         </div>
       )}
       </section>
-      {hasTeamData && (requirements.length > 0 || looseOpen.length > 0) ? (
+      {known && (requirements.length > 0 || looseOpen.length > 0) ? (
         <section className="event-next-steps" id="event-next-steps">
           <div className="event-section-title"><h2>Следующие шаги</h2><span>К событию</span></div>
           <article className="card tint">
             {nextSteps.length === 0 && looseOpen.length === 0 ? (
-              <p className="timeline">{filledPositions === totalPositions ? "Все роли подтверждены договором — можно сосредоточиться на дне события." : "Исполнители по всем ролям найдены. Осталось завершить сделки: подписать договор и оплатить — в комнате каждой сделки."}</p>
-            ) : (
-              <>
-                {nextSteps.length > 0 ? (
-                  <ul className="timeline" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-                    {nextSteps.map((step) => (
-                      <li key={step.requirement.id || step.label} style={{ marginBottom: "1rem" }}>
-                        <strong>{step.label}</strong>
-                        {step.openSlots > 1 ? (
-                          <span className="timeline"> — нужно ещё {step.openSlots}</span>
-                        ) : null}
-                        <p className="timeline">
-                          Следующий шаг: {step.requirement.category_code === "venue" && step.blocker !== "no_booking" ? step.blocker === "no_request" ? "Подберите площадку" : "дождитесь предложения площадки" : BLOCKER_LABEL[step.blocker]}
-                          {step.filled > 0 ? ` (${step.filled} из ${step.need} закрыто)` : null}
-                        </p>
-                        {step.openRequests.map((item) => (
-                          <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
-                        ))}
-                        {needsReplacement(step) ? (
-                          <ReplacementPanel
-                            eventId={event.id}
-                            requirementId={step.requirement.id || ""}
-                            label={step.label}
-                            date={date}
-                            city={event.city}
-                            category={step.requirement.category_code}
-                          />
-                        ) : (
-                          <p>
-                            <Link
-                              className="btn"
-                              href={searchHref(
-                                date,
-                                step.requirement.category_code,
-                                event.city,
-                                event.id,
-                                step.requirement.id,
-                              )}
-                            >
-                              {step.requirement.category_code === "venue" ? "Подобрать площадку" : "Найти"}
-                            </Link>
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {looseOpen.length > 0 ? (
-                  <div>
-                    <strong>Заявки без роли</strong>
-                    <p className="timeline">Привяжите к позиции состава или закройте в Deal Room.</p>
-                    {looseOpen.map((item) => (
-                      <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
-                    ))}
-                  </div>
-                ) : null}
-              </>
-            )}
+              <p className="timeline">{known.checkInBlocked ? "Проверьте незакрытые условия допуска к событию." : known.crewReady ? "Обязательные позиции подтверждены. Проверьте остальные условия мероприятия." : "Обязательные позиции не указаны."}</p>
+            ) : <>
+              {nextSteps.length > 0 ? <ul className="timeline" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                {nextSteps.map(role => {
+                  const active = role.requests.filter(item => item.stage !== "inactive" && item.stage !== "resolved");
+                  const missing = active.length < role.needed;
+                  const waiting = active.some(item => item.stage === "request_sent");
+                  const venue = role.categoryCode === "venue";
+                  const label = categoryLabel(role.categoryCode) || role.label;
+                  const roleRequests = requestsForRole(requests, role.requirementId);
+                  const inactive = role.requests.some(item => item.stage === "inactive");
+                  return <li key={role.requirementId} style={{ marginBottom: "1rem" }}>
+                    <strong>{label}</strong>
+                    {role.needed - role.confirmed > 1 ? <span className="timeline"> — нужно ещё {role.needed - role.confirmed}</span> : null}
+                    <p className="timeline">Следующий шаг: {missing ? venue ? "Подберите площадку" : "подберите артиста" : waiting ? venue ? "дождитесь предложения площадки" : "дождитесь предложения артиста" : "согласуйте условия"}
+                      {role.confirmed > 0 ? ` (${role.confirmed} из ${role.needed} подтверждено)` : null}
+                    </p>
+                    {roleRequests.filter(item => !isSecured(item)).map(item => <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />)}
+                    {canEditTeam && allowRequestChat ? missing && inactive ? <ReplacementPanel eventId={event.id} requirementId={role.requirementId} label={label} date={date} city={event.city} category={role.categoryCode} /> : <p><Link className="btn" href={searchHref(date, role.categoryCode, event.city, event.id, role.requirementId)}>{venue ? "Подобрать площадку" : "Найти"}</Link></p> : null}
+                  </li>;
+                })}
+              </ul> : null}
+              {looseOpen.length > 0 ? <div>
+                <strong>Заявки без роли</strong>
+                <p className="timeline">Эти заявки не учитываются в подтверждённом составе.</p>
+                {looseOpen.map(item => <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />)}
+              </div> : null}
+            </>}
           </article>
         </section>
       ) : null}

@@ -6,8 +6,9 @@ test("sequential keyboard focus exposes missing-role search above the mobile bot
   const date = new Date(Date.now() + 30 * 86400000).toISOString().slice(0,10);
   const eventId="focus-event-fixture";
   const event={id:eventId,title:"Синтетическое событие",status:"Draft",city:"Москва",event_date:`${date}T17:00:00+03:00`,guest_count:80,organization_id:"org-fixture",
-    requirements:[{id:"rq-dj",category_code:"dj",qty:1},{id:"rq-host",category_code:"host",qty:1}],
-    requests:[{id:"req1",status:"Requested",resource_name:"Синтетический DJ",resource_type:"artist",requirement_id:"rq-dj"}]};
+    requirements:[{id:"rq-dj",category_code:"dj",role_label:"DJ",required:true,qty:1},{id:"rq-host",category_code:"host",role_label:"Ведущий",required:true,qty:1}],
+    requests:[{id:"req1",status:"RequestSent",resource_name:"Синтетический DJ",resource_type:"artist",requirement_id:"rq-dj",booking_id:null,booking_status:null}],
+    readiness:{state:"incomplete",required_total:2,ready_total:0,missing_total:2,positions:[{requirement_id:"rq-dj",required:1,ready:0,missing:1},{requirement_id:"rq-host",required:1,ready:0,missing:1}],payment_blockers:[]}};
   let failRead=true, writes=0;
   await page.route("https://**",route=>route.abort());
   await page.route(`${API_BASE}/**`, async route=>{

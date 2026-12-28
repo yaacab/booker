@@ -24,9 +24,13 @@ test("own Control Room shows stored facts and the latest offer without a false e
   expect(offer.version.total_rub).toBeGreaterThan(90000);
   const path = `/events/${created.id}`;
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
+  let writes = 0;
   try {
     await context.route(url => url.protocol === "http:" || url.protocol === "https:", route => {
       const url = new URL(route.request().url());
+      if (url.origin === new URL(API_BASE).origin && !["GET","OPTIONS"].includes(route.request().method()) && url.pathname !== "/analytics/events") {
+        writes++; return route.abort();
+      }
       return url.origin === new URL(API_BASE).origin || url.origin === new URL(baseURL!).origin ? route.continue() : route.abort();
     });
     const page = await context.newPage();
@@ -45,6 +49,11 @@ test("own Control Room shows stored facts and the latest offer without a false e
     expect.soft(await page.locator(".event-team-section .event-role-card").filter({ hasText: "DJ" }).innerText()).toContain("DJ Nova");
     expect.soft(await page.locator(".event-team-section .event-role-card").filter({ hasText: "DJ" }).innerText()).toContain(money(offer.version.total_rub));
     await expect(page.locator(".event-team-section .event-role-card").filter({ hasText: "Ведущий" }).getByRole("link", { name: "Найти на эту дату" })).toBeVisible();
+    const readiness = page.locator(".event-readiness");
+    const action = page.getByRole("region", {name:"Ближайшее действие"});
+    await expect(readiness.getByText("0 / 3",{exact:true})).toBeVisible();
+    await expect(action).toContainText("Предложение получено");
+    await expect(action.getByRole("link")).toHaveAttribute("href",`/deals/${offer.booking_id}`);
     await page.screenshot({ path: info.outputPath("control-room-current.png"), fullPage: true });
 
     const latest = await postJson<{ total_rub: number; quote_id: string }>(request, `/offers/${offer.id}/versions`, ctx.owner.token,
@@ -56,9 +65,21 @@ test("own Control Room shows stored facts and the latest offer without a false e
     expect.soft(await facts.innerText()).toContain(money(latest.total_rub - 200000));
     await page.screenshot({ path: info.outputPath("control-room-current-version.png"), fullPage: true });
 
+    await postJson(request, `/offers/${offer.id}/ack`,ctx.owner.token,{side:"supplier",quote_id:latest.quote_id},ctx.owner.orgId);
+    await postJson(request, `/offers/${offer.id}/ack`,ctx.customer.token,{side:"customer",quote_id:latest.quote_id},orgId);
+    await postJson(request, `/bookings/${offer.booking_id}/hold`,ctx.customer.token,{},orgId);
+    await page.reload(); await expect(facts).toBeVisible();
+    await expect(readiness.getByText("0 / 3",{exact:true})).toBeVisible();
+    await expect(action).toContainText("Дата удерживается, но сделка ещё не подтверждена");
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:info.outputPath("390-real-hold.png"),fullPage:true});
+    await page.setViewportSize({width:1440,height:900});
+    await page.screenshot({path:info.outputPath("1440-real-hold.png"),fullPage:true});
     await postJson(request, `/bookings/${offer.booking_id}/cancel`, ctx.customer.token, {}, orgId);
     await page.reload(); await expect(facts).toBeVisible();
     expect.soft(await row("Предложения исполнителей").innerText()).toBe("пока нет");
+    await expect(readiness.getByText("0 / 3",{exact:true})).toBeVisible();
+    await expect(action).not.toContainText("Дата удерживается");
     expect.soft(await facts.innerText()).not.toContain("больше вашего лимита");
     expect.soft(await page.locator(".event-team-section").innerText()).not.toContain(money(latest.total_rub));
 
@@ -81,5 +102,6 @@ test("own Control Room shows stored facts and the latest offer without a false e
     expect.soft(await row("Бюджет (лимит)").innerText()).toBe("не загружен");
     expect.soft(await row("Предложения исполнителей").innerText()).toBe("не загружены");
     expect.soft(await facts.innerText()).toContain("не загружены");
+    expect(writes).toBe(0);
   } finally { await context.close(); }
 });

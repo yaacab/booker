@@ -9,11 +9,12 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
     id: eventId, title: "Юбилей · Северная терраса", status: "Draft", city: "Москва",
     event_date: date + "T17:00:00+03:00", guest_count: 80, organization_id: "org-fixture",
     budget_rub: 200000, notes: "Монтаж до 18:00",
-    requirements: [{ id: "dj", category_code: "dj", qty: 1 }, { id: "venue", category_code: "venue", qty: 1 }],
+    requirements: [{ id: "dj", category_code: "dj", qty: 1, role_label: "DJ", required: true }, { id: "venue", category_code: "venue", qty: 1, role_label: "Площадка", required: true }],
   };
   const req = { id: "dj-request", resource_name: "DJ Nova", resource_type: "artist", resource_id: "artist-fixture", requirement_id: "dj", booking_id: "dj-deal", status: "Negotiation", quote_id: "quote-fixture", offer_total_rub: 90000 };
   const venue = { id: "venue-request", resource_name: "Клуб Сигнал", resource_type: "venue", resource_id: "venue-fixture", requirement_id: "venue", booking_id: "venue-deal", status: "Confirmed", quote_id: "venue-quote", booking_status: "Confirmed", offer_total_rub: 60000 };
-  let payload: unknown = event, failRead = false, writes = 0;
+  const snapshot = (dj: number, venue: number, blockers: unknown[] = []) => ({ state: dj + venue === 2 && !blockers.length ? "ready" : "incomplete", required_total: 2, ready_total: dj + venue, missing_total: 2-dj-venue, positions:[{requirement_id:"dj", required:1, ready:dj, missing:1-dj},{requirement_id:"venue",required:1,ready:venue,missing:1-venue}],payment_blockers:blockers });
+  let payload: unknown = event, failRead = false, writes = 0, viewer = false;
   for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 1440, height: 900 }]) {
     const context = await browser.newContext({ baseURL, viewport, reducedMotion: "reduce", serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
     try {
@@ -28,7 +29,7 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
         // but reject and count every other non-read (including booking/payment writes).
         if (url.pathname === "/analytics/events" && method === "POST") return route.fulfill({ status: 204, headers });
         if (method !== "GET") { writes++; return reply({ detail: "Unexpected mutation" }, 500); }
-        if (url.pathname === "/me") return reply({ email: "fixture@booker.test", organizations: [{ id: "org-fixture", kind: "customer", role: "owner", name: "Fixture" }], active_organization_id: "org-fixture" });
+        if (url.pathname === "/me") return reply({ email: "fixture@booker.test", organizations: [{ id: "org-fixture", kind: "customer", role: viewer ? "viewer" : "owner", name: "Fixture" }], active_organization_id: "org-fixture" });
         if (url.pathname === "/events/" + eventId) return failRead ? reply({ detail: "Synthetic failure" }, 503) : reply(payload);
         if (url.pathname === "/events/" + eventId + "/day-status") return reply({ bookings: [], summary: { confirmed: 0, in_progress: 0, completed: 0, total: 0 } });
         return reply({ items: [] });
@@ -39,7 +40,7 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
       });
       const page = await context.newPage();
       const path = "/events/" + eventId;
-      payload = { ...event, requirements: [], requests: [], budget_rub: null, notes: "" };
+      payload = { ...event, requirements: [], requests: [], budget_rub: null, notes: "", readiness: {state:"empty",required_total:0,ready_total:0,missing_total:0,positions:[],payment_blockers:[]} };
       await page.goto(path);
       const heading = page.getByRole("heading", { name: event.title });
       const facts = page.getByRole("region", { name: "Параметры события" });
@@ -55,7 +56,7 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
       await page.screenshot({ path: info.outputPath(`${viewport.width}-empty.png`), fullPage: true });
 
-      payload = { ...event, status: "Negotiation", requests: [{ ...req, booking_status: "DateHeld" }] };
+      payload = { ...event, status: "Negotiation", requests: [{ ...req, booking_status: "DateHeld" }], readiness: snapshot(0,0) };
       await page.reload();
       await expect(heading).toBeVisible();
       await expect.soft(facts.getByText("до 200 000 ₽", { exact: true })).toBeVisible();
@@ -93,7 +94,7 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
         expect.soft(await page.locator("header.top").evaluate(e => getComputedStyle(e).position)).toBe("sticky");
       }
 
-      payload = { ...event, status: "Confirmed", requests: [{ ...req, status: "Confirmed", booking_status: "Confirmed" }, venue] };
+      payload = { ...event, status: "Confirmed", requests: [{ ...req, status: "Confirmed", booking_status: "Confirmed" }, venue], readiness: snapshot(1,1) };
       await page.reload(); await expect(heading).toBeVisible();
       await expect.soft(readiness.getByText("2 / 2", { exact: true })).toBeVisible();
       await expect.soft(page.locator(".event-team-section").getByText("Подтверждено", { exact: true })).toHaveCount(2);
@@ -102,6 +103,29 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
       await page.screenshot({ path: info.outputPath(`${viewport.width}-confirmed.png`), fullPage: true });
 
+      if (viewport.width === 390 || viewport.width === 1440) {
+        payload = { ...event, requests: [{ ...req, booking_status:"Confirmed" }, venue], readiness: snapshot(1,1,[{booking_id:"dj-deal",obligation:{kind:"schedule_review",effective_state:"review_required",blocks_check_in:true}}]) };
+        await page.reload(); await expect(heading).toBeVisible();
+        await expect(readiness.getByText("2 / 2", { exact:true })).toBeVisible();
+        await expect(action).toContainText("Проверить условия допуска к событию");
+        await expect(action.getByRole("link")).toHaveAttribute("href","/deals/dj-deal");
+        await expect(action).not.toContainText("Все позиции подтверждены");
+        await page.screenshot({path:info.outputPath(`${viewport.width}-synthetic-blocker.png`),fullPage:true});
+        payload = { ...event, requests: [{ ...req, requirement_id:null, booking_status:"Confirmed" },{...venue,booking_status:"Cancelled"}], readiness:snapshot(0,0) };
+        viewer = true;
+        await page.reload(); await expect(heading).toBeVisible();
+        await expect(readiness.getByText("0 / 2",{exact:true})).toBeVisible();
+        await expect(readiness).toContainText("Без роли: 1");
+        await expect(page.getByRole("button",{name:"Редактировать состав"})).toHaveCount(0);
+        await expect(action.locator("a,button")).toHaveCount(0);
+        await page.screenshot({path:info.outputPath(`${viewport.width}-synthetic-unassigned-viewer.png`),fullPage:true});
+        payload = { ...event, requests: [{ ...req, booking_status:"DateHeld" }], readiness:snapshot(1,0) };
+        await page.reload(); await expect(heading).toBeVisible();
+        await expect(readiness).toContainText("Данные готовности не подтверждены");
+        await expect(readiness.locator("strong")).toHaveCount(0);
+        await expect(action.getByRole("button",{name:"Повторить загрузку события"})).toBeVisible();
+        viewer = false;
+      }
       failRead = true;
       await page.reload();
       await expect(page.getByRole("button", { name: "Повторить загрузку события" })).toBeVisible();
