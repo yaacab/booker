@@ -83,33 +83,42 @@ function svgTextWidth(parent: Element, value: string, cls: string, size: number)
  * glyph-height band. This is deliberately based on the actual SVG sector,
  * not its rectangular bbox (which includes large areas outside a wedge).
  */
+const sectorWidths = new WeakMap<SVGPathElement, Map<string, number>>();
 function sectorTextWidth(path: SVGPathElement, cx: number, y: number, halfHeight: number) {
-  let left = 0, right = 0;
-  for (let dy = -halfHeight; dy <= halfHeight; dy += Math.max(2, halfHeight / 4)) {
-    let l = 0, r = 0;
-    for (let dx = 1; dx <= 240; dx += 1) {
-      if (!path.isPointInFill(new DOMPoint(cx - dx, y + dy))) break;
-      l = dx;
+  let cache = sectorWidths.get(path);
+  if (!cache) { cache = new Map(); sectorWidths.set(path, cache); }
+  const key = `${cx}:${y}:${halfHeight}`;
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  let radius = 240;
+  const point = new DOMPoint();
+  // Text is middle-anchored, so use the smaller contiguous distance on
+  // either side of the centre for EVERY sampled row (including zero).
+  for (let i = 0; i <= 8 && radius > 0; i++) {
+    point.y = y - halfHeight + i * halfHeight / 4;
+    for (let dx = 0; dx <= radius; dx += 2) {
+      point.x = cx - dx;
+      if (!path.isPointInFill(point)) { radius = Math.max(0, dx - 2); break; }
+      point.x = cx + dx;
+      if (!path.isPointInFill(point)) { radius = Math.max(0, dx - 2); break; }
     }
-    for (let dx = 1; dx <= 240; dx += 1) {
-      if (!path.isPointInFill(new DOMPoint(cx + dx, y + dy))) break;
-      r = dx;
-    }
-    left = left ? Math.min(left, l) : l;
-    right = right ? Math.min(right, r) : r;
   }
-  return Math.max(0, left + right - 28);
+  const width = Math.max(0, radius * 2 - 12);
+  cache.set(key, width);
+  return width;
 }
-function safeTextRow(path: SVGPathElement, cx: number, y: number, centerY: number, halfHeight: number, minWidth = 0) {
-  let bestY = y, bestWidth = sectorTextWidth(path, cx, y, halfHeight);
-  if (bestWidth >= minWidth) return { y: bestY, width: bestWidth };
-  const towardCenter = Math.sign(centerY - y);
-  for (let shift = 3; shift <= 9 && towardCenter; shift += 3) {
-    const candidateY = y + towardCenter * shift;
-    const width = sectorTextWidth(path, cx, candidateY, halfHeight);
-    if (width > bestWidth) { bestY = candidateY; bestWidth = width; }
+function safeTextRow(path: SVGPathElement, cx: number, y: number, _centerY: number, halfHeight: number, minWidth = 0) {
+  const bandCenter = y - halfHeight * 0.4;
+  let best = { x: cx, y, width: sectorTextWidth(path, cx, bandCenter, halfHeight) };
+  // Angled sectors can narrow to a tab at the nominal axis. Centre the
+  // row in its neighbouring wide interior rather than clipping the text.
+  for (let dx = 10; dx <= 80 && best.width < minWidth + 8; dx += 10) {
+    for (const x of [cx - dx, cx + dx]) {
+      const width = sectorTextWidth(path, x, bandCenter, halfHeight);
+      if (width > best.width) best = { x, y, width };
+    }
   }
-  return { y: bestY, width: bestWidth };
+  return best;
 }
 function fittedLines(parent: Element, path: SVGPathElement, cx: number, y: number, raw: string,
   cls: string, initialSize: number, lineHeight: number, maxLines: number, centerY: number) {
@@ -123,7 +132,7 @@ function fittedLines(parent: Element, path: SVGPathElement, cx: number, y: numbe
       const candidate = line ? `${line} ${word}` : word;
       const width = safeTextRow(path, cx, y + row * lineHeight, centerY, fontSize * 0.8 + 4,
         svgTextWidth(parent, candidate, cls, fontSize)).width;
-      if (line && svgTextWidth(parent, candidate, cls, fontSize) > width) {
+      if (line && svgTextWidth(parent, candidate, cls, fontSize) > width - 8) {
         lines.push(line); line = word;
       } else line = candidate;
     }
@@ -131,7 +140,7 @@ function fittedLines(parent: Element, path: SVGPathElement, cx: number, y: numbe
     return lines;
   };
   const fits = (lines: string[], fontSize: number) => lines.every((line, i) =>
-    svgTextWidth(parent, line, cls, fontSize) <= safeTextRow(path, cx, y + i * lineHeight, centerY, fontSize * 0.8 + 4,
+    svgTextWidth(parent, line, cls, fontSize) + 8 <= safeTextRow(path, cx, y + i * lineHeight, centerY, fontSize * 0.8 + 4,
       svgTextWidth(parent, line, cls, fontSize)).width);
   let lines = wrapAt(size);
   while ((lines.length > maxLines || !fits(lines, size)) && size > 19) {
@@ -155,7 +164,7 @@ function fittedText(parent: Element, path: SVGPathElement, cx: number, y: number
       svgTextWidth(parent, line, cls, layout.size));
     const baseline = row.y, width = row.width;
     let visible = line;
-    const node = txt(parent, cx, baseline, visible, cls, layout.size, "middle", weight);
+    const node = txt(parent, row.x, baseline, visible, cls, layout.size, "middle", weight);
     node.setAttribute("data-m04-safe-width", String(f(width)));
     // Keep an extra typographic margin in case a web font finishes loading
     // after this face was measured. The SVG clip still provides the hard edge.
@@ -244,7 +253,7 @@ export class M04Engine {
     const p = this.pieces[id], c = CELLS[id], [cx, cy] = c.c, fs = FS, fc = p.face;
     while (fc.firstChild) fc.removeChild(fc.firstChild);
     const lbl = (F.label || PIECE_LABEL[id]).toUpperCase();
-    const displayLabel = F.label ? lbl : id === "date" ? "ДАТА" : id === "venue" ? "МЕСТО" : lbl;
+    const displayLabel = F.label ? lbl : id === "date" ? "ДАТА" : id === "venue" ? (F.kind === "text" && F.sub && F.sub !== "площадка" && F.text !== "Позже" ? "ЗАЛ" : "МЕСТО") : lbl;
     const clip = this.defs.querySelector(`#${this.uid}-c-${id} path`) as SVGPathElement;
     const fullValue = F.kind === "text" ? [F.text, F.sub].filter(Boolean).join(" · ") : F.value;
     const isIllustrative = "illustrative" in F && Boolean(F.illustrative);
@@ -261,21 +270,21 @@ export class M04Engine {
         if (k) el("line", { x1: f(X + (k * W) / imgs.length), x2: f(X + (k * W) / imgs.length), y1: c.y - 60, y2: c.y + c.h + 60, stroke: "rgba(233,194,122,.8)", "stroke-width": 1.4 }, fc);
       });
       el("ellipse", { cx: f(cx), cy: f(cy + 4 * fs), rx: f(c.w * 0.38), ry: f(32 * fs), fill: "rgba(36,18,8,.46)", filter: `url(#${this.uid}-soft)` }, fc);
-      fittedText(fc, clip, cx, cy - 26, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : displayLabel,
+      fittedText(fc, clip, cx, cy - 30, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : displayLabel,
         "m4-t-k", 19, 19, 1, cy, 600);
-      if (F.kind === "collage" && F.illustrative) fittedText(fc, clip, cx, cy - 51, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 14, 16, 1, cy, 600);
-      fittedText(fc, clip, cx, cy + 2, F.value, "m4-t-v", F.kind === "collage" ? 26 : 29, 20, 3, cy, 500);
+      if (F.kind === "collage" && F.illustrative) fittedText(fc, clip, cx, cy - 53, "ПРИМЕР", "m4-t-illustration", 14, 16, 1, cy, 600);
+      fittedText(fc, clip, cx, cy - 2, F.value, "m4-t-v", 22, 27, 3, cy, 500);
     } else {
       el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: `url(#${this.uid}-paper)` }, fc);
       if (F.img) {
         el("image", { href: F.img, x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, preserveAspectRatio: "xMidYMid slice", class: "m4-interior-face" }, fc);
         el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: "rgba(255,250,242,.70)", class: "m4-interior-wash" }, fc);
       }
-      fittedText(fc, clip, cx, cy - 26, displayLabel, "m4-t-k m4-dark", 19, 19, 1, cy, 600);
-      if (F.illustrative) fittedText(fc, clip, cx, cy - 51, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 14, 16, 1, cy, 600);
-      const primary = fittedText(fc, clip, cx, cy - 2, F.text, "m4-t-big", 29, 20, 2, cy, 500);
-      const subY = cy - 2 + primary.length * 20 + 4;
-      if (F.sub) fittedText(fc, clip, cx, subY, F.sub.toUpperCase(), "m4-t-sub", 16, 16, 2, cy, 500);
+      fittedText(fc, clip, cx, cy - 30, displayLabel, "m4-t-k m4-dark", 19, 19, 1, cy, 600);
+      if (F.illustrative) fittedText(fc, clip, cx, cy - 53, "ПРИМЕР", "m4-t-illustration", 14, 16, 1, cy, 600);
+      const primary = fittedText(fc, clip, cx, cy - 3, F.text, "m4-t-big", 22, 27, 2, cy, 500);
+      const subY = cy - 3 + primary.length * 27 + 1;
+      if (F.sub) fittedText(fc, clip, cx, subY, id === "rider" && F.sub === "требований" ? "ТРЕБ." : F.sub.toUpperCase(), "m4-t-sub", 15, 20, id === "venue" ? 1 : 2, cy, 500);
     }
   }
 

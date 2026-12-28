@@ -146,19 +146,22 @@ for (const width of [320, 390, 393, 720, 1440]) {
           rider:{matches:0,open:1,requirements:["Звук"]},budget:null}};
       await page.evaluate(value=>localStorage.setItem("booker.eventStudioMapDraft",JSON.stringify({draft:value,savedAt:new Date().toISOString()})),draft);
       await page.goto("/events/new");
-      await page.waitForFunction(()=>document.querySelectorAll("[data-m04-piece]").length>=5);
+      await page.waitForFunction(({artist,venue})=>Array.from(document.querySelectorAll("[data-m04-piece]")).some(el=>el.getAttribute("aria-label")?.includes(artist))&&Array.from(document.querySelectorAll("[data-m04-piece]")).some(el=>el.getAttribute("aria-label")?.includes(venue)), {artist:coreSummaryFixture.artistName,venue:coreSummaryFixture.venueName}, {timeout:20_000});
+      await page.evaluate(()=>document.fonts.ready);
       const labels=await page.locator("[data-m04-piece]").evaluateAll(nodes=>{
-        type Row={value:string|null;width:number;safe:number;fontSize:number;box:{x:number;y:number;width:number;height:number}};
+        type Row={value:string|null;width:number;safe:number;inside:boolean;fontSize:number;box:{x:number;y:number;width:number;height:number}};
         type Label={id:string;label:string|null;clipExists:boolean;fits:boolean;readable:boolean;rows:Row[]};
         const byPiece=new Map<string,Label>();
         nodes.filter(node=>getComputedStyle(node).opacity!=="0"&&node.getAttribute("aria-hidden")!=="true").forEach(node=>{
           const texts=Array.from(node.querySelectorAll(".m4-face text")) as SVGTextElement[];
           const clip=node.getAttribute("data-m04-clip");
-          const clipExists=!!node.closest("svg")?.querySelector(`#${clip} path`);
+          const path=node.closest("svg")?.querySelector(`#${clip} path`) as SVGPathElement|null;
+          const clipExists=!!path;
           const rows=texts.map(text=>({value:text.textContent,width:text.getComputedTextLength(),safe:Number(text.getAttribute("data-m04-safe-width")),
+            inside:(()=>{const b=text.getBBox();return !!path&&[0,.25,.5,.75,1].every(x=>[0,.5,1].every(y=>path.isPointInFill(new DOMPoint(b.x+b.width*x,b.y+b.height*y))));})(),
             fontSize:Number(text.getAttribute("font-size")),box:(()=>{const r=text.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()}));
           const result:Label={id:node.getAttribute("data-m04-piece")??"",label:node.getAttribute("aria-label"),clipExists,
-            fits:clipExists&&rows.every(row=>row.safe>0&&row.width<=row.safe+1),readable:rows.every(row=>row.fontSize>=14),rows};
+            fits:clipExists&&rows.every(row=>row.value!=="…"&&row.inside&&row.safe>0&&row.width<=row.safe+1)&&rows.every((a,i)=>rows.slice(i+1).every(b=>a.box.y+a.box.height<=b.box.y+1||b.box.y+b.box.height<=a.box.y+1||a.box.x+a.box.width<=b.box.x+1||b.box.x+b.box.width<=a.box.x+1)),readable:rows.every(row=>row.fontSize>=14),rows};
           const previous=byPiece.get(result.id);
           if(!previous||String(result.label).length>String(previous.label).length)byPiece.set(result.id,result);
         });
@@ -167,7 +170,7 @@ for (const width of [320, 390, 393, 720, 1440]) {
       await page.screenshot({path:info.outputPath(`m04-segment-labels-${width}.png`)});
       expect(labels.length).toBeGreaterThanOrEqual(5);
       expect(labels.every(label=>label.label?.endsWith("— изменить"))).toBe(true);
-      expect(labels.every(label=>label.fits&&label.readable)).toBe(true);
+      expect(labels.filter(label=>!label.fits||!label.readable)).toEqual([]);
     } finally {await context.close();}
   });
 }
