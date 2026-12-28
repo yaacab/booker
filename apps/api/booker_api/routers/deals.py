@@ -41,6 +41,7 @@ from booker_api.event_day import (
     check_out_event,
     resource_name,
 )
+from booker_api.event_estimate import request_estimate_evidence
 from booker_api.event_readiness import build_event_readiness
 from booker_api.external_evidence import effective_review_state
 from booker_api.file_scan import safe_media_type, scan_upload
@@ -592,6 +593,7 @@ def get_event(event_id: str, user: User = Depends(current_user), db: Session = D
         elif version and version.total_rub > 0:
             item["offer_total_rub"] = version.total_rub
         # An unresolved active version is unknown, not a zero-price/no-offer response.
+        item["estimate"] = request_estimate_evidence(db, event, req, offer, booking, version)
         requests.append(item)
     db.commit()
     return {
