@@ -200,7 +200,8 @@ test("real same-workspace artists have stable selection and exact private tariff
   await expect(profileMetric.locator(".cabinet-metric-hint")).not.toContainText(b.name);
   await expect(page.getByText(`Профиль в сводке: ${a.name}`, { exact: true })).toBeVisible();
   await expect(page.getByTestId("performer-draft-banner")).toContainText(a.name);
-  await expect(page.getByRole("link", { name: "Смотреть профиль", exact: true })).toHaveAttribute("href", aPath);
+  await expect(page.getByRole("link", { name: "Смотреть профиль", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Настроить профиль", exact: true })).toHaveAttribute("href", "/cabinet/performer/services");
   await expect(page.getByRole("progressbar", { name: "Полнота профиля" })).toHaveAttribute("value", String(readiness.score));
   await page.screenshot({ path: info.outputPath("real-multi-artist-home-readiness-a.png") });
   await page.goto("/cabinet/performer/services");

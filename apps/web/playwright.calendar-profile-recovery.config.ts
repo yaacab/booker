@@ -5,6 +5,7 @@ import isolated from "./playwright.support-isolated.config";
 export default defineConfig(isolated, {
   testMatch: [
     "artist-calendar-read-error.spec.ts",
+    "performer-first-visit.spec.ts",
     "favorites-list-read-error.spec.ts",
     "venue-profile-read-error.spec.ts",
     "venue-calendar-read-error.spec.ts",

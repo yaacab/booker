@@ -3,7 +3,7 @@ import { API_BASE } from "./helpers";
 
 const roles = [
   { kind: "customer", route: "/cabinet/customer", links: ["/events/new", "/search?kind=artist", "/briefs"] },
-  { kind: "artist", route: "/cabinet/performer", links: ["/cabinet/performer/requests", "/cabinet/performer/calendar", "/briefs", "/artists/review-artist"] },
+  { kind: "artist", route: "/cabinet/performer", links: ["/cabinet/performer/requests", "/cabinet/performer/calendar", "/briefs", "/cabinet/performer/services"] },
   { kind: "venue", route: "/cabinet/venue", links: ["/cabinet/venue/requests", "/cabinet/venue/halls", "/cabinet/venue/calendar"] },
 ] as const;
 

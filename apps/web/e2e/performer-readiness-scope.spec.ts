@@ -10,7 +10,7 @@ const valid=(artistId:string,complete:boolean)=>({
   items:[{id:"catalog_profile",label:"Создан профиль поставщика",done:true},
     {id:"publication_enabled",label:"Публичная карточка включена владельцем",done:complete}],
 });
-const variants=["mismatch-ready","mismatch-draft","matched","singleton","absent","failed"] as const;
+const variants=["mismatch-ready","mismatch-draft","matched","singleton","absent","failed","viewer-draft"] as const;
 for(const mode of variants){
   test(`performer profile readiness binds exact dashboard target: ${mode}`,async({browser,baseURL})=>{
     test.setTimeout(90_000);
@@ -21,7 +21,7 @@ for(const mode of variants){
         reducedMotion:"reduce",serviceWorkers:"block",proxy:{server:"http://127.0.0.1:9",bypass:"127.0.0.1"}});
       try{
         let compFailure=mode==="failed",writes=0,compReads=0;
-        const targets=mode==="absent"?[]:mode==="singleton"?[a]:[a,b];
+        const targets=mode==="absent"?[]:(mode==="singleton"||mode==="viewer-draft")?[a]:[a,b];
         await context.addInitScript(({origin,orgId,stored})=>{
           if(location.origin!==origin)return;
           localStorage.setItem("booker.token","readiness-fixture-session");
@@ -35,7 +35,7 @@ for(const mode of variants){
           const reply=(json:unknown,status=200)=>route.fulfill({status,headers,json});
           if(req.method()==="OPTIONS")return route.fulfill({status:204,headers});
           if(req.method()!=="GET"){if(url.pathname!=="/analytics/events")writes++;return reply({detail:"read only"},405);}
-          if(url.pathname==="/me")return reply({email:"readiness@example.invalid",organizations:[org],active_organization_id:org.id});
+          if(url.pathname==="/me")return reply({email:"readiness@example.invalid",organizations:[{...org,role:mode==="viewer-draft"?"viewer":"owner"}],active_organization_id:org.id});
           if(url.pathname.endsWith("/calendar-targets"))return reply({items:targets});
           if(url.pathname.endsWith("/supply-completeness")){
             compReads++;
@@ -46,7 +46,7 @@ for(const mode of variants){
             ]});
             if(mode==="mismatch-ready")return reply(valid(b.resource_id,true));
             if(mode==="mismatch-draft")return reply(valid(b.resource_id,false));
-            return reply(valid(a.resource_id,mode!=="singleton"));
+            return reply(valid(a.resource_id,mode!=="singleton"&&mode!=="viewer-draft"));
           }
           const artist=targets.find(t=>url.pathname===`/artists/${t.resource_id}`);
           if(artist)return reply({id:artist.resource_id,name:artist.label,category:"dj",city:"Москва",rider:{},tariffs:[],slots:[],publication_enabled:false,publication_eligible:false});
@@ -75,7 +75,7 @@ for(const mode of variants){
           await expect(main.locator(".workspace-profile-score")).toContainText("100%");
           await expect(main.getByTestId("performer-draft-banner")).toHaveCount(0);
         }
-        if(mode==="singleton"){
+        if(mode==="singleton"||mode==="viewer-draft"){
           await expect(metric.locator(".cabinet-metric-value")).toHaveText("50%");
           await expect(main.getByTestId("performer-draft-banner")).toBeVisible();
           await expect(main.locator(".workspace-profile-score")).toContainText("50%");
@@ -85,8 +85,14 @@ for(const mode of variants){
           await expect(main.locator(".workspace-profile-score")).toContainText("0%");
           await expect(main.getByTestId("performer-draft-banner")).toHaveCount(0);
           await expect(main.getByText("Готово к выдаче",{exact:true})).toHaveCount(0);
-        }else{
-          await expect(main.locator(":scope > .cabinet-hero > .cabinet-hero-actions > a").last()).toHaveAttribute("href",`/artists/${a.resource_id}`);
+        }
+        const hero=main.locator(":scope > .cabinet-hero > .cabinet-hero-actions");
+        if(mode==="matched"||mode==="failed") {
+          await expect(hero.getByRole("link",{name:"Смотреть профиль"})).toHaveAttribute("href",`/artists/${a.resource_id}`);
+        } else {
+          await expect(hero.getByRole("link",{name:"Смотреть профиль"})).toHaveCount(0);
+          if(mode==="viewer-draft") await expect(hero.getByRole("link",{name:"Настроить профиль"})).toHaveCount(0);
+          else await expect(hero.getByRole("link",{name:"Настроить профиль"})).toHaveAttribute("href","/cabinet/performer/services");
         }
         if(targets.length>1){
           await expect(metric).toContainText("Артист A");

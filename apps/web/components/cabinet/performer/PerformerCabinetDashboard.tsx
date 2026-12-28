@@ -48,13 +48,14 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
     section === "home" &&
     Boolean(profileCompleteness) &&
     profileCompleteness?.publication_enabled === false;
+  const canShowPublicProfile = Boolean(artistId && profileReadiness === "matched" && profileCompleteness?.eligible === true && profileCompleteness?.publication_enabled === true);
   const actions = section === "calendar"
     ? [{ href: "#calendar-manage", label: "Открыть свободные даты", primary: true }]
     : section === "requests"
       ? [{ href: "/cabinet/performer/calendar", label: "Открыть календарь" }]
       : section === "services"
         ? isWriteRole(role) ? [{ href: "#performer-service-form", label: "Добавить услугу", primary: true }] : []
-        : [{ href: "/cabinet/performer/requests", label: "Открыть заявки", primary: true }, { href: "/cabinet/performer/calendar", label: "Календарь" }, { href: artistId ? `/artists/${artistId}` : "/cabinet/performer/services", label: "Смотреть профиль" }];
+        : [{ href: "/cabinet/performer/requests", label: "Открыть заявки", primary: true }, { href: "/cabinet/performer/calendar", label: "Календарь" }, ...(canShowPublicProfile ? [{ href: `/artists/${artistId}`, label: "Смотреть профиль" }] : isWriteRole(role) ? [{ href: "/cabinet/performer/services", label: "Настроить профиль" }] : [])];
 
   const partialDealsAlert = dealDetailsPartial ? <div className="cabinet-alert">
     <p role="alert">Не удалось загрузить данные некоторых сделок. Проверьте сделки или повторите загрузку.</p>

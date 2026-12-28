@@ -70,6 +70,8 @@ test("actual complete draft can be explicitly published and removed, with no aut
   });
   await injectSession(page, owner.token, org.id);
   await page.goto("/cabinet/performer");
+  await expect(page.getByRole("link", { name: "Настроить профиль", exact: true })).toHaveAttribute("href", "/cabinet/performer/services");
+  await expect(page.getByRole("link", { name: "Смотреть профиль", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "К публикации", exact: true }).click();
   const widget = publicationWidget(page);
   const toggle = widget.getByTestId("performer-publication-toggle");
@@ -89,12 +91,19 @@ test("actual complete draft can be explicitly published and removed, with no aut
   await expect(widget.getByTestId("performer-publication-status")).toContainText("Публичная карточка включена");
   expect(await privateProfile()).toMatchObject({ publication_enabled: true, publication_eligible: true, publication_state_version: 1 });
   expect((await request.get(API_BASE + path)).status()).toBe(200);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({width,height:900});
+    await expect(page.getByRole("link", { name: "Смотреть профиль", exact: true })).toHaveAttribute("href",path);
+    await expect(page.getByRole("link", { name: "Настроить профиль", exact: true })).toHaveCount(0);
+  }
   const disabled = changed(false);
   await toggle.click();
   expect((await disabled).status()).toBe(200);
   await expect(toggle).toHaveText("Опубликовать в каталоге");
   await expect(toggle).toBeEnabled();
   expect(await privateProfile()).toMatchObject({ ...ready, publication_state_version: 2 });
+  await expect(page.getByRole("link", { name: "Настроить профиль", exact: true })).toHaveAttribute("href", "/cabinet/performer/services");
+  await expect(page.getByRole("link", { name: "Смотреть профиль", exact: true })).toHaveCount(0);
   expect((await request.get(API_BASE + path)).status()).toBe(404);
   expect(writes).toEqual([{ enabled: true, state_version: 0 }, { enabled: false, state_version: 1 }]);
   expect(unexpected).toEqual([]);
