@@ -148,3 +148,48 @@ def test_assembly_windows_for_wrong_resource_never_confirm():
     windows = (AssemblyWindow(ResourceRef("hall", "h2", "v1"), START, END, 0, 0),
         AssemblyWindow(ARTIST, START, END, 0, 0))
     assert states(ctx, evidence(ctx, assembly_windows=windows))[0] == "unknown"
+
+
+def test_unrelated_schedule_cannot_match_broad_public_window():
+    ctx = replace(CTX, requires_assembly=True)
+    broad_end = END + timedelta(days=3)
+    broad = tuple(
+        PublishedWindow(resource, START, broad_end, broad_end, True)
+        for resource in (HALL, ARTIST)
+    )
+    later = (
+        AssemblyWindow(HALL, START + timedelta(days=1), END + timedelta(days=1), 0, 0),
+        AssemblyWindow(ARTIST, START + timedelta(days=1), END + timedelta(days=1), 0, 0),
+    )
+    assert states(ctx, evidence(ctx, published_windows=broad, assembly_windows=later))[1]["assembly"] == "unknown"
+    partly_unrelated = (replace(later[0], starts_at=START, ends_at=END), later[1])
+    assert states(ctx, evidence(ctx, published_windows=broad, assembly_windows=partly_unrelated))[1]["assembly"] == "unknown"
+
+
+def test_buffer_only_intersection_does_not_bind_assignment_to_event():
+    ctx = replace(CTX, requires_assembly=True)
+    broad = tuple(
+        PublishedWindow(resource, START - timedelta(hours=2), END + timedelta(hours=2), END + timedelta(hours=2), True)
+        for resource in (HALL, ARTIST)
+    )
+    spans = (
+        AssemblyWindow(HALL, START, END, 0, 0),
+        AssemblyWindow(ARTIST, END, END + timedelta(minutes=30), 1, 0),
+    )
+    assert states(ctx, evidence(ctx, published_windows=broad, assembly_windows=spans))[1]["assembly"] == "unknown"
+
+
+def test_unrelated_extra_schedule_does_not_invent_event_conflict():
+    ctx = replace(CTX, requires_assembly=True)
+    broad_end = END + timedelta(days=3)
+    broad = tuple(
+        PublishedWindow(resource, START, broad_end, broad_end, True)
+        for resource in (HALL, ARTIST)
+    )
+    extra = (
+        AssemblyWindow(HALL, START, END, 0, 0),
+        AssemblyWindow(ARTIST, START, END, 0, 0),
+        AssemblyWindow(HALL, START + timedelta(days=1), END + timedelta(days=1), 0, 0),
+        AssemblyWindow(HALL, START + timedelta(days=1, minutes=1), END + timedelta(days=1), 0, 0),
+    )
+    assert states(ctx, evidence(ctx, published_windows=broad, assembly_windows=extra))[1]["assembly"] == "unknown"

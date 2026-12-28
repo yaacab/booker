@@ -213,6 +213,11 @@ def _assembly(ctx: CompatibilityContext, ev: CompatibilityEvidence) -> State:
             or window.resource not in resources
             or not all(_aware(dt) for dt in (window.starts_at, window.ends_at))
             or _utc(window.starts_at) >= _utc(window.ends_at)
+            # Without an immutable assignment ID, only a nonempty intersection
+            # of the unbuffered assignment with this event is usable evidence.
+            # A broad public window or setup buffer cannot bind another event.
+            or _utc(window.starts_at) >= _utc(ctx.ends_at)
+            or _utc(window.ends_at) <= _utc(ctx.starts_at)
             or not _nonnegative(window.buffer_before_min)
             or not _nonnegative(window.buffer_after_min)
         ):
