@@ -16,6 +16,8 @@ export type M04Submitted = { eventId: string; reused: boolean } | null;
 type Props = EventStudioMapProps & { submitted: M04Submitted; onGoEvent: () => void; onGoHome: () => void };
 
 const ph = (id: string, w = 700) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=72`;
+// Shared by the crop and its inset keyline, in a 240 × 184 frame.
+const CHOICE_PATH = "M18 27 H94 C110 27 96 24 96 15 C96 -3 138 -3 138 15 C138 24 124 27 140 27 H196 Q212 27 212 43 V75 C212 90 216 78 225 78 C243 78 243 117 225 117 C216 117 212 105 212 120 V166 Q212 182 196 182 H18 Q2 182 2 166 V92 C2 77 6 89 15 89 C34 89 34 50 15 50 C6 50 2 62 2 47 V43 Q2 27 18 27 Z";
 const FORMATS = [
   { id: "private", title: "Частная вечеринка", note: "Друзья, музыка, свой ритм", img: ph("1470337458703-46ad1756a187") },
   { id: "wedding", title: "Свадьба", note: "Церемония и банкет", img: ph("1519167758481-83f550bb49b3") },
@@ -510,6 +512,14 @@ export default function M04Puzzle(p: Props) {
             {(sec === "artist" || sec === "venue") && <span className="m4-fine">{sec === "artist" ? "до 3 артистов · выбор — ещё не бронь" : "площадка и конкретный зал · вместимость из каталога"}</span>}
             {editing === sec && <button type="button" className="m4-chip m4-clear" onClick={() => void clearPiece()}>Убрать из события</button>}
           </div>
+          <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
+            <defs>
+              <path id="m4-choice-shape" d={CHOICE_PATH} />
+              <clipPath id="m4-choice-clip" clipPathUnits="objectBoundingBox">
+                <use href="#m4-choice-shape" transform="scale(.004166667 .005434783)" />
+              </clipPath>
+            </defs>
+          </svg>
           <div className="m4-car" role="listbox" aria-label={PIECE_LABEL[sec]} tabIndex={0} onKeyDown={onKey} onPointerDown={onDown} onPointerUp={onUp} onWheel={onWheel}>
             {opts.map((o, i) => {
               const d = i - cur, a = Math.abs(d);
@@ -523,6 +533,9 @@ export default function M04Puzzle(p: Props) {
                   className={`m4-card${o.img ? " has-img" : ""}${o.kind ? ` is-${o.kind}` : ""}${a === 0 ? " is-center" : ""}${a === 3 ? " is-far" : ""}`} style={style} tabIndex={a === 0 ? 0 : -1}
                   onClick={() => { if (a !== 0) setCur(i); void activate(o); }}
                   onMouseEnter={() => a === 0 && eng.current?.hint(sec, !isFilled(v, sec))} onMouseLeave={() => eng.current?.hint(sec, false)}>
+                  <svg className="m4-edge" aria-hidden="true" viewBox="0 0 240 184" preserveAspectRatio="none">
+                    <use href="#m4-choice-shape" />
+                  </svg>
                   {o.img ? <span className="m4-card-img" style={{ backgroundImage: `url("${o.img}")` }} /> : null}
                   <span className="m4-card-k">{o.kind === "defer" ? PIECE_LABEL[sec] : sec === "date" ? o.sub : PIECE_LABEL[sec]}</span>
                   {o.kind === "defer" && <span className="m4-card-star" aria-hidden>✦</span>}

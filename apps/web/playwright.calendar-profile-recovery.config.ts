@@ -46,6 +46,7 @@ export default defineConfig(isolated, {
     "event-read-recovery.spec.ts",
     "studio-create-success-real.spec.ts",
     "studio-m04-finale-reduced.spec.ts",
+    "studio-m04-pieces.spec.ts",
     "home-owner-fixes.spec.ts",
     "control-room-own-event-facts.spec.ts",
     "deal-chat-idempotency.spec.ts",
