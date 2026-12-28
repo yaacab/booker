@@ -44,6 +44,7 @@ test("sole admin regenerates a kit and recovers through the real API on mobile",
   await page.getByRole("button", { name: "Перейти ко входу" }).click();
   await page.getByLabel("Email", { exact: true }).fill(credentials.email);
   await page.getByLabel("Пароль", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: "Ввести код Authenticator", exact: true }).click();
   await page.getByRole("textbox", { name: "Код из приложения-аутентификатора" }).fill(fixtureTotp(secret));
   await page.getByRole("button", { name: "Войти", exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);

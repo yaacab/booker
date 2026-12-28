@@ -72,6 +72,7 @@ export default defineConfig(isolated, {
     "performer-requests-header.spec.ts",
     "calendar-header.spec.ts",
     "calendar-polish.spec.ts",
+    "auth-ui-details.spec.ts",
     "artist-publication-ready-off.spec.ts",
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",

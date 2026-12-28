@@ -86,3 +86,73 @@ html[data-edition="black"] .site-content .login-secondary-actions button{backgro
 html[data-edition="black"] .site-content .login-demo-note{margin-bottom:0}
 @media(max-width:900px){html[data-edition="black"] .site-content .login-fields{min-height:0;padding:32px;border-radius:24px}html[data-edition="black"] .site-content .login-fields h1{font-size:32px}}
 @media(max-width:480px){html[data-edition="black"] .site-content .login-fields{padding:24px 20px}html[data-edition="black"] .site-content .login-story{display:none}}
+
+/* Public sign-in controls only; staff recovery and the shared story/chrome keep their layouts. */
+.site-content .login-fields .auth-public-form .auth-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--edition-text);
+}
+.site-content .login-fields .auth-field small,
+.site-content .login-fields .auth-role-summary small {
+  color: var(--edition-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.site-content .login-fields .auth-field .auth-field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.site-content .login-fields .auth-password-control {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: stretch;
+  gap: 8px;
+}
+.site-content .login-fields .auth-password-control input { min-width: 0; }
+.site-content .login-fields .auth-public-form :is(.auth-password-toggle, .auth-factor-toggle) {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+  box-shadow: none;
+}
+.site-content .login-fields .auth-public-form .auth-2fa {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.site-content .login-fields .auth-2fa > div { width: 100%; }
+.site-content .login-fields .auth-factor-toggle {
+  background: transparent;
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+}
+.site-content .login-fields .auth-public-form .auth-role-picker .role-option {
+  min-height: 66px;
+  text-align: left;
+  padding: 10px 12px;
+}
+.site-content .login-fields .auth-public-form .auth-role-picker .role-option > span:first-child { padding-left: 0; }
+.site-content .login-fields .auth-role-summary {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--edition-line);
+  border-radius: 12px;
+  text-align: left;
+}
+@media (max-width:480px) {
+  .site-content[data-section="login"] .login-fields form.auth-form-login { padding: 16px; }
+}
+@layer booker-cream {
+  html[data-booker-theme="cream"] .site-content .login-fields button.auth-factor-toggle {
+    background: transparent !important;
+    border-color: transparent !important;
+    color: #61471b !important;
+  }
+}
