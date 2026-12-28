@@ -2610,16 +2610,34 @@ def add_dispute_evidence(
 @router.get("/requests/{request_id}/conversation")
 def request_conversation(
     request_id: str,
+    response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    x_booker_org: str | None = Header(default=None, alias="X-Booker-Org"),
 ):
-    req = db.get(Request, request_id)
-    if not req:
-        raise HTTPException(404, "Заявка не найдена")
-    conv = db.query(Conversation).filter(Conversation.request_id == req.id).one_or_none()
-    if not conv:
-        raise HTTPException(404, "Диалог не найден")
-    _req, customer_org_id, supplier_org_id = _require_conversation_access(db, user, conv)
+    private_headers = {"Cache-Control": "private, no-store", "Vary": "Authorization, X-Booker-Org"}
+    try:
+        req = db.get(Request, request_id)
+        if not req:
+            raise HTTPException(404, "Заявка не найдена")
+        conv = db.query(Conversation).filter(Conversation.request_id == req.id).one_or_none()
+        if not conv:
+            raise HTTPException(404, "Диалог не найден")
+        _req, customer_org_id, supplier_org_id = _require_conversation_access(db, user, conv)
+        side, acting_org_id, member = _resolve_acting_party(
+            db,
+            user,
+            customer_org_id,
+            supplier_org_id,
+            x_booker_org=x_booker_org,
+            claimed_side=None,
+            writer_required=False,
+        )
+    except HTTPException as exc:
+        # In particular, don't cache a denial for another authenticated workspace.
+        exc.headers = {**(exc.headers or {}), **private_headers}
+        raise
+    response.headers.update(private_headers)
     messages = (
         db.query(Message)
         .filter(Message.conversation_id == conv.id)
@@ -2629,9 +2647,13 @@ def request_conversation(
     return {
         "conversation_id": conv.id,
         "request_id": req.id,
+        "request_status": req.status,
         "booking_id": conv.booking_id,
         "customer_org_id": customer_org_id,
         "supplier_org_id": supplier_org_id,
+        "viewer_org_id": acting_org_id,
+        "viewer_side": side,
+        "can_write": member.role in {"owner", "admin", "manager"},
         "messages": [
             _message_payload(message)
             for message in messages
