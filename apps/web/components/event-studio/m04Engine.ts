@@ -11,8 +11,8 @@ export const PIECE_LABEL: Record<PieceId, string> = {
 
 export type Face =
   | { kind: "photo"; img: string; value: string; label?: string }
-  | { kind: "collage"; imgs: string[]; value: string; label?: string }
-  | { kind: "text"; text: string; sub?: string; label?: string };
+  | { kind: "collage"; imgs: string[]; value: string; label?: string; illustrative?: boolean }
+  | { kind: "text"; text: string; sub?: string; label?: string; img?: string; illustrative?: boolean };
 
 const NS = "http://www.w3.org/2000/svg";
 const C0: [number, number] = [360, 305];
@@ -149,10 +149,16 @@ export class M04Engine {
       });
       el("ellipse", { cx: f(cx), cy: f(cy + 4 * fs), rx: f(c.w * 0.38), ry: f(32 * fs), fill: "rgba(36,18,8,.46)", filter: `url(#${this.uid}-soft)` }, fc);
       txt(fc, cx, cy - 10 * fs, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : lbl, "m4-t-k", 9.5 * fs);
+      if (F.kind === "collage" && F.illustrative) txt(fc, cx, cy - 39 * fs, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 6.5 * fs, "middle", 600);
       wrap(F.value, F.kind === "collage" ? 12 : 15).slice(0, 2).forEach((l, i) => txt(fc, cx, cy + 12 * fs + i * 19 * fs, l, "m4-t-v", (F.kind === "collage" ? 16 : 19) * fs));
     } else {
       el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: `url(#${this.uid}-paper)` }, fc);
+      if (F.img) {
+        el("image", { href: F.img, x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, preserveAspectRatio: "xMidYMid slice", class: "m4-interior-face" }, fc);
+        el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: "rgba(255,250,242,.70)", class: "m4-interior-wash" }, fc);
+      }
       txt(fc, cx, cy - 18 * fs, lbl, "m4-t-k m4-dark", 9.5 * fs);
+      if (F.illustrative) txt(fc, cx, cy - 39 * fs, "ИЛЛЮСТРАЦИЯ", "m4-t-illustration", 6.5 * fs, "middle", 600);
       txt(fc, cx, cy + 10 * fs, F.text, "m4-t-big", (F.text.length > 7 ? 22 : 28) * fs);
       el("circle", { cx: f(cx), cy: f(cy + 21 * fs), r: 1.8 * fs, fill: "#c9a467" }, fc);
       if (F.sub) txt(fc, cx, cy + 36 * fs, F.sub.toUpperCase(), "m4-t-sub", 8.5 * fs);

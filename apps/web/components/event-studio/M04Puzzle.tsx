@@ -8,6 +8,7 @@ import type { TalentItem, VenueItem } from "./types";
 import { toVisual, fromVisual, type VisualDraft } from "./v5Adapter";
 import { M04Engine, RING, PIECE_LABEL, type Face, type PieceId } from "./m04Engine";
 import { PILOT_CITIES } from "@/lib/copy";
+import { m04InteriorImage } from "./m04InteriorArt";
 import { apiBase } from "@/lib/api";
 import { resolveFinaleArt } from "./m04FinaleArt";
 import "./m04-puzzle.css";
@@ -54,7 +55,7 @@ const isFilled = (v: V, id: PieceId) =>
     : id === "artist" ? v.artists.length > 0 || !!v.artistsDeferred : id === "venue" ? !!v.venue || !!v.venueDeferred
       : id === "rider" ? !!v.rider : v.budget !== null;
 
-type Opt = { key: string; title: string; sub?: string; img?: string; kind?: "defer" | "skeleton" | "error" | "empty"; talent?: TalentItem; venue?: VenueItem; value?: string | number };
+type Opt = { key: string; title: string; sub?: string; img?: string; kind?: "defer" | "skeleton" | "error" | "empty"; talent?: TalentItem; venue?: VenueItem; value?: string | number; illustrative?: boolean };
 
 export default function M04Puzzle(p: Props) {
   const v = useMemo<V>(() => toVisual(p.draft) as V, [p.draft]);
@@ -99,22 +100,22 @@ export default function M04Puzzle(p: Props) {
   const hallNeedsChoice = !!(v.venue && (v.hall || v.hallId) && !selectedHall);
   const faceFor = useCallback((id: PieceId, x: V): Face => {
     switch (id) {
-      case "format": { const fm = FORMATS.find((q) => q.id === x.format) ?? FORMATS[5]; return { kind: "photo", img: fm.img, value: fm.title }; }
-      case "date": { const d = x.dateISO ? new Date(`${x.dateISO}T12:00:00Z`) : null; return { kind: "text", text: d ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : "—", sub: `${x.time ?? ""} · ${x.city ?? ""}` }; }
-      case "guests": return { kind: "text", text: String(x.guests ?? "—"), sub: "гостей" };
+      case "format": { const fm = FORMATS.find((q) => q.id === x.format) ?? FORMATS[5]; return { kind: "photo", img: m04InteriorImage("format", fm.id) ?? fm.img, value: fm.title }; }
+      case "date": { const d = x.dateISO ? new Date(`${x.dateISO}T12:00:00Z`) : null; return { kind: "text", text: d ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : "—", sub: `${x.time ?? ""} · ${x.city ?? ""}`, img: m04InteriorImage("date", "date") }; }
+      case "guests": return { kind: "text", text: String(x.guests ?? "—"), sub: "гостей", img: m04InteriorImage("guests", String(x.guests ?? "")) };
       case "artist": {
         if (x.artistsDeferred || !x.artists.length) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const ts = x.artists.map((a) => talentById(a)), names = ts.map((t, i) => t?.name ?? known.artists[x.artists[i]] ?? `Артист ${i + 1}`);
-        if (ts.length > 1) return { kind: "collage", imgs: ts.map((t) => t?.mediaUrl || FORMATS[4].img), value: names.join(" + ") };
-        return ts[0]?.mediaUrl ? { kind: "photo", img: ts[0].mediaUrl, value: names[0] } : { kind: "text", text: names[0].split(" ")[0], sub: ts[0]?.roleLabel ?? "артист" };
+        if (ts.length > 1) return { kind: "collage", imgs: ts.map((t, i) => m04InteriorImage("artist", x.artists[i], t?.mediaUrl) ?? FORMATS[4].img), value: names.join(" + "), illustrative: ts.some((t) => !t?.mediaUrl?.trim()) };
+        return ts[0]?.mediaUrl ? { kind: "photo", img: m04InteriorImage("artist", x.artists[0], ts[0].mediaUrl)!, value: names[0] } : { kind: "text", text: names[0].split(" ")[0], sub: ts[0]?.roleLabel ?? "артист", img: m04InteriorImage("artist", x.artists[0]), illustrative: true };
       }
       case "venue": {
         if (x.venueDeferred || !x.venue) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const vn = venueById(x.venue), name = vn?.name ?? "Площадка", val = x.hall ? `${name} · ${x.hall}` : name;
-        return vn?.mediaUrl ? { kind: "photo", img: vn.mediaUrl, value: val } : { kind: "text", text: name.length > 12 ? name.slice(0, 11) + "…" : name, sub: x.hall ?? "площадка" };
+        return vn?.mediaUrl ? { kind: "photo", img: m04InteriorImage("venue", x.venue, vn.mediaUrl)!, value: val } : { kind: "text", text: name.length > 12 ? name.slice(0, 11) + "…" : name, sub: x.hall ?? "площадка", img: m04InteriorImage("venue", x.venue), illustrative: true };
       }
-      case "rider": { const n = x.rider?.requirements?.length ?? 0; return { kind: "text", text: n ? String(n) : "Без", sub: n ? "требований" : "особых требований" }; }
-      case "budget": return { kind: "text", text: x.budget ? (x.budget % 1000 === 0 ? `${x.budget / 1000} тыс` : new Intl.NumberFormat("ru-RU").format(x.budget)) : "—", sub: "₽ · лимит" };
+      case "rider": { const n = x.rider?.requirements?.length ?? 0; const art = x.rider?.requirements?.find((r) => RIDER.includes(r)) ?? RIDER[0]; return { kind: "text", text: n ? String(n) : "Без", sub: n ? "требований" : "особых требований", img: m04InteriorImage("rider", art) }; }
+      case "budget": return { kind: "text", text: x.budget ? (x.budget % 1000 === 0 ? `${x.budget / 1000} тыс` : new Intl.NumberFormat("ru-RU").format(x.budget)) : "—", sub: "₽ · лимит", img: m04InteriorImage("budget", String(x.budget ?? "")) };
     }
   }, [talentById, venueById, known.artists]);
 
@@ -242,17 +243,17 @@ export default function M04Puzzle(p: Props) {
   /* ---------- carousel options ---------- */
   const opts: Opt[] = useMemo(() => {
     switch (sec) {
-      case "format": return FORMATS.map((f) => ({ key: f.id, title: f.title, sub: f.note, img: f.img }));
+      case "format": return FORMATS.map((f) => ({ key: f.id, title: f.title, sub: f.note, img: m04InteriorImage("format", f.id) }));
       case "date": return []; // native date picker in the controls row
-      case "guests": return GUESTS.map((n) => ({ key: String(n), title: n >= 300 ? "300+" : String(n), sub: "гостей", value: n }));
-      case "budget": return BUDGETS.map((n) => ({ key: String(n), title: short(n), sub: "лимит · не цена", value: n }));
-      case "rider": return RIDER.map((r) => ({ key: r, title: r, sub: riderSel.includes(r) ? "выбрано" : "нажмите, чтобы отметить" }));
+      case "guests": return GUESTS.map((n) => ({ key: String(n), title: n >= 300 ? "300+" : String(n), sub: "гостей", value: n, img: m04InteriorImage("guests", String(n)) }));
+      case "budget": return BUDGETS.map((n) => ({ key: String(n), title: short(n), sub: "лимит · не цена", value: n, img: m04InteriorImage("budget", String(n)) }));
+      case "rider": return RIDER.map((r) => ({ key: r, title: r, sub: riderSel.includes(r) ? "выбрано" : "нажмите, чтобы отметить", img: m04InteriorImage("rider", r) }));
       case "artist": case "venue": {
         if (p.loadingTalents) return [0, 1, 2, 3].map((i) => ({ key: `sk${i}`, title: "", kind: "skeleton" as const }));
         if (p.talentsError) return [{ key: "err", title: "Каталог временно недоступен", sub: "черновик сохранён", kind: "error" as const }];
         const list: Opt[] = sec === "artist"
-          ? p.talents.map((t) => ({ key: t.id, title: t.name, sub: t.roleLabel, img: t.mediaUrl, talent: t }))
-          : p.venues.map((x) => ({ key: x.id, title: x.name, sub: x.metro || x.district || x.city, img: x.mediaUrl, venue: x }));
+          ? p.talents.map((t) => ({ key: t.id, title: t.name, sub: t.roleLabel, img: m04InteriorImage("artist", t.id, t.mediaUrl), talent: t, illustrative: !t.mediaUrl?.trim() }))
+          : p.venues.map((x) => ({ key: x.id, title: x.name, sub: x.metro || x.district || x.city, img: m04InteriorImage("venue", x.id, x.mediaUrl), venue: x, illustrative: !x.mediaUrl?.trim() }));
         if (!list.length) {
           list.push(
             sec === "artist"
@@ -540,13 +541,14 @@ export default function M04Puzzle(p: Props) {
               const style = { "--d": d, "--a": a } as CSSProperties;
               return (
                 <button key={o.key} ref={(n) => { if (n) cardRefs.current.set(o.key, n); else cardRefs.current.delete(o.key); }} type="button" role="option" aria-selected={sel}
-                  className={`m4-card${o.img ? " has-img" : ""}${o.kind ? ` is-${o.kind}` : ""}${a === 0 ? " is-center" : ""}${a === 3 ? " is-far" : ""}`} style={style} tabIndex={a === 0 ? 0 : -1}
+                  className={`m4-card${o.img && !o.kind ? " has-img" : ""}${o.kind ? ` is-${o.kind}` : ""}${a === 0 ? " is-center" : ""}${a === 3 ? " is-far" : ""}`} style={style} tabIndex={a === 0 ? 0 : -1}
                   onClick={() => { if (a !== 0) setCur(i); void activate(o); }}
                   onMouseEnter={() => a === 0 && eng.current?.hint(sec, !isFilled(v, sec))} onMouseLeave={() => eng.current?.hint(sec, false)}>
                   <svg className="m4-edge" aria-hidden="true" viewBox="0 0 240 184" preserveAspectRatio="none">
                     <use href="#m4-choice-shape" />
                   </svg>
                   {o.img ? <span className="m4-card-img" style={{ backgroundImage: `url("${o.img}")` }} /> : null}
+                  {o.illustrative && <span className="m4-illustrative">Иллюстрация</span>}
                   <span className="m4-card-k">{o.kind === "defer" ? PIECE_LABEL[sec] : sec === "date" ? o.sub : PIECE_LABEL[sec]}</span>
                   {o.kind === "defer" && <span className="m4-card-star" aria-hidden>✦</span>}
                   <span className="m4-card-t">{o.title}</span>
