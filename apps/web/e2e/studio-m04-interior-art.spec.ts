@@ -29,7 +29,7 @@ for (const width of [390, 1440]) {
       await page.keyboard.press("ArrowRight");
       await expect(rail.locator(".m4-card.is-center .m4-card-img")).toHaveCSS("background-image",/format-wedding\.webp/);
       await rail.locator(".m4-card.is-center").click();
-      const filledFormat=page.locator('#m4 .m4-pc[aria-label="Формат — изменить"]').last();
+      const filledFormat=page.locator('#m4 .m4-pc[data-m04-piece="format"][aria-label="Формат: Свадьба — изменить"]').last();
       await expect(filledFormat).toBeVisible();
       await expect(filledFormat.locator(".m4-face image")).toHaveAttribute("href",/format-wedding\.webp/);
       await page.screenshot({path:info.outputPath(`m04-wedding-piece-${width}.png`)});
