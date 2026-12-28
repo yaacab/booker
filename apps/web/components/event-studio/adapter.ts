@@ -126,15 +126,31 @@ export function budgetHintFromSelection(
   venues: VenueItem[],
   draft: EventStudioDraft,
 ): BudgetHint | null {
-  const selectedTalents = talents.filter((t) => draft.talentIds.includes(t.id));
-  const venue = venues.find((v) => v.id === draft.venueId);
+  // Catalog starting tariffs are not a duration-, date-, or hall-bound quote.
+  // Count every selected ID, even when today's catalog no longer resolves it.
+  function uniquePrice(items: (TalentItem | VenueItem)[], id: string): number | null {
+    const matches = items.filter(item => item.id === id);
+    if (matches.length !== 1) return null;
+    const value = matches[0].honorariumFrom;
+    return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+  }
   const amounts = [
-    ...selectedTalents.map((t) => t.honorariumFrom).filter((n): n is number => n != null),
-    ...(venue?.honorariumFrom != null ? [venue.honorariumFrom] : []),
+    ...[...new Set(draft.talentIds)].map(id => uniquePrice(talents, id)),
+    ...(draft.venueId ? [uniquePrice(venues, draft.venueId)] : []),
   ];
   if (!amounts.length) return null;
-  const minRub = amounts.reduce((sum, n) => sum + n, 0);
-  return { minRub, maxRub: Math.round(minRub * 1.28), isEstimate: true };
+  const priced = amounts.filter((value): value is number => value !== null);
+  const knownSubtotalRub = priced.reduce((sum, value) => sum + value, 0);
+  // A sum outside the precisely representable integer range cannot be displayed.
+  if (!Number.isSafeInteger(knownSubtotalRub)) {
+    return { currency: "RUB", knownSubtotalRub: null, pricedCount: 0, unknownCount: amounts.length };
+  }
+  return {
+    currency: "RUB",
+    knownSubtotalRub: priced.length ? knownSubtotalRub : null,
+    pricedCount: priced.length,
+    unknownCount: amounts.length - priced.length,
+  };
 }
 
 export type StoredDraft = {

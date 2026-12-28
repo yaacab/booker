@@ -64,8 +64,25 @@ test("budgetHint aggregates only selected server hints", () => {
   const venues: VenueItem[] = [{ id: "v1", name: "Hall", city: "Москва", honorariumFrom: 100000 }];
   const hint = budgetHintFromSelection(talents, venues, { ...baseDraft, talentIds: ["a1"], venueId: "v1" });
   assert.ok(hint);
-  assert.equal(hint?.minRub, 160000);
-  assert.equal(hint?.isEstimate, true);
+  assert.deepEqual(hint, { currency: "RUB", knownSubtotalRub: 160000, pricedCount: 2, unknownCount: 0 });
+  assert.deepEqual(budgetHintFromSelection(talents, venues, { ...baseDraft, talentIds: ["a1", "a1", "missing"], venueId: "unknown" }), {
+    currency: "RUB", knownSubtotalRub: 60000, pricedCount: 1, unknownCount: 2,
+  });
+  assert.deepEqual(budgetHintFromSelection([], [], { ...baseDraft, talentIds: ["missing"], venueId: "unknown" }), {
+    currency: "RUB", knownSubtotalRub: null, pricedCount: 0, unknownCount: 2,
+  });
+  assert.equal(budgetHintFromSelection([], [], { ...baseDraft, talentIds: [], venueId: undefined }), null);
+  assert.deepEqual(budgetHintFromSelection([talents[0], { ...talents[0], honorariumFrom: 1 }], [], baseDraft), {
+    currency: "RUB", knownSubtotalRub: null, pricedCount: 0, unknownCount: 1,
+  });
+  for (const invalid of [0, -1, 0.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(budgetHintFromSelection([{ ...talents[0], honorariumFrom: invalid }], [], baseDraft), {
+      currency: "RUB", knownSubtotalRub: null, pricedCount: 0, unknownCount: 1,
+    });
+  }
+  assert.deepEqual(budgetHintFromSelection([{ ...talents[0], honorariumFrom: Number.MAX_SAFE_INTEGER }], venues, { ...baseDraft, venueId: "v1" }), {
+    currency: "RUB", knownSubtotalRub: null, pricedCount: 0, unknownCount: 2,
+  });
 });
 
 test("isDraftVersionConflict detects stale payload", () => {

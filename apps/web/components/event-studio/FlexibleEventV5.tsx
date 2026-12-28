@@ -1,6 +1,7 @@
 "use client";
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useReducer,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import type {EventStudioMapProps} from './EventStudioMap';
+import {budgetHintFromSelection} from './adapter';
 import {toVisual,fromVisual,type VisualDraft} from './v5Adapter';
 import {DateTimeField,formatISODate} from './V5DateTimeField';
 import './flexible-event-v5.css';
@@ -728,10 +729,25 @@ function RiderStage({ j, go }: SP) {
   </div>;
 }
 const BUDGET_PRESETS = [200000, 250000, 300000, 400000];
-function budgetLines(d:EventDraft) {const arts=d.artists.map(artistById); const artist=arts.reduce((s,a)=>s+a.price,0);const venue=venueById(d.venue)?.price??0;return {arts,artist,venue,total:artist+venue};}
+function budgetLines(d:EventDraft) {
+  const arts = [...new Set(d.artists)].map(artistById);
+  const draft = { ...live.draft, talentIds: d.artists, venueId: d.venue ?? undefined };
+  const artist = budgetHintFromSelection(live.talents, [], { ...draft, venueId: undefined });
+  const venue = budgetHintFromSelection([], live.venues, { ...draft, talentIds: [] });
+  const estimate = budgetHintFromSelection(live.talents, live.venues, draft);
+  return { arts, artist, venue, estimate };
+}
+function estimateText(hint: ReturnType<typeof budgetHintFromSelection>) {
+  if (!hint || hint.knownSubtotalRub === null) return "По запросу";
+  return `от ${rub(hint.knownSubtotalRub)}`;
+}
+function estimateDetails(hint: ReturnType<typeof budgetHintFromSelection>) {
+  return hint ? `Тарифы «от»: ${hint.pricedCount}; по запросу: ${hint.unknownCount}` : "Участники ещё не выбраны";
+}
 function BudgetStage({ j, go }: SP) {
   const bus = useContext(FlightCtx);
-  const { arts, artist, venue, total } = budgetLines(j.draft);
+  const { arts, artist, venue, estimate } = budgetLines(j.draft);
+  const total = estimate?.knownSubtotalRub ?? 0;
   const [limit, setLimit] = useState<number>(j.draft.budget ?? Math.max(250000, Math.ceil(total / 50000) * 50000));
   const [sending, setSending] = useState(false);
   const fold = useRef<HTMLDivElement>(null);
@@ -749,10 +765,10 @@ function BudgetStage({ j, go }: SP) {
     <div className={`jr-stage jr-budget${sending ? " is-sending" : ""}`}>
       <StageHead k="07 · Бюджет" lines={["Бюджет события"]} />
       <div className="jr-budget-lines">
-        <div className="jr-bl" style={{ "--i": 0 } as CSSProperties}><span>{arts.length ? `Артист${arts.length > 1 ? `ы · ${arts.length}` : ` · ${arts[0].name}`}` : "Артист ещё не выбран"}</span><b>{artist ? rub(artist) : "По запросу"}</b></div>
-        <div className="jr-bl" style={{ "--i": 1 } as CSSProperties}><span>{v ? `Площадка · ${v.name}` : "Площадка ещё не выбрана"}</span><b>{venue ? rub(venue) : "По запросу"}</b></div>
-        <div className="jr-bl is-muted" style={{ "--i": 2 } as CSSProperties}><span>Дополнительно</span><b>—</b></div>
-        <div className="jr-bl is-total" style={{ "--i": 3 } as CSSProperties}><span>Тарифы из каталога<small>По выбранным участникам</small></span><b>{total ? rub(total) : "—"}</b></div>
+        <div className="jr-bl" style={{ "--i": 0 } as CSSProperties}><span>{arts.length ? `Артист${arts.length > 1 ? `ы · ${arts.length}` : ` · ${arts[0].name}`}` : "Артист ещё не выбран"}</span><b>{estimateText(artist)}</b></div>
+        <div className="jr-bl" style={{ "--i": 1 } as CSSProperties}><span>{v ? `Площадка · ${v.name}` : "Площадка ещё не выбрана"}</span><b>{estimateText(venue)}</b></div>
+        <div className="jr-bl is-muted" style={{ "--i": 2 } as CSSProperties}><span>Дополнительно</span><b>Уточняется</b></div>
+        <div className="jr-bl is-total" style={{ "--i": 3 } as CSSProperties}><span>Тарифы из каталога<small>{estimateDetails(estimate)}</small></span><b>{estimateText(estimate)}</b></div>
       </div>
       <div ref={fold} className="jr-budget-limit">
         <span className="jr-field-l">Ваш бюджет</span>
@@ -761,9 +777,9 @@ function BudgetStage({ j, go }: SP) {
         <div className="jr-chips" role="radiogroup" aria-label="Бюджет">
           {BUDGET_PRESETS.map((p) => <button key={p} type="button" role="radio" aria-checked={limit === p} className={limit === p ? "on" : ""} onClick={() => setLimit(p)}>до {rub(p)}</button>)}
         </div>
-        {limit < total && <p className="jr-note">Ориентир выше бюджета — участники увидят это в заявке.</p>}
+
       </div>
-      <p className="jr-fine">Ваш бюджет — пожелание заказчика. Тарифы берутся из API. Если тариф не указан, стоимость уточняется. Итоговые стоимость и условия подтвердят участники.</p>
+      <p className="jr-fine">Ваш бюджет — пожелание заказчика. Тарифы «от» не учитывают конкретный зал, длительность и доплаты. Итоговые стоимость и условия подтвердят участники.</p>
       <div className="jr-actions">
         <button type="button" className="jr-btn" disabled={!Number.isSafeInteger(limit) || limit < 1} onClick={save}>Сохранить бюджет</button>
       </div>
@@ -792,7 +808,7 @@ function ReviewStage({ j, go, L, onSent }: SP & { onSent: () => void }) {
   const d = j.draft;
   const v = venueById(d.venue);
   const a = artistById(d.artists[0]);
-  const { total } = budgetLines(d);
+  const { estimate } = budgetLines(d);
 
   useLayoutEffect(() => {
     const reduce = prefersReduced();
@@ -870,7 +886,7 @@ function ReviewStage({ j, go, L, onSent }: SP & { onSent: () => void }) {
           {row("venue", "Площадка")}
           {row("rider", "Райдер")}
           {row("budget", "Бюджет")}
-          <div className="jr-rev-est"><span>Предварительный ориентир</span><b>{total ? `от ${rub(total)}` : "По запросу"}</b></div>
+          <div className="jr-rev-est"><span>Тарифы из каталога · {estimateDetails(estimate)}</span><b>{estimateText(estimate)}</b></div>
         </div>
         {live.submitError && <div className="v5-alert" role="alert">{live.submitError}</div>}
         <div className="jr-actions">
