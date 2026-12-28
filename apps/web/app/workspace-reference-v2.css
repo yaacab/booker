@@ -296,7 +296,7 @@
  .cabinet-reference .customer-next-event-copy { max-width:100%; }
  .cabinet-reference .customer-next-event h2 { max-width:20ch; }
  .cabinet-reference .workspace-calendar-summary a { margin-left:0; }
- .cabinet-reference .venue-calendar-toolbar .month-navigation { flex-wrap:wrap; }
+ .cabinet-reference .venue-calendar-toolbar .month-navigation { flex-wrap:wrap; min-width:0; max-width:100%; flex-shrink:1; }
  .cabinet-reference .venue-calendar-footer { gap:13px; }
  .cabinet-reference .venue-calendar-footer .month-legend { flex-basis:100%; }
  .cabinet-reference .venue-hall-filter { margin-left:auto; }
