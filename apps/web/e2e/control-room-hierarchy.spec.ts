@@ -12,7 +12,10 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
     requirements: [{ id: "dj", category_code: "dj", qty: 1, role_label: "DJ", required: true }, { id: "venue", category_code: "venue", qty: 1, role_label: "Площадка", required: true }],
   };
   const req = { id: "dj-request", resource_name: "DJ Nova", resource_type: "artist", resource_id: "artist-fixture", requirement_id: "dj", booking_id: "dj-deal", status: "Negotiation", quote_id: "quote-fixture", offer_total_rub: 90000 };
-  const venue = { id: "venue-request", resource_name: "Клуб Сигнал", resource_type: "venue", resource_id: "venue-fixture", requirement_id: "venue", booking_id: "venue-deal", status: "Confirmed", quote_id: "venue-quote", booking_status: "Confirmed", offer_total_rub: 60000 };
+  const evidence = (state: string, current: number|null, accepted: number|null = null, contracted: number|null = null) => ({
+    state, currency:"RUB", current_offer_rub:current, accepted_offer_rub:accepted, contracted_rub:contracted,
+  });
+  const venue = { id: "venue-request", resource_name: "Клуб Сигнал", resource_type: "venue", resource_id: "venue-fixture", requirement_id: "venue", booking_id: "venue-deal", status: "Confirmed", quote_id: "venue-quote", booking_status: "Confirmed", offer_total_rub: 60000, estimate:evidence("confirmed",60000,60000,60000) };
   const snapshot = (dj: number, venue: number, blockers: unknown[] = []) => ({ state: dj + venue === 2 && !blockers.length ? "ready" : "incomplete", required_total: 2, ready_total: dj + venue, missing_total: 2-dj-venue, positions:[{requirement_id:"dj", required:1, ready:dj, missing:1-dj},{requirement_id:"venue",required:1,ready:venue,missing:1-venue}],payment_blockers:blockers });
   let payload: unknown = event, failRead = false, writes = 0, viewer = false;
   for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 1440, height: 900 }]) {
@@ -56,11 +59,13 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
       await page.screenshot({ path: info.outputPath(`${viewport.width}-empty.png`), fullPage: true });
 
-      payload = { ...event, status: "Negotiation", requests: [{ ...req, booking_status: "DateHeld" }], readiness: snapshot(0,0) };
+      payload = { ...event, status: "Negotiation", requests: [{ ...req, booking_status: "DateHeld", estimate:evidence("accepted",90000,90000) }], readiness: snapshot(0,0) };
       await page.reload();
       await expect(heading).toBeVisible();
       await expect.soft(facts.getByText("до 200 000 ₽", { exact: true })).toBeVisible();
-      await expect.soft(facts.getByText("90 000 ₽", { exact: true })).toBeVisible();
+      await expect.soft(facts.getByText("пока нет", { exact: true })).toBeVisible();
+      await expect.soft(facts).toContainText("Предложения: 0 · Принятые офферы: 1");
+      await expect.soft(page.locator(".event-team-section")).toContainText("Оффер принят: 90 000 ₽");
       await expect.soft(facts.getByText("Монтаж до 18:00", { exact: true })).toBeVisible();
       const budget = facts.locator("dd").first();
       expect.soft(await budget.evaluate(e => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(20);
@@ -94,9 +99,10 @@ test("Control Room emphasizes truthful facts and one next action, with scroll-aw
         expect.soft(await page.locator("header.top").evaluate(e => getComputedStyle(e).position)).toBe("sticky");
       }
 
-      payload = { ...event, status: "Confirmed", requests: [{ ...req, status: "Confirmed", booking_status: "Confirmed" }, venue], readiness: snapshot(1,1) };
+      payload = { ...event, status: "Confirmed", requests: [{ ...req, status: "Confirmed", booking_status: "Confirmed", estimate:evidence("confirmed",90000,90000,90000) }, venue], readiness: snapshot(1,1) };
       await page.reload(); await expect(heading).toBeVisible();
       await expect.soft(readiness.getByText("2 / 2", { exact: true })).toBeVisible();
+      await expect.soft(facts.getByText("150 000 ₽", { exact: true })).toBeVisible();
       await expect.soft(page.locator(".event-team-section").getByText("Подтверждено", { exact: true })).toHaveCount(2);
       await expect.soft(action).toContainText("Все позиции подтверждены", { timeout: 1000 });
       await expect.soft(action.locator("a,button")).toHaveCount(0);

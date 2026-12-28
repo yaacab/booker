@@ -17,6 +17,7 @@ import {
   type RequirementLite,
 } from "@/lib/eventDayOps";
 import { projectEventPreparation, type PreparationStage } from "@/lib/eventPreparation";
+import { projectEventEstimate, type EstimateEvidence } from "@/lib/eventEstimate";
 import { STATUS_LABEL } from "@/lib/status";
 import styles from "./control-room.module.css";
 import { isConversationEntityId, requestConversationHref } from "@/lib/requestConversation";
@@ -36,6 +37,7 @@ type EventRequest = EventRequestLite & {
   resource_name?: string | null;
   booking_status?: string | null;
   offer_total_rub?: number | null;
+  estimate?: unknown;
 };
 
 type EventDetail = {
@@ -322,6 +324,29 @@ const PREPARATION_ACTION_COPY: Partial<Record<PreparationStage, string>> = {
   awaiting_payment: "Ожидается оплата. Проверьте условия сделки.",
   dispute: "По сделке открыт спор. Проверьте его состояние.",
 };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function optionalText(value: unknown): boolean {
+  return value == null || typeof value === "string";
+}
+function isRequirements(value: unknown): value is Requirement[] {
+  return Array.isArray(value) && value.every(item => isRecord(item)
+    && isConversationEntityId(item.id) && typeof item.category_code === "string"
+    && typeof item.qty === "number" && Number.isSafeInteger(item.qty) && item.qty > 0
+    && optionalText(item.role_label) && optionalText(item.notes));
+}
+function isRequests(value: unknown): value is EventRequest[] {
+  return Array.isArray(value) && value.every(item => isRecord(item)
+    && isConversationEntityId(item.id) && typeof item.status === "string"
+    && ["requirement_id","booking_id","quote_id","booking_status","resource_type","resource_id","resource_name"]
+      .every(key => optionalText(item[key])));
+}
+function teamShape(event: EventDetail): "loaded" | "missing" | "malformed" {
+  if ((event.requirements !== undefined && !isRequirements(event.requirements))
+    || (event.requests !== undefined && !isRequests(event.requests))) return "malformed";
+  return isRequirements(event.requirements) && isRequests(event.requests) ? "loaded" : "missing";
+}
 function toDraft(items: Requirement[]): DraftItem[] {
   return items.map((item) => ({
     id: item.id,
@@ -335,16 +360,21 @@ const INACTIVE_OFFERS = new Set(["Cancelled", "Declined", "Expired"]);
 function isActiveOfferRequest(item: EventRequest): boolean {
   return !INACTIVE_OFFERS.has(item.status) && !INACTIVE_OFFERS.has(item.booking_status ?? "");
 }
-function isOfferAmount(amount: unknown): amount is number {
-  return typeof amount === "number" && Number.isFinite(amount) && amount > 0;
-}
-function RequestDeal({ item, allowChat }: { item: EventRequest; allowChat: boolean }) {
+function RequestDeal({ item, allowChat, estimate }: { item: EventRequest; allowChat: boolean; estimate?: EstimateEvidence }) {
   const status = INACTIVE_OFFERS.has(item.status) ? item.status : item.booking_status || item.status;
   return (
     <p className="timeline">
       {item.resource_name ? <strong>{item.resource_name} </strong> : null}
       <span className={`chip ${chipCls(status)} ${status === "DateHeld" ? styles.held : isSecured(item) ? styles.secured : ""}`}>{status === "DateHeld" ? "Дата удерживается — не подтверждено" : STATUS_LABEL[status] || status}</span>
-      {isActiveOfferRequest(item) && isOfferAmount(item.offer_total_rub) ? <span> · предложение {money(item.offer_total_rub)}</span> : null}
+      {isActiveOfferRequest(item) && estimate?.state !== "inactive" ? (
+        estimate?.state === "confirmed" && estimate.contracted_rub !== null
+          ? <span> · Подтверждённая сумма: {money(estimate.contracted_rub)}{estimate.current_offer_rub !== null && estimate.current_offer_rub !== estimate.contracted_rub ? ` · Текущий оффер (не подтверждён): ${money(estimate.current_offer_rub)}` : ""}</span>
+          : estimate?.state === "alternative" && estimate.current_offer_rub !== null
+            ? <span> · Предложение: {money(estimate.current_offer_rub)}</span>
+            : estimate?.state === "accepted" && estimate.accepted_offer_rub !== null
+              ? <span> · Оффер принят: {money(estimate.accepted_offer_rub)} · Сделка не подтверждена</span>
+              : <span> · {estimate?.state === "no_offer" ? "Предложения пока нет" : "Сумма не подтверждена"}</span>
+      ) : null}
       {isConversationEntityId(item.booking_id) ? (
         <>
           {" "}
@@ -381,7 +411,7 @@ export default function EventPage() {
     ]);
     if (!isCurrent()) return;
     setEvent(data);
-    setDraft(toDraft(data.requirements ?? []));
+    setDraft(isRequirements(data.requirements) ? toDraft(data.requirements) : []);
     const org = me.organizations?.find((o) => o.id === data.organization_id);
     setCanWrite(WRITE_ROLES.has(org?.role || ""));
     setError("");
@@ -414,7 +444,7 @@ export default function EventPage() {
   }, [event?.title]);
 
   async function saveRequirements() {
-    if (!event || !canWrite || !Array.isArray(event.requirements) || !Array.isArray(event.requests)) return;
+    if (!event || !canWrite || teamShape(event) !== "loaded" || projectEventPreparation(event).kind === "unknown") return;
     setSaving(true);
     setEditError("");
     try {
@@ -432,7 +462,7 @@ export default function EventPage() {
       });
       setEvent((prev) => (prev ? { ...prev, requirements: res.requirements, readiness: undefined } : prev));
       setLoadAttempt(value => value + 1);
-      setDraft(toDraft(res.requirements));
+      setDraft(isRequirements(res.requirements) ? toDraft(res.requirements) : []);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "Не удалось сохранить");
     } finally {
@@ -496,23 +526,24 @@ export default function EventPage() {
     );
   }
 
-  const requirements = event.requirements ?? [];
-  const requests = event.requests ?? [];
+  const shape = teamShape(event);
+  const hasTeamData = shape === "loaded";
+  const teamUnavailable = shape === "malformed" ? "Данные состава повреждены" : "Данные состава не загружены";
+  const requirements = hasTeamData && isRequirements(event.requirements) ? event.requirements : [];
+  const requests = hasTeamData && isRequests(event.requests) ? event.requests : [];
   const allowRequestChat = Boolean(event.organization_id && event.organization_id === getActiveOrg());
   const looseRequests = unmatchedRequests(requests, requirements);
   const preparation = projectEventPreparation(event);
   const known = preparation.kind === "empty" || preparation.kind === "incomplete" || preparation.kind === "ready" ? preparation : null;
   const nextSteps = known?.roles.filter(role => role.confirmed < role.needed) ?? [];
   const looseOpen = looseRequests.filter(item => isActiveOfferRequest(item));
-  const activeRequests = requests.filter(isActiveOfferRequest);
-  const offersKnown = Array.isArray(event.requests) && activeRequests.every(r => r.offer_total_rub === null || isOfferAmount(r.offer_total_rub));
-  const offersTotal = activeRequests.reduce((sum, r) => sum + (isOfferAmount(r.offer_total_rub) ? r.offer_total_rub : 0), 0);
+  const estimate = projectEventEstimate(event);
+  const estimateFor = (id: string) => estimate.kind === "known" ? estimate.rows.get(id) : undefined;
   const budget = event.budget_rub;
   const budgetKnown = typeof budget === "number" && Number.isFinite(budget) && budget >= 0;
   // The Studio appends a machine-generated submit key; leave all human notes intact.
   const notes = event.notes?.replace(/; idempotency:(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|esm-\d+-[a-z0-9]*)$/i, "");
   const date = moscowDate(event.event_date);
-  const hasTeamData = Array.isArray(event.requirements) && Array.isArray(event.requests);
   const canEditTeam = canWrite && hasTeamData && known !== null;
   let actionText = "Состав пока не указан.";
   let actionControl = null;
@@ -520,7 +551,7 @@ export default function EventPage() {
   if (preparation.kind === "terminal") {
     actionText = preparation.status === "Cancelled" ? "Событие отменено." : "Событие завершено.";
   } else if (preparation.kind === "unknown") {
-    actionText = hasTeamData ? "Данные готовности не подтверждены — обновите событие." : "Данные состава не загружены — проверьте событие позже.";
+    actionText = hasTeamData ? "Данные готовности не подтверждены — обновите событие." : `${teamUnavailable} — обновите событие.`;
     actionControl = <button type="button" className="btn" onClick={() => {
       setReady(false);
       setLoadAttempt(value => value + 1);
@@ -563,16 +594,22 @@ export default function EventPage() {
             {known.requiredTotal > known.confirmedTotal ? <p>Осталось подтвердить: {known.requiredTotal - known.confirmedTotal}</p> : null}
             {known.unassignedCount > 0 ? <p>Без роли: {known.unassignedCount}</p> : null}
             {known.checkInBlocked ? <p>Есть незакрытые условия допуска к событию.</p> : null}
-          </> : <p>{preparation.kind === "terminal" ? (preparation.status === "Cancelled" ? "Событие отменено." : "Событие завершено.") : hasTeamData ? "Данные готовности не подтверждены" : "Данные состава не загружены"}</p>}
+          </> : <p>{preparation.kind === "terminal" ? (preparation.status === "Cancelled" ? "Событие отменено." : "Событие завершено.") : hasTeamData ? "Данные готовности не подтверждены" : teamUnavailable}</p>}
         </aside>
       </header>
       <section className={`event-brief card tint ${styles.brief}`} aria-label="Параметры события">
         <dl className="request-detail-facts">
           <div className={styles.budget}><dt>Бюджет (лимит)</dt><dd>{budgetKnown ? `до ${money(budget)}` : budget === null ? "не указан" : "не загружен"}</dd></div>
-          <div><dt>Предложения исполнителей</dt><dd>{offersKnown ? (offersTotal ? money(offersTotal) : "пока нет") : offersTotal ? `${money(offersTotal)} · не все загружены` : "не загружены"}</dd></div>
+          <div><dt>Подтверждённые суммы сделок</dt><dd>{estimate.kind === "inactive" ? "Событие отменено" : estimate.kind !== "known" ? "не загружены" : estimate.contractedSubtotalRub !== null ? money(estimate.contractedSubtotalRub) : "пока нет"}</dd>
+            {estimate.kind === "known" ? <ul className={styles.estimateMeta} aria-label="Что ещё уточняется">
+              <li>Предложения: {estimate.alternativeCount} · Принятые офферы: {estimate.acceptedCount}</li>
+              <li>Обязательных позиций без подтверждённой суммы: {estimate.unfilledPositions}</li>
+              {estimate.unknownCount > 0 ? <li>Суммы для уточнения: {estimate.unknownCount}</li> : null}
+              <li>Доплаты и остальные расходы уточняются.</li>
+            </ul> : null}</div>
           <div><dt>Заметки к событию</dt><dd style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{notes === undefined ? "не загружены" : notes.trim() ? notes : "не указаны"}</dd></div>
         </dl>
-        {budgetKnown && offersKnown && offersTotal > budget ? <p className="timeline" role="status">Сумма предложений больше вашего лимита на {money(offersTotal - budget)} — обсудите условия в сделках или измените лимит.</p> : null}
+        {budgetKnown && estimate.kind === "known" && estimate.contractedSubtotalRub !== null && estimate.contractedSubtotalRub > budget ? <p className="timeline" role="status">Подтверждённые суммы сделок больше вашего лимита на {money(estimate.contractedSubtotalRub - budget)}. Остальные расходы не включены.</p> : null}
       </section>
       <section className={`card ${styles.action}`} aria-label="Ближайшее действие">
         <div><h2>Ближайшее действие</h2><p>{actionText}</p></div>
@@ -671,7 +708,7 @@ export default function EventPage() {
         </details>
       ) : null}
       {!hasTeamData ? (
-        <p className={styles.stateNotice}>Данные состава не загружены.</p>
+        <p className={styles.stateNotice}>{teamUnavailable}.</p>
       ) : requirements.length === 0 ? (
         <p className={styles.stateNotice}>Состав пока не указан. Добавьте роли в заявке — цена на этом экране не считается.</p>
       ) : (
@@ -688,7 +725,7 @@ export default function EventPage() {
 
                 {req.notes && roleRequests.length === 0 ? <p className="timeline">{req.notes}</p> : null}
                 {roleRequests.map((item) => (
-                  <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
+                  <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} estimate={estimateFor(item.id)} />
                 ))}
                 {canEditTeam && allowRequestChat ? <p>
                   <Link className="event-role-search" href={searchHref(date, code, event.city, event.id, req.id)}>{code === "venue" ? "Подобрать площадку на эту дату" : "Найти на эту дату"} <span aria-hidden="true">→</span></Link>
@@ -721,7 +758,7 @@ export default function EventPage() {
                     <p className="timeline">Следующий шаг: {missing ? venue ? "Подберите площадку" : "подберите артиста" : waiting ? venue ? "дождитесь предложения площадки" : "дождитесь предложения артиста" : "согласуйте условия"}
                       {role.confirmed > 0 ? ` (${role.confirmed} из ${role.needed} подтверждено)` : null}
                     </p>
-                    {roleRequests.filter(item => !isSecured(item)).map(item => <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />)}
+                    {roleRequests.filter(item => !isSecured(item)).map(item => <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} estimate={estimateFor(item.id)} />)}
                     {canEditTeam && allowRequestChat ? missing && inactive ? <ReplacementPanel eventId={event.id} requirementId={role.requirementId} label={label} date={date} city={event.city} category={role.categoryCode} /> : <p><Link className="btn" href={searchHref(date, role.categoryCode, event.city, event.id, role.requirementId)}>{venue ? "Подобрать площадку" : "Найти"}</Link></p> : null}
                   </li>;
                 })}
@@ -729,7 +766,7 @@ export default function EventPage() {
               {looseOpen.length > 0 ? <div>
                 <strong>Заявки без роли</strong>
                 <p className="timeline">Эти заявки не учитываются в подтверждённом составе.</p>
-                {looseOpen.map(item => <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />)}
+                {looseOpen.map(item => <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} estimate={estimateFor(item.id)} />)}
               </div> : null}
             </>}
           </article>
@@ -747,7 +784,7 @@ export default function EventPage() {
               {looseRequests.map((item) => (
                 <article className="card" key={item.id}>
                   <strong>{item.resource_name || KIND_LABEL[item.resource_type || ""] || "Заявка"}</strong>
-                  <RequestDeal item={item} allowChat={allowRequestChat} />
+                  <RequestDeal item={item} allowChat={allowRequestChat} estimate={estimateFor(item.id)} />
                 </article>
               ))}
             </div>

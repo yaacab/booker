@@ -114,6 +114,7 @@ test("incomplete team reads never masquerade as empty editable composition", asy
     const context = await browser.newContext({ baseURL, viewport, reducedMotion: "reduce", serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
     let writes = 0;
     let missing: ("requirements" | "requests")[] = [];
+    let malformed: { field: "requirements" | "requests"; value: unknown; label: string } | null = null;
     let failRead = false;
     try {
       await context.route(url => url.protocol === "http:" || url.protocol === "https:", async route => {
@@ -126,10 +127,11 @@ test("incomplete team reads never masquerade as empty editable composition", asy
         if (u.pathname === path && method === "GET" && failRead) {
           return route.fulfill({ status: 503, json: { detail: "Synthetic read failure" } });
         }
-        if (u.pathname === path && method === "GET" && missing.length) {
+        if (u.pathname === path && method === "GET" && (missing.length || malformed)) {
           const response = await route.fetch();
           const data = await response.json();
           for (const field of missing) delete data[field];
+          if (malformed) data[malformed.field] = malformed.value;
           return route.fulfill({ response, json: data });
         }
         return route.continue();
@@ -190,6 +192,29 @@ test("incomplete team reads never masquerade as empty editable composition", asy
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
       }
       missing = [];
+      for (const bad of [
+        {field:"requirements",value:{id:dj.id},label:"requirements-object"},
+        {field:"requirements",value:[null],label:"requirements-null-row"},
+        {field:"requests",value:{id:existing.id},label:"requests-object"},
+        {field:"requests",value:[null],label:"requests-null-row"},
+      ] as const) {
+        malformed = bad;
+        await page.goto(path);
+        await expect(page.getByRole("heading", { name: title })).toBeVisible({timeout:3000});
+        await expect(readiness).toContainText("Данные состава повреждены");
+        await expect(team).toContainText("Данные состава повреждены");
+        await expect(team).not.toContainText("Состав пока не указан");
+        await expect(readiness.locator("strong")).toHaveCount(0);
+        await expect(page.getByRole("button", {name:"Редактировать состав"})).toHaveCount(0);
+        await expect(page.locator("#event-role-editor")).toHaveCount(0);
+        await expect(retry).toBeVisible();
+        await page.screenshot({path:info.outputPath(`${viewport.width}-malformed-${bad.label}.png`),fullPage:true});
+        malformed = null;
+        await retry.click();
+        await expect(readiness.getByText("0 / 2", {exact:true})).toBeVisible();
+        await expect(team.getByText("Заявка отправлена", {exact:true})).toBeVisible();
+        await expect(page.getByRole("button", {name:"Редактировать состав"})).toBeVisible();
+      }
       await page.goto(`/events/${empty.id}`);
       await expect(page.getByRole("heading", { name: "E2E Событие без состава" })).toBeVisible();
       await expect(readiness.getByText("0 / 0", { exact: true })).toBeVisible();

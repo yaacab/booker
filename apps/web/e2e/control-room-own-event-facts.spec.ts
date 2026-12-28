@@ -41,7 +41,8 @@ test("own Control Room shows stored facts and the latest offer without a false e
     const money = (n: number) => new Intl.NumberFormat("ru-RU").format(n).replace(/[\u00a0\u202f]/g, " ") + " ₽";
     const row = (label: string) => facts.locator("div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd");
     expect.soft(await row("Бюджет (лимит)").innerText()).toBe("до " + money(200000));
-    expect.soft(await row("Предложения исполнителей").innerText()).toBe(money(offer.version.total_rub));
+    expect.soft(await row("Подтверждённые суммы сделок").innerText()).toBe("пока нет");
+    await expect(facts).toContainText("Предложения: 1 · Принятые офферы: 0");
     expect.soft(await facts.innerText()).toContain("райдер:звук,свет; пожелания:монтаж; до 18:00");
     expect.soft(await facts.innerText()).toContain("Вход со двора");
     expect.soft(await facts.innerText()).not.toContain(keyMarker);
@@ -61,9 +62,72 @@ test("own Control Room shows stored facts and the latest offer without a false e
     const room = await getJson<{ quote: { total_rub: number; quote_id: string } }>(request, `/deal-room/${offer.booking_id}`, ctx.customer.token, orgId);
     expect(room.quote).toMatchObject({ total_rub: latest.total_rub, quote_id: latest.quote_id });
     await page.reload(); await expect(facts).toBeVisible();
-    expect.soft(await row("Предложения исполнителей").innerText()).toBe(money(latest.total_rub));
-    expect.soft(await facts.innerText()).toContain(money(latest.total_rub - 200000));
+    expect.soft(await row("Подтверждённые суммы сделок").innerText()).toBe("пока нет");
+    expect.soft(await facts.innerText()).not.toContain("больше вашего лимита");
+    expect.soft(await page.locator(".event-team-section").innerText()).toContain(money(latest.total_rub));
     await page.screenshot({ path: info.outputPath("control-room-current-version.png"), fullPage: true });
+
+    // A real competing proposal for the same position is not part of a contractual subtotal.
+    const competitor = await postJson<{ id: string }>(request, `/events/${created.id}/requests`, ctx.customer.token,
+      { resource_type: "artist", resource_id: ctx.artistId, requirement_id: dj.id }, orgId);
+    const second = await postJson<{ booking_id: string; version:{total_rub:number} }>(request, `/requests/${competitor.id}/offers`, ctx.owner.token,
+      { honorarium_rub: 150000, slot_id: ctx.slotId }, ctx.owner.orgId);
+    await page.reload(); await expect(facts).toBeVisible();
+    await expect(facts).toContainText("Предложения: 2 · Принятые офферы: 0");
+    await expect(row("Подтверждённые суммы сделок")).toHaveText("пока нет");
+    await expect(facts).not.toContainText("больше вашего лимита");
+    expect(await page.locator(".event-team-section").innerText()).toContain(money(second.version.total_rub));
+
+    for (const width of [320,390,1440]) {
+      await page.setViewportSize({width,height:900});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+      await page.screenshot({path:info.outputPath(`${width}-real-alternatives.png`),fullPage:true});
+    }
+
+    // Intentionally inject synthetic response evidence (not a payment or booking mutation).
+    const eventURL = `${API_BASE}/events/${created.id}`;
+    let fault: "historical"|"unknown"|"currencyUnknown"|"partial" = "historical";
+    const mocked = async (route: import("@playwright/test").Route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const selected = data.requests.find((r: {id:string}) => r.id === chosen.id);
+      selected.booking_status = "Confirmed";
+      selected.estimate = {state:fault === "unknown" ? "unknown" : "confirmed",currency:"RUB",
+        current_offer_rub:latest.total_rub,accepted_offer_rub:offer.version.total_rub,
+        contracted_rub:fault==="unknown" ? null : offer.version.total_rub};
+      if (fault === "currencyUnknown") {
+        selected.offer_total_rub = 90000; // old API field from a non-comparable USD fixture
+        selected.estimate = {state:"unknown",currency:"RUB",current_offer_rub:null,accepted_offer_rub:null,contracted_rub:null};
+      }
+      if (fault === "partial") delete selected.estimate;
+      const position = data.readiness.positions.find((r: {requirement_id:string})=>r.requirement_id===dj.id);
+      position.ready=1; position.missing=0; data.readiness.ready_total=1; data.readiness.missing_total=2;
+      await route.fulfill({response,json:data});
+    };
+    await page.route(eventURL,mocked);
+    await page.reload(); await expect(facts).toBeVisible();
+    await expect(row("Подтверждённые суммы сделок")).toHaveText(money(offer.version.total_rub));
+    await expect(page.locator(".event-team-section")).toContainText("Подтверждённая сумма:");
+    await expect(page.locator(".event-team-section")).toContainText("Текущий оффер (не подтверждён):");
+    await expect(facts).toContainText("Обязательных позиций без подтверждённой суммы: 2");
+    await expect(facts).not.toContainText("больше вашего лимита");
+    await page.screenshot({path:info.outputPath("1440-mocked-historical-confirmed.png"),fullPage:true});
+    fault = "unknown";
+    await page.reload(); await expect(facts).toBeVisible();
+    await expect(row("Подтверждённые суммы сделок")).toHaveText("пока нет");
+    await expect(facts).toContainText("Суммы для уточнения: 1");
+    await expect(page.locator(".event-team-section")).toContainText("Сумма не подтверждена");
+    fault = "currencyUnknown";
+    await page.reload(); await expect(facts).toBeVisible();
+    await expect(row("Подтверждённые суммы сделок")).toHaveText("пока нет");
+    await expect(page.locator(".event-team-section")).not.toContainText(money(90000));
+    await expect(page.locator(".event-team-section")).toContainText("Сумма не подтверждена");
+    fault = "partial";
+    await page.reload(); await expect(facts).toBeVisible();
+    await expect(row("Подтверждённые суммы сделок")).toHaveText("не загружены");
+    await expect(page.locator(".event-team-section")).not.toContainText(money(latest.total_rub));
+    await page.unroute(eventURL,mocked);
+    await postJson(request, `/bookings/${second.booking_id}/cancel`, ctx.customer.token, {}, orgId);
 
     await postJson(request, `/offers/${offer.id}/ack`,ctx.owner.token,{side:"supplier",quote_id:latest.quote_id},ctx.owner.orgId);
     await postJson(request, `/offers/${offer.id}/ack`,ctx.customer.token,{side:"customer",quote_id:latest.quote_id},orgId);
@@ -71,13 +135,15 @@ test("own Control Room shows stored facts and the latest offer without a false e
     await page.reload(); await expect(facts).toBeVisible();
     await expect(readiness.getByText("0 / 3",{exact:true})).toBeVisible();
     await expect(action).toContainText("Дата удерживается, но сделка ещё не подтверждена");
+    await expect(facts).toContainText("Предложения: 0 · Принятые офферы: 1");
+    await expect(page.locator(".event-team-section")).toContainText("Оффер принят");
     await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:info.outputPath("390-real-hold.png"),fullPage:true});
     await page.setViewportSize({width:1440,height:900});
     await page.screenshot({path:info.outputPath("1440-real-hold.png"),fullPage:true});
     await postJson(request, `/bookings/${offer.booking_id}/cancel`, ctx.customer.token, {}, orgId);
     await page.reload(); await expect(facts).toBeVisible();
-    expect.soft(await row("Предложения исполнителей").innerText()).toBe("пока нет");
+    expect.soft(await row("Подтверждённые суммы сделок").innerText()).toBe("пока нет");
     await expect(readiness.getByText("0 / 3",{exact:true})).toBeVisible();
     await expect(action).not.toContainText("Дата удерживается");
     expect.soft(await facts.innerText()).not.toContain("больше вашего лимита");
@@ -88,7 +154,7 @@ test("own Control Room shows stored facts and the latest offer without a false e
     }, orgId);
     await page.goto(`/events/${empty.id}`); await expect(facts).toBeVisible();
     expect.soft(await row("Бюджет (лимит)").innerText()).toBe("не указан");
-    expect.soft(await row("Предложения исполнителей").innerText()).toBe("пока нет");
+    expect.soft(await row("Подтверждённые суммы сделок").innerText()).toBe("пока нет");
     expect.soft(await facts.innerText()).toContain("Заметки");
     expect.soft(await facts.innerText()).toContain("не указаны");
     // Old/partial response explicitly missing fields must not look like genuine empty values.
@@ -100,7 +166,7 @@ test("own Control Room shows stored facts and the latest offer without a false e
     });
     await page.reload(); await expect(facts).toBeVisible();
     expect.soft(await row("Бюджет (лимит)").innerText()).toBe("не загружен");
-    expect.soft(await row("Предложения исполнителей").innerText()).toBe("не загружены");
+    expect.soft(await row("Подтверждённые суммы сделок").innerText()).toBe("не загружены");
     expect.soft(await facts.innerText()).toContain("не загружены");
     expect(writes).toBe(0);
   } finally { await context.close(); }
