@@ -508,23 +508,25 @@ export default function EventPage() {
       <main className={styles.route}>
         <p className="kicker">Событие</p>
         <h1>Событие</h1>
-        <p role="alert">
-          {error || "Событие недоступно"}
-          {error === "Нужен вход" || error === "Нужна авторизация" || error === "Сессия недействительна" ? (
-            <>
-              . <Link href={loginHref(`/events/${params.id}`)}>Войти</Link>
-            </>
-          ) : null}
-        </p>
-        {retryable ? (
-          <p><button type="button" className="secondary" onClick={() => {
-            setReady(false);
-            setLoadAttempt(value => value + 1);
-          }}>Повторить загрузку события</button></p>
-        ) : null}
-        <p>
-          <Link href="/cabinet">Вернуться в кабинет</Link>
-        </p>
+        <div className={styles.recoveryCard}>
+          <p role="alert">
+            {error || "Событие недоступно"}
+            {error === "Нужен вход" || error === "Нужна авторизация" || error === "Сессия недействительна" ? (
+              <>
+                . <Link href={loginHref(`/events/${params.id}`)}>Войти</Link>
+              </>
+            ) : null}
+          </p>
+          <div className={styles.recoveryActions}>
+            {retryable ? (
+              <button type="button" className="btn" onClick={() => {
+                setReady(false);
+                setLoadAttempt(value => value + 1);
+              }}>Повторить загрузку события</button>
+            ) : null}
+            <Link className="btn secondary" href="/cabinet">Вернуться в кабинет</Link>
+          </div>
+        </div>
       </main>
     );
   }
@@ -579,7 +581,7 @@ export default function EventPage() {
   }
 
   if (!hasTeamData) {
-    actionControl = <button type="button" className="secondary" onClick={() => {
+    actionControl = <button type="button" className="btn" onClick={() => {
       setReady(false);
       setLoadAttempt(value => value + 1);
     }}>Повторить загрузку события</button>;
@@ -589,7 +591,7 @@ export default function EventPage() {
     <main className={`event-reference-page ${styles.route}`}>
       <header className="event-control-hero">
         <div><Link className="deal-back" href="/cabinet">← Мои события</Link><p className="studio-eyebrow">Событие / {event.id.slice(0, 8)}</p><h1>{event.title}</h1><p className="event-control-meta"><span>{formatWhen(event.event_date)}</span>{event.city ? <span>{event.city}</span> : null}{event.guest_count ? <span>{guestsLabel(event.guest_count)}</span> : null}</p><span className={`chip ${chipCls(event.status)}`}>{STATUS_LABEL[event.status] || event.status}</span></div>
-        <aside className="event-readiness"><span className="kicker">Команда события</span>{hasTeamData ? <><strong>{filledPositions}<span> / {totalPositions}</span></strong><p>{totalPositions === 0 ? "Добавьте роли для вашего события" : filledPositions === totalPositions ? "Все позиции подтверждены договором" : inWorkPositions > filledPositions ? `подтверждено договором · ещё ${inWorkPositions - filledPositions} в работе` : "подтверждено договором"}</p>{totalPositions > 0 ? <progress max={totalPositions} value={filledPositions} aria-label="Закрытие состава" /> : null}</> : <p>Данные состава не загружены</p>}</aside>
+        <aside className={`event-readiness ${!hasTeamData || totalPositions === 0 ? styles.readinessNotice : ""}`}><span className="kicker">Команда события</span>{hasTeamData ? <><strong>{filledPositions}<span> / {totalPositions}</span></strong><p>{totalPositions === 0 ? "Добавьте роли для вашего события" : filledPositions === totalPositions ? "Все позиции подтверждены договором" : inWorkPositions > filledPositions ? `подтверждено договором · ещё ${inWorkPositions - filledPositions} в работе` : "подтверждено договором"}</p>{totalPositions > 0 ? <progress max={totalPositions} value={filledPositions} aria-label="Закрытие состава" /> : null}</> : <p>Данные состава не загружены</p>}</aside>
       </header>
       <section className={`event-brief card tint ${styles.brief}`} aria-label="Параметры события">
         <dl className="request-detail-facts">
@@ -696,9 +698,9 @@ export default function EventPage() {
         </details>
       ) : null}
       {!hasTeamData ? (
-        <p className="timeline">Данные состава не загружены.</p>
+        <p className={styles.stateNotice}>Данные состава не загружены.</p>
       ) : requirements.length === 0 ? (
-        <p className="timeline">Состав пока не указан. Добавьте роли в заявке — цена на этом экране не считается.</p>
+        <p className={styles.stateNotice}>Состав пока не указан. Добавьте роли в заявке — цена на этом экране не считается.</p>
       ) : (
         <div className="event-team-list">
           {requirements.map((req, i) => {

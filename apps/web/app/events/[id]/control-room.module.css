@@ -81,3 +81,47 @@
     scroll-margin-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Read recovery and genuinely empty/unknown composition, not other room states. */
+.route .recoveryCard {
+  max-width: 640px;
+  padding: 20px;
+  border: 1px solid var(--edition-line);
+  border-radius: 16px;
+  background: var(--edition-panel);
+}
+.route .recoveryCard > p {
+  margin: 0 0 16px;
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.route .recoveryActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.route .recoveryActions :is(a,button) {
+  min-height: 44px;
+  white-space: normal;
+  text-align: center;
+}
+.route .readinessNotice > p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.route .stateNotice {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--edition-line);
+  border-radius: 16px;
+  background: var(--edition-panel);
+  color: var(--edition-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+@media (max-width: 767px) {
+  .route .recoveryActions :is(a,button) {
+    width: 100%;
+  }
+}

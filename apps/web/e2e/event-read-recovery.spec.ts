@@ -114,6 +114,7 @@ test("incomplete team reads never masquerade as empty editable composition", asy
     const context = await browser.newContext({ baseURL, viewport, reducedMotion: "reduce", serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
     let writes = 0;
     let missing: ("requirements" | "requests")[] = [];
+    let failRead = false;
     try {
       await context.route(url => url.protocol === "http:" || url.protocol === "https:", async route => {
         const u = new URL(route.request().url());
@@ -122,6 +123,9 @@ test("incomplete team reads never masquerade as empty editable composition", asy
         const method = route.request().method();
         if (u.pathname === "/analytics/events" && method === "POST") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": new URL(baseURL!).origin } });
         if (!["GET", "OPTIONS"].includes(method)) { writes++; return route.abort(); }
+        if (u.pathname === path && method === "GET" && failRead) {
+          return route.fulfill({ status: 503, json: { detail: "Synthetic read failure" } });
+        }
         if (u.pathname === path && method === "GET" && missing.length) {
           const response = await route.fetch();
           const data = await response.json();
@@ -136,6 +140,19 @@ test("incomplete team reads never masquerade as empty editable composition", asy
       const team = page.locator(".event-team-section");
       const action = page.getByRole("region", { name: "Ближайшее действие" });
       const retry = page.getByRole("button", { name: "Повторить загрузку события" });
+      // Retry is the sole primary recovery action; secondary navigation stays readable.
+      failRead = true;
+      await page.goto(path);
+      const failure = page.getByRole("alert").filter({ hasText: "Сервис временно недоступен" });
+      await expect(failure).toBeVisible();
+      await expect(retry).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`${viewport.width}-error.png`), fullPage: true });
+      expect.soft(await retry.evaluate(el => el.classList.contains("secondary")), "primary recovery action").toBe(false);
+      expect.soft(await retry.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect.soft(await failure.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+      failRead = false;
+      await retry.click();
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
       for (const fields of [["requirements"], ["requests"], ["requirements", "requests"]] as const) {
         missing = [...fields];
         await page.goto(path);
@@ -154,7 +171,12 @@ test("incomplete team reads never masquerade as empty editable composition", asy
         await expect.soft(retry).toBeVisible({ timeout: 1000 });
         await page.screenshot({ path: info.outputPath(`${viewport.width}-partial-${fields.join("-")}.png`), fullPage: true });
         await expect(retry).toBeVisible();
+        expect.soft(await retry.evaluate(el => el.classList.contains("secondary")), "primary partial recovery action").toBe(false);
+        expect.soft(await retry.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+        const partial = team.getByText("Данные состава не загружены.", { exact: true });
+        expect.soft(await partial.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
         {
+
           missing = [];
           const loaded = page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname === path && r.status() === 200);
           await retry.click(); await loaded;
@@ -174,6 +196,12 @@ test("incomplete team reads never masquerade as empty editable composition", asy
       await expect(team).toContainText("Состав пока не указан");
       await expect(page.getByRole("button", { name: "Добавить роли" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Редактировать состав" })).toBeVisible();
+      const emptyMessage = team.getByText("Состав пока не указан. Добавьте роли в заявке — цена на этом экране не считается.", { exact: true });
+      expect.soft(await emptyMessage.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+      const emptyAction = page.getByRole("button", { name: "Добавить роли" });
+      expect.soft(await emptyAction.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      await page.screenshot({ path: info.outputPath(`${viewport.width}-empty.png`), fullPage: true });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
       expect(writes).toBe(0);
       expect((await read()).requests).toMatchObject([{ id: existing.id, requirement_id: dj.id }]);
       expect((await read()).requirements.map(r => r.id).sort()).toEqual([dj.id, host.id].sort());
