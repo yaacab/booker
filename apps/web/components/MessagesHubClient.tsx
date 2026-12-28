@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, getActiveOrg, getToken } from "@/lib/api";
 import { loginHref } from "@/lib/next";
 import { formatWhen } from "@/lib/format";
@@ -31,45 +31,58 @@ export function MessagesHubClient({ role, requestId }: { role: ConversationRole;
   return <MessagesInboxList role={role} />;
 }
 
+type InboxScope = { token: string | null; org: string | null };
+type InboxRead = { scope: InboxScope; href: string; retry: number; items: InboxItem[]; error: string };
+const matchesInboxStorage = (scope: InboxScope) => getToken() === scope.token && getActiveOrg() === scope.org;
+
 function MessagesInboxList({ role }: { role: ConversationRole }) {
   const backHref = `/cabinet/${role}`;
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const [error, setError] = useState("");
-  const [ready, setReady] = useState(false);
-  const [sessionChecked, setSessionChecked] = useState(false);
+  const [scope, setScope] = useState<InboxScope | null>(null);
+  const scopeRef = useRef<InboxScope | null>(null);
+  const [read, setRead] = useState<InboxRead | null>(null);
   const [retry, setRetry] = useState(0);
 
-  useEffect(() => {
-    const token = getToken(), org = getActiveOrg();
-    setSessionChecked(true);
-    setItems([]);
-    setError("");
-    setReady(!token);
-    if (!token) return;
+  const syncScope = useCallback(() => {
+    const next = { token: getToken(), org: getActiveOrg() };
+    if (scopeRef.current && scopeRef.current.token === next.token && scopeRef.current.org === next.org) return;
+    // Discard visible data and invalidate in-flight reads as one scope change.
+    scopeRef.current = next;
+    setRead(null);
+    setScope(next);
+  }, []);
 
-    let cancelled = false;
+  useEffect(() => {
+    syncScope();
+    window.addEventListener("storage", syncScope);
+    window.addEventListener("focus", syncScope);
+    document.addEventListener("visibilitychange", syncScope);
+    return () => {
+      window.removeEventListener("storage", syncScope);
+      window.removeEventListener("focus", syncScope);
+      document.removeEventListener("visibilitychange", syncScope);
+    };
+  }, [syncScope]);
+
+  useEffect(() => {
+    if (!scope?.token) return;
+    if (!matchesInboxStorage(scope)) { syncScope(); return; }
     const controller = new AbortController();
-    const sameScope = () => getToken() === token && getActiveOrg() === org;
-    api<{ items: InboxItem[] }>("/messages/inbox", { signal: controller.signal })
-      .then((data) => {
-        if (cancelled) return;
-        if (sameScope()) setItems(data.items || []);
-        else setError("Рабочее пространство изменилось. Повторите загрузку сообщений.");
+    const valid = () => !controller.signal.aborted && scopeRef.current === scope && matchesInboxStorage(scope);
+    // api reads the same current storage synchronously when constructing headers.
+    void api<{ items: InboxItem[] }>("/messages/inbox", { signal: controller.signal, cache: "no-store" })
+      .then(data => {
+        if (valid()) setRead({ scope, href: backHref, retry, items: data.items || [], error: "" });
+        else if (!controller.signal.aborted && scopeRef.current === scope) syncScope();
       })
       .catch((e: Error) => {
-        if (!cancelled) setError(sameScope() && e instanceof ApiError ? e.message : "Не удалось загрузить сообщения");
-      })
-      .finally(() => {
-        if (!cancelled) setReady(true);
+        if (valid()) setRead({ scope, href: backHref, retry, items: [], error: e instanceof ApiError ? e.message : "Не удалось загрузить сообщения" });
+        else if (!controller.signal.aborted && scopeRef.current === scope) syncScope();
       });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [backHref, retry]);
+    return () => controller.abort();
+  }, [scope, backHref, retry, syncScope]);
 
   // Browser storage is only available after hydration; the first markup must match SSR.
-  if (!sessionChecked) {
+  if (!scope || !matchesInboxStorage(scope)) {
     return (
       <main>
         <p className="kicker">Букер</p>
@@ -78,7 +91,7 @@ function MessagesInboxList({ role }: { role: ConversationRole }) {
       </main>
     );
   }
-  if (!getToken()) {
+  if (!scope.token) {
     return (
       <main>
         <p className="kicker">Букер</p>
@@ -91,6 +104,13 @@ function MessagesInboxList({ role }: { role: ConversationRole }) {
       </main>
     );
   }
+
+  // Never render a response from another scope, role or retry attempt, even
+  // during the render before React runs the new read effect.
+  const current = read?.scope === scope && read.href === backHref && read.retry === retry ? read : null;
+  const ready = current !== null;
+  const items = current?.items ?? [];
+  const error = current?.error ?? "";
 
   return (
     <main>
@@ -106,7 +126,7 @@ function MessagesInboxList({ role }: { role: ConversationRole }) {
       {error ? (
         <div>
           <p role="alert" style={{ color: "var(--danger)" }}>{error}</p>
-          <button type="button" className="btn secondary" onClick={() => setRetry((value) => value + 1)}>
+          <button type="button" className="btn secondary" onClick={() => { syncScope(); setRetry((value) => value + 1); }}>
             Повторить загрузку сообщений
           </button>
         </div>
@@ -122,7 +142,7 @@ function MessagesInboxList({ role }: { role: ConversationRole }) {
           const dealPath = it.booking_id && it.deal_path === `/deals/${encodeURIComponent(it.booking_id)}`
             ? it.deal_path : null;
           const requestPath = !it.booking_id && isConversationEntityId(it.request_id) &&
-            Boolean(getActiveOrg()) && it.viewer_org_id === getActiveOrg() &&
+            Boolean(scope.org) && it.viewer_org_id === scope.org &&
             it.viewer_side === (role === "customer" ? "customer" : "supplier")
             ? requestConversationHref(role, it.request_id) : null;
           return (
