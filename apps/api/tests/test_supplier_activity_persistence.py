@@ -269,3 +269,178 @@ def test_postgres_empty_and_nonempty_downgrade(migrated):
     with pytest.raises(RuntimeError, match="nonempty"):
         command.downgrade(config, PREVIOUS)
     assert read(engine).state == state
+
+
+def _activity_audit_count(engine):
+    with engine.connect() as conn:
+        return conn.execute(text(
+            "SELECT count(*) FROM audit_logs WHERE entity_type='venue_activity_settings'"
+        )).scalar_one()
+
+
+def _mutation_wins(engine, sql, pg_lock_table, *, revision):
+    """Hold an uncommitted mutation before the competing service acquires its lock."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from sqlalchemy import event
+
+    attempted = Event()
+
+    def before_cursor(_conn, _cursor, statement, _params, _context, _executemany):
+        normalized = " ".join(statement.upper().split())
+        if engine.dialect.name == "sqlite":
+            if normalized == "BEGIN IMMEDIATE":
+                attempted.set()
+        elif "FOR UPDATE" in normalized and f"FROM {pg_lock_table.upper()}" in normalized:
+            attempted.set()
+
+    with engine.connect() as conn, ThreadPoolExecutor(max_workers=1) as pool:
+        tx = conn.begin()
+        conn.execute(text(sql))
+        event.listen(engine, "before_cursor_execute", before_cursor)
+        try:
+            future = pool.submit(write, engine, revision=revision)
+            try:
+                assert attempted.wait(timeout=5), "competing consent did not reach its lock"
+                assert not future.done(), "consent must wait for uncommitted scope/role mutation"
+            finally:
+                # Release even if a test assertion fails, avoiding a blocked thread.
+                tx.commit()
+            return future.result(timeout=10)
+        finally:
+            event.remove(engine, "before_cursor_execute", before_cursor)
+
+
+def exercise_transfer_wins_consent(engine):
+    hidden = write(engine, enabled=False, policy=None).state
+    assert _activity_audit_count(engine) == 1
+    result = _mutation_wins(
+        engine,
+        "UPDATE venues SET organization_id='venue-other' WHERE id='venue-one'",
+        "venues",
+        revision=hidden.revision,
+    )
+    assert result.status == "forbidden" and result.state is None
+    assert read(engine).state is None
+    other = ActivityProfile("venue", "venue-one", "venue-other")
+    snapshot = read(engine, "owner-other", other).state
+    assert snapshot.enabled is False and snapshot.collection_epoch_id is None
+    assert snapshot.revision != hidden.revision
+    assert _activity_audit_count(engine) == 1  # only previously committed hide
+
+
+def exercise_role_removal_wins_consent(engine):
+    hidden = write(engine, enabled=False, policy=None).state
+    assert _activity_audit_count(engine) == 1
+    result = _mutation_wins(
+        engine,
+        "DELETE FROM team_members WHERE user_id='owner-v' AND organization_id='venue-org'",
+        "team_members",
+        revision=hidden.revision,
+    )
+    assert result.status == "forbidden" and result.state is None
+    assert read(engine).state is None
+    # Another legitimately appointed administrator can inspect the unchanged
+    # organization-level state, not the revoked member's stale preview.
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE team_members SET role='admin' WHERE user_id='viewer-v'"))
+    assert read(engine, "viewer-v").state == hidden
+    assert _activity_audit_count(engine) == 1
+
+
+def exercise_consent_wins_then_transfer(engine):
+    """Opposite order: a valid consent commits first; transfer still clears it."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from sqlalchemy import event
+
+    consent_locked = Event()
+    transfer_started = Event()
+    release_consent = Event()
+
+    def pause_after_insert(_conn, _cursor, statement, _params, _context, _executemany):
+        normalized = " ".join(statement.upper().split())
+        if normalized.startswith("INSERT INTO VENUE_ACTIVITY_SETTINGS"):
+            consent_locked.set()
+            assert release_consent.wait(timeout=10), "test failed to release consent transaction"
+
+    def observe_transfer(_conn, _cursor, statement, _params, _context, _executemany):
+        normalized = " ".join(statement.upper().split())
+        if normalized.startswith("UPDATE VENUES SET ORGANIZATION_ID"):
+            transfer_started.set()
+
+    def transfer():
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE venues SET organization_id='venue-other' WHERE id='venue-one'"))
+
+    event.listen(engine, "after_cursor_execute", pause_after_insert)
+    event.listen(engine, "before_cursor_execute", observe_transfer)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            consent_future = pool.submit(write, engine)
+            try:
+                assert consent_locked.wait(timeout=5), "consent did not reach private INSERT"
+                transfer_future = pool.submit(transfer)
+                assert transfer_started.wait(timeout=5), "transfer did not reach UPDATE"
+                assert not transfer_future.done(), "transfer must wait for consent parent/write lock"
+            finally:
+                release_consent.set()
+            consent = consent_future.result(timeout=10)
+            transfer_future.result(timeout=10)
+    finally:
+        event.remove(engine, "after_cursor_execute", pause_after_insert)
+        event.remove(engine, "before_cursor_execute", observe_transfer)
+    assert consent.status == "applied"
+    other = ActivityProfile("venue", "venue-one", "venue-other")
+    snapshot = read(engine, "owner-other", other).state
+    assert snapshot.enabled is False and snapshot.collection_epoch_id is None
+    assert snapshot.revision != consent.state.revision
+    assert read(engine).state is None
+    assert _activity_audit_count(engine) == 1  # authorized committed enable, no stale write
+
+
+def exercise_restrictive_tombstone_retention(engine):
+    hidden = write(engine, enabled=False, policy=None).state
+    assert hidden.enabled is False and hidden.revision is not None
+    # Transfer creates a new owner's hidden tombstone, not an enabled row.
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE venues SET organization_id='venue-other' WHERE id='venue-one'"))
+    other = ActivityProfile("venue", "venue-one", "venue-other")
+    tombstone = read(engine, "owner-other", other).state
+    assert not tombstone.enabled
+    assert tombstone.revision != hidden.revision
+    constraints = inspect(engine).get_foreign_keys("venue_activity_settings")
+    assert {fk["referred_table"] for fk in constraints} == {"venues", "organizations"}
+    assert all(fk.get("options", {}).get("ondelete") in (None, "NO ACTION", "RESTRICT")
+               for fk in constraints)
+    for sql in (
+        "DELETE FROM venues WHERE id='venue-one'",
+        "DELETE FROM organizations WHERE id='venue-other'",
+    ):
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text(sql))
+    assert read(engine, "owner-other", other).state == tombstone
+    assert _activity_audit_count(engine) == 1
+
+
+@pytest.mark.parametrize("exercise", [
+    exercise_transfer_wins_consent,
+    exercise_role_removal_wins_consent,
+    exercise_consent_wins_then_transfer,
+    exercise_restrictive_tombstone_retention,
+], ids=["transfer-wins", "role-revoke-wins", "consent-wins-transfer", "retention"])
+def test_sqlite_scope_race_and_retention(migrated, exercise):
+    exercise(migrated[0])
+
+
+@pytest.mark.postgres_integration
+@pytest.mark.parametrize("exercise", [
+    exercise_transfer_wins_consent,
+    exercise_role_removal_wins_consent,
+    exercise_consent_wins_then_transfer,
+    exercise_restrictive_tombstone_retention,
+], ids=["transfer-wins", "role-revoke-wins", "consent-wins-transfer", "retention"])
+def test_postgres_scope_race_and_retention(migrated, exercise):
+    exercise(migrated[0])
