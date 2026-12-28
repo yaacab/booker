@@ -90,7 +90,7 @@ for(const [path,suffix,includeOrdinary] of [["/events/new","pending",true],["/ev
   try{
    const writes=await networkGuard(context,baseURL!);const page=await context.newPage();const before=await seed(page,includeOrdinary,suffix);
    await page.goto(path);await expect(page.getByRole("heading",{name:"Проверьте предыдущую отправку"})).toBeVisible();
-   await expect(page.getByRole("alert")).toContainText("Проверьте свои события в обычном профиле браузера");
+   await expect(page.locator("main").getByRole("alert")).toContainText("Проверьте свои события в обычном профиле браузера");
    await expect(page.locator('main a[href^="/events/"]')).toHaveCount(0);
    await expect(page.getByRole("link",{name:"Открыть кабинет"})).toHaveAttribute("href","/cabinet");
    await expect(page.locator("#m4,.wizard")).toHaveCount(0);
