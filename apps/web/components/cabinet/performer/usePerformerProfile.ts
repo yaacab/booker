@@ -443,7 +443,7 @@ export function usePerformerProfile(orgId: string, role: string) {
         method: "PUT",
         body: JSON.stringify({
           media_url: input.media_url.trim(),
-          media_source_url: input.media_source_url.trim() || input.media_url.trim(),
+          media_source_url: input.media_source_url.trim(),
           media_rights_status: input.media_rights_status,
           rights_attested: true,
           calendar_confirmed_through: through,

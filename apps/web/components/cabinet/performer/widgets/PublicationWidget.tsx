@@ -32,13 +32,14 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
   async function onEvidence(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
+    const mediaUrl = String(data.get("media_url") || "").trim();
+    const sourceUrl = String(data.get("media_source_url") || "").trim();
+    const rights = String(data.get("media_rights_status") || "");
+    if (!mediaUrl || !sourceUrl || (rights !== "owned" && rights !== "licensed" && rights !== "official_permission")) return;
     const ok = await savePublicationEvidence({
-      media_url: String(data.get("media_url") || ""),
-      media_source_url: String(data.get("media_source_url") || ""),
-      media_rights_status: String(data.get("media_rights_status") || "owned") as
-        | "owned"
-        | "licensed"
-        | "official_permission",
+      media_url: mediaUrl,
+      media_source_url: sourceUrl,
+      media_rights_status: rights,
       calendar_days: Number(data.get("calendar_days") || 90),
     });
     if (ok) onChanged?.();
@@ -111,11 +112,12 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                 data-testid="performer-publication-evidence-form"
               >
                 <strong>Доказательства публикации</strong>
+                <p className="timeline">Для обновления подтвердите источник и права заново. Предыдущие сведения сохраняются до нового подтверждения.</p>
                 <label>
                   Медиа URL
                   <input
                     name="media_url"
-                    defaultValue={profile.media_url || "/design/puzzle-dj.png"}
+                    defaultValue={profile.media_url || ""}
                     required
                     placeholder="https://… или /design/…"
                   />
@@ -124,13 +126,15 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                   Источник медиа
                   <input
                     name="media_source_url"
-                    defaultValue={profile.media_url || "/design/puzzle-dj.png"}
+                    defaultValue=""
+                    placeholder="https://… или /design/…"
                     required
                   />
                 </label>
                 <label>
                   Права
-                  <select name="media_rights_status" defaultValue="owned">
+                  <select name="media_rights_status" defaultValue="" required>
+                    <option value="" disabled>Выберите подтверждённые права</option>
                     <option value="owned">Собственные</option>
                     <option value="licensed">Лицензия</option>
                     <option value="official_permission">Официальное разрешение</option>

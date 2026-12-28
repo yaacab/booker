@@ -77,6 +77,7 @@ export default defineConfig(isolated, {
     "calendar-polish.spec.ts",
     "auth-ui-details.spec.ts",
     "artist-publication-ready-off.spec.ts",
+    "artist-publication-evidence-explicit.spec.ts",
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",
     "brand-scroll-menu.spec.ts",
