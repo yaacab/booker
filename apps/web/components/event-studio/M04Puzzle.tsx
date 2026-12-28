@@ -107,12 +107,12 @@ export default function M04Puzzle(p: Props) {
         if (x.artistsDeferred || !x.artists.length) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const ts = x.artists.map((a) => talentById(a)), names = ts.map((t, i) => t?.name ?? known.artists[x.artists[i]] ?? `Артист ${i + 1}`);
         if (ts.length > 1) return { kind: "collage", imgs: ts.map((t, i) => m04InteriorImage("artist", x.artists[i], t?.mediaUrl) ?? FORMATS[4].img), value: names.join(" + "), illustrative: ts.some((t) => !t?.mediaUrl?.trim()) };
-        return ts[0]?.mediaUrl ? { kind: "photo", img: m04InteriorImage("artist", x.artists[0], ts[0].mediaUrl)!, value: names[0] } : { kind: "text", text: names[0].split(" ")[0], sub: ts[0]?.roleLabel ?? "артист", img: m04InteriorImage("artist", x.artists[0]), illustrative: true };
+        return ts[0]?.mediaUrl?.trim() ? { kind: "photo", img: m04InteriorImage("artist", x.artists[0], ts[0].mediaUrl)!, value: names[0] } : { kind: "text", text: names[0].split(" ")[0], sub: ts[0]?.roleLabel ?? "артист", img: m04InteriorImage("artist", x.artists[0]), illustrative: true };
       }
       case "venue": {
         if (x.venueDeferred || !x.venue) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const vn = venueById(x.venue), name = vn?.name ?? "Площадка", val = x.hall ? `${name} · ${x.hall}` : name;
-        return vn?.mediaUrl ? { kind: "photo", img: m04InteriorImage("venue", x.venue, vn.mediaUrl)!, value: val } : { kind: "text", text: name.length > 12 ? name.slice(0, 11) + "…" : name, sub: x.hall ?? "площадка", img: m04InteriorImage("venue", x.venue), illustrative: true };
+        return vn?.mediaUrl?.trim() ? { kind: "photo", img: m04InteriorImage("venue", x.venue, vn.mediaUrl)!, value: val } : { kind: "text", text: name.length > 12 ? name.slice(0, 11) + "…" : name, sub: x.hall ?? "площадка", img: m04InteriorImage("venue", x.venue), illustrative: true };
       }
       case "rider": { const n = x.rider?.requirements?.length ?? 0; const art = x.rider?.requirements?.find((r) => RIDER.includes(r)) ?? RIDER[0]; return { kind: "text", text: n ? String(n) : "Без", sub: n ? "требований" : "особых требований", img: m04InteriorImage("rider", art) }; }
       case "budget": return { kind: "text", text: x.budget ? (x.budget % 1000 === 0 ? `${x.budget / 1000} тыс` : new Intl.NumberFormat("ru-RU").format(x.budget)) : "—", sub: "₽ · лимит", img: m04InteriorImage("budget", String(x.budget ?? "")) };

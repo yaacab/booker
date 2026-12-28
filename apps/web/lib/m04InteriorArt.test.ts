@@ -28,6 +28,8 @@ test("uses real supplier photos first and decorative fallback only when absent",
   assert.equal(m04InteriorImage("artist", "performer-1", "https://cdn.example/real-artist.webp"), "https://cdn.example/real-artist.webp");
   assert.equal(m04InteriorImage("venue", "venue-1", "https://cdn.example/real-venue.webp"), "https://cdn.example/real-venue.webp");
   assert.equal(m04InteriorImage("artist", "performer-1"), `${base}artist-placeholder.webp`);
+  assert.equal(m04InteriorImage("artist", "performer-1", " \t"), `${base}artist-placeholder.webp`);
+  assert.equal(m04InteriorImage("venue", "venue-1", " https://cdn.example/real-venue.webp "), "https://cdn.example/real-venue.webp");
   assert.equal(m04InteriorImage("venue", "venue-1", "  "), `${base}venue-placeholder.webp`);
 });
 
