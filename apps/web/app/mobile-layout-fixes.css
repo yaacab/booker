@@ -145,3 +145,66 @@ body:has(.public-profile-reference) header.top { position: relative; top: auto; 
   .tariff-disclosure .tariff-disclosure-section > p { margin: 4px 0; }
   .tariff-disclosure .tariff-disclosure-consent-form { gap: 8px; padding: 12px; }
 }
+
+/* Publication and profile sharing only. Existing action ordering, URLs and
+   native disabled/pressed states stay authoritative. */
+.site-content .cabinet-reference .publication-action,
+.site-content .cabinet-reference .cabinet-hero-actions .publication-action.btn,
+.site-content .promo-reference :is(.promo-mediums button, .promo-copy .btn, .promo-load-error button, .promo-open) {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.site-content .promo-reference .promo-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+}
+@layer booker-scene {
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content :is(
+    .cabinet-reference .publication-primary:not(:disabled),
+    .promo-reference .promo-mediums button[aria-pressed="true"],
+    .promo-reference .promo-copy .btn
+  ) {
+    background: var(--bk-gold-ink) !important;
+    color: var(--bk-paper) !important;
+    border: 1px solid var(--bk-gold-ink) !important;
+    box-shadow: 0 0 0 1px #b8955a55, var(--bk-contact) !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content :is(
+    .cabinet-reference .publication-secondary:not(:disabled),
+    .promo-reference .promo-mediums button[aria-pressed="false"],
+    .promo-reference .promo-load-error button,
+    .promo-reference .promo-open
+  ) {
+    background: var(--bk-paper) !important;
+    color: var(--bk-gold-ink) !important;
+    border: 1px solid var(--bk-gold) !important;
+    box-shadow: none !important;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content .cabinet-reference .publication-action:disabled {
+    background: var(--bk-highlight) !important;
+    color: #665a4d !important;
+    border: 1px solid var(--bk-line) !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+    cursor: not-allowed;
+  }
+  html[data-booker-theme="cream"]:not([data-edition="black"]) .site-content :is(
+    .cabinet-reference .publication-action,
+    .promo-reference .promo-mediums button,
+    .promo-reference .promo-copy .btn,
+    .promo-reference .promo-load-error button,
+    .promo-reference .promo-open
+  ):focus-visible {
+    outline: 2px solid var(--bk-gold-ink) !important;
+    outline-offset: 3px;
+  }
+}

@@ -67,7 +67,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
       {!loading && !profile && error ? (
         <div>
           <p role="alert">Не удалось загрузить площадку. {error}</p>
-          <button type="button" className="secondary" disabled={busy} onClick={() => void reload()}>Повторить загрузку площадки</button>
+          <button type="button" className="secondary publication-action publication-secondary" disabled={busy} onClick={() => void reload()}>Повторить загрузку площадки</button>
         </div>
       ) : null}
       {profile ? (
@@ -110,7 +110,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
                   Календарь, дней вперёд
                   <input name="calendar_days" type="number" min={30} defaultValue={90} required />
                 </label>
-                <button type="submit" disabled={busy}>
+                <button type="submit" className="publication-action publication-secondary" disabled={busy}>
                   {busy ? "Сохраняем…" : "Сохранить доказательства"}
                 </button>
               </form>
@@ -118,7 +118,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
               <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
                 <button
                   type="button"
-                  className="btn"
+                  className={`btn publication-action ${profile.publication_enabled ? "publication-secondary" : "publication-primary"}`}
                   disabled={busy || !canTogglePublication}
                   data-testid="venue-publication-toggle"
                   onClick={() =>

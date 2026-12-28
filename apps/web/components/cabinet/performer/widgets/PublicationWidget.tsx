@@ -140,7 +140,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                   Календарь, дней вперёд
                   <input name="calendar_days" type="number" min={30} defaultValue={90} required />
                 </label>
-                <button type="submit" disabled={tariffBusy}>
+                <button type="submit" className="publication-action publication-secondary" disabled={tariffBusy}>
                   {tariffBusy ? "Сохраняем…" : "Сохранить доказательства"}
                 </button>
               </form>
@@ -148,7 +148,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
               <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
                 <button
                   type="button"
-                  className="btn"
+                  className={`btn publication-action ${profile.publication_enabled ? "publication-secondary" : "publication-primary"}`}
                   disabled={tariffBusy || !canToggle}
                   data-testid="performer-publication-toggle"
                   onClick={() =>
