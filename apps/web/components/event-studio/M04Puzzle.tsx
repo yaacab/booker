@@ -478,7 +478,7 @@ export default function M04Puzzle(p: Props) {
   const carouselHidden = (allFilled && !editing) || fin !== "none";
   const dTalent = detail?.kind === "artist" ? talentById(detail.id) : undefined, dVenue = detail?.kind === "venue" ? venueById(detail.id) : undefined;
   const detailHall = dVenue?.halls?.find((h) => h.id === detailHallId);
-  const ringC = 2 * Math.PI * 41;
+  const ringC = 2 * Math.PI * 49.15;
 
   return (
     <div id="m4" className={`m4-root${fin !== "none" ? " is-finale" : ""}${coreMode === "ready" || coreMode === "sending" || fin !== "none" ? " is-ready" : ""}`}>
@@ -492,7 +492,7 @@ export default function M04Puzzle(p: Props) {
         <div className="m4-puzzle">
           <svg ref={svgRef} className="m4-svg" aria-label="Пазл события: семь частей вокруг центра" role="group" />
           <div className={`m4-core is-${coreMode}`}>
-            <svg className="m4-core-ring" viewBox="0 0 100 100" aria-hidden><circle cx="50" cy="50" r="41" className="m4-ring-bg" /><circle cx="50" cy="50" r="41" className="m4-ring-fg" style={{ strokeDasharray: coreMode === "sending" ? `${ringC * 0.18} ${ringC}` : `${(ringC * filledCount) / 7} ${ringC}` }} /></svg>
+            <svg className="m4-core-ring" viewBox="0 0 100 100" aria-hidden><circle cx="50" cy="50" r="49.15" className="m4-ring-bg" /><circle cx="50" cy="50" r="49.15" className="m4-ring-fg" style={{ strokeDasharray: coreMode === "sending" ? `${ringC * 0.18} ${ringC}` : `${(ringC * filledCount) / 7} ${ringC}` }} /></svg>
             <span className="m4-k">Моё событие</span>
             <b className="m4-core-t">{coreTitle}</b>
             {coreMode === "build" && <>{warnText ? <span className="m4-core-warn">проверьте: {warnText}</span> : <span className="m4-core-s">{summary || "выберите в карусели"}</span>}<span className="m4-core-n">{filledCount} из 7</span></>}

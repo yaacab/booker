@@ -89,8 +89,8 @@
 #m4 .m4-t-sub { font-family: var(--sans); fill: var(--ink2); letter-spacing: .1em; }
 #m4 .m4-t-bang { fill: #fff; font-family: var(--sans); }
 
-#m4 .m4-core { position: absolute; left: 50%; top: 50%; width: 31.4%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .9cqw; padding: 4cqw; pointer-events: none; }
+#m4 .m4-core { position: absolute; left: 50%; top: 50%; width: 38%; min-width: 0; min-height: 0; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .35cqw; padding: 1cqw; pointer-events: none; }
 #m4 .m4-core > * { pointer-events: auto; }
 #m4 .m4-core-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); pointer-events: none; }
 #m4 .m4-ring-bg { fill: none; stroke: rgba(184,149,90,.2); stroke-width: 1; }
@@ -98,10 +98,11 @@
 #m4 .m4-core.is-sending .m4-core-ring { animation: m4-spin .9s linear infinite; }
 @keyframes m4-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
 #m4 .m4-core .m4-k { font-size: max(9px, 1.2cqw); }
-#m4 .m4-core-t { font-family: var(--serif); font-weight: 400; font-size: max(15px, 3.1cqw); line-height: 1.1; max-width: 22cqw; }
-#m4 .m4-core-s { font-size: max(10px, 1.45cqw); color: var(--ink2); max-width: 22cqw; }
-#m4 .m4-core-warn { font-size: max(10px, 1.4cqw); color: #9a4630; max-width: 22cqw; }
+#m4 .m4-core-t { font-family: var(--serif); font-weight: 400; font-size: clamp(11px, 2.4cqw, 15px); line-height: 1.05; max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; }
+#m4 .m4-core-s { font-size: clamp(8.5px, 2.2cqw, 12px); line-height: 1.05; color: var(--ink2); max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; }
+#m4 .m4-core-warn { font-size: clamp(8.5px, 2.2cqw, 12px); line-height: 1.05; color: #9a4630; max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; }
 #m4 .m4-core-n { font-size: max(10px, 1.4cqw); color: var(--gold); font-weight: 600; letter-spacing: .06em; }
+@media (max-width: 360px) { #m4 .m4-core { width: 46%; } }
 #m4 .m4-send { white-space: nowrap !important; background: var(--ink) !important; color: #fff8ec !important; border-radius: 99px !important; font-size: max(12px, 1.6cqw) !important; font-weight: 500 !important; padding: 1.2cqw 2.4cqw !important; min-height: 44px !important; min-width: 44px !important;
   animation: m4-in .36s cubic-bezier(.2,.7,.2,1.2) !important; }
 @keyframes m4-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
