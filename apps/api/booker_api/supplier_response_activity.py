@@ -176,13 +176,27 @@ def measure_supplier_response(
                 else None
             )
             if (
-                time is None or not bound <= time <= now or row.kind != "chat"
+                row.kind != "chat"
                 or row.trusted_prospective is not True or row.attributed is not True
                 or row.automated is not False or row.attribution_conflict is not False
                 or org is None or row.author_org_id != org or not _identifier(row.author_actor_id)
             ):
                 continue
+            # A trusted, attributed receipt with a bad instant cannot safely
+            # be skipped in favour of a later apparently valid first reply.
+            # Reject the entire conversation on inconsistent receipt ordering.
+            if time is None or not bound <= time <= now or (eligible and time < eligible[-1][1]):
+                eligible = []
+                break
             eligible.append((row, time))
+
+        # A person acting on both sides is not an independent response.
+        # The trusted adapter must additionally flag dual-party attribution
+        # conflicts, even when only one side appears in these receipts.
+        customer_actors = {row.author_actor_id for row, _ in eligible if row.author_side == "customer"}
+        supplier_actors = {row.author_actor_id for row, _ in eligible if row.author_side == "supplier"}
+        if customer_actors & supplier_actors:
+            continue
 
         start = next((i for i, (row, _) in enumerate(eligible) if row.author_side == "customer"), None)
         if start is None:

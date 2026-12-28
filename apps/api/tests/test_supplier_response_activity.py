@@ -124,3 +124,35 @@ def test_retroactive_binding_and_prebinding_receipts_cannot_be_measured():
     for bound in (CTX.collection_started_at - timedelta(seconds=1), START + timedelta(seconds=1)):
         scope = replace(first.scope, bound_at=bound)
         assert measure_supplier_response(CTX, base + (replace(first, scope=scope), replace(reply, scope=scope))).status == "unknown"
+
+
+def test_receipt_sequence_reversal_cannot_be_rescued_by_later_valid_reply():
+    base = cohort(answers=7)
+    reply = rows(7)[1]
+    first = rows(7)[0]
+    # The receipt timestamp predates binding, but otherwise has trusted
+    # prospective attribution. Skipping it and using the next reply is unsafe.
+    reversed_reply = replace(reply, received_at=first.received_at - timedelta(seconds=1))
+    later = replace(reply, receipt_id="later-valid", sequence=3)
+    assert measure_supplier_response(CTX, base + (reversed_reply, later)).status == "unknown"
+
+
+def test_later_cross_side_actor_cannot_be_counted_as_a_reply():
+    base = cohort(answers=7)
+    first, reply = rows(7)
+    second_customer = replace(
+        first, receipt_id="second-customer", sequence=2,
+        received_at=first.received_at + timedelta(minutes=1),
+        author_actor_id=reply.author_actor_id,
+    )
+    reply = replace(reply, sequence=3)
+    assert measure_supplier_response(CTX, base + (second_customer, reply)).status == "unknown"
+
+
+def test_receipt_sequence_reversal_after_binding_also_invalidates():
+    first, reply = rows(7)
+    scope = replace(first.scope, bound_at=first.received_at - timedelta(minutes=1))
+    base = tuple(replace(row, scope=scope) if row.scope == first.scope else row for row in cohort(answers=7))
+    reversed_reply = replace(reply, scope=scope, received_at=first.received_at - timedelta(seconds=1))
+    later = replace(reply, scope=scope, receipt_id="later-valid", sequence=3)
+    assert measure_supplier_response(CTX, base + (reversed_reply, later)).status == "unknown"
