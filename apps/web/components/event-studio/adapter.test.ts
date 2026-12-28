@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   budgetHintFromSelection,
   clearSubmitIdempotency,
+  clearStoredDraft,
+  legacySubmissionNeedsReview,
   getOrCreateSubmitIdempotencyKey,
   isDraftVersionConflict,
   mapCatalogTalent,
@@ -433,4 +435,47 @@ test("a confirmed first-owner retry uses frozen request plan and completion mark
       else Object.assign(globalThis, { [name]: prev[name] });
     }
   }
+});
+
+
+test("ordinary and guest drafts use only localStorage; retired session draft remains intact", () => {
+ const local=new Map<string,string>(), session=new Map<string,string>();
+ const storage=(m:Map<string,string>)=>({getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>m.set(k,v),removeItem:(k:string)=>m.delete(k)}) as Storage;
+ const previous={window:globalThis.window,localStorage:globalThis.localStorage,sessionStorage:globalThis.sessionStorage};
+ Object.assign(globalThis,{window:globalThis,localStorage:storage(local),sessionStorage:storage(session)});
+ const key="booker.eventStudioMapDraft";
+ const retired=JSON.stringify({draft:{...baseDraft,title:"Retired draft"},savedAt:"2026-09-10"});
+ try {
+  session.set("booker.demo.token","stale-marker");session.set(key,retired);
+  assert.equal(loadStoredDraft(),null);
+  saveStoredDraft(baseDraft);assert.equal(loadStoredDraft()?.draft.title,baseDraft.title);
+  assert.equal(JSON.parse(local.get(key)!).draft.title,baseDraft.title);
+  assert.equal(session.get(key),retired);
+  clearStoredDraft();assert.equal(local.get(key),undefined);assert.equal(session.get(key),retired);
+ } finally {for(const [k,v] of Object.entries(previous)){if(v===undefined)delete (globalThis as Record<string,unknown>)[k];else Reflect.set(globalThis,k,v);}}
+});
+
+test("ambiguous old submission markers block before cached return or network; ordinary no-marker recovery unaffected", async () => {
+ const local=new Map<string,string>(), session=new Map<string,string>();
+ const storage=(m:Map<string,string>)=>({getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>m.set(k,v),removeItem:(k:string)=>m.delete(k)}) as Storage;
+ const previous={window:globalThis.window,localStorage:globalThis.localStorage,sessionStorage:globalThis.sessionStorage,fetch:globalThis.fetch};
+ Object.assign(globalThis,{window:globalThis,localStorage:storage(local),sessionStorage:storage(session)});
+ let network=0;globalThis.fetch=async()=>{network++;throw new Error("Unexpected network");};
+ const key="booker.eventStudioSubmitKey";
+ try {
+  session.set("booker.demo.token","stale-marker");session.set(key,"legacy-key");
+  assert.equal(legacySubmissionNeedsReview(),false);
+  for(const suffix of ["pending","result","complete"]){
+   session.set(`${key}:${suffix}`,"legacy-marker");
+   assert.equal(legacySubmissionNeedsReview(),true);
+   const snapshot=JSON.stringify([...session]);
+   await assert.rejects(submitEventStudioDraft(baseDraft,[],"legacy-key"),/Проверьте свои события/);
+   assert.equal(JSON.stringify([...session]),snapshot);assert.equal(network,0);
+   session.delete(`${key}:${suffix}`);
+  }
+  session.set(`${key}:result`,"ordinary-event");session.delete("booker.demo.token");
+  assert.equal(legacySubmissionNeedsReview(),false);
+  const outcome=await submitEventStudioDraft(baseDraft,[],"legacy-key");
+  assert.equal(outcome.eventId,"ordinary-event");assert.equal(network,0);
+ } finally {for(const [k,v] of Object.entries(previous)){if(v===undefined)delete (globalThis as Record<string,unknown>)[k];else Reflect.set(globalThis,k,v);}}
 });

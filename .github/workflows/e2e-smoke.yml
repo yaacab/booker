@@ -23,6 +23,8 @@ jobs:
       BOOKER_ALLOW_DEMO_SEED: "1"
       BOOKER_PAYMENT_PROVIDER: stub
       BOOKER_EMAIL_PROVIDER: disabled
+      BOOKER_SMS_PROVIDER: disabled
+      BOOKER_PUSH_PROVIDER: disabled
       E2E_REQUIRE_API: "1"
     steps:
       - uses: actions/checkout@v4
@@ -85,7 +87,7 @@ jobs:
       - name: Isolated calendar, profile and draft recovery
         working-directory: apps/web
         run: |
-          for spec in artist-calendar-read-error performer-first-visit favorites-list-read-error venue-profile-read-error venue-calendar-read-error venue-calendar-hall-identity venue-calendar-hall-id venue-calendar-hall-id-real compare-read-error compare-mobile shared-shortlist-read control-room-hierarchy deal-room-clarity promo-share-owner dashboard-primary-details artist-profile-facts compare-date compare-date-real compare-interval compare-interval-real performer-private-tariff-package performer-profile-read-recovery venue-halls-refresh venue-package-wiring studio-stale-draft studio-partial-submit studio-hall-preference venue-public-hall-assembly-real studio-retry-alert studio-autosave-complete-proof studio-create-idempotency studio-create-recovery-real event-read-recovery studio-create-success-real studio-m04-finale-reduced studio-m04-pieces studio-m04-interior-art home-owner-fixes control-room-own-event-facts deal-chat-idempotency catalog-mobile-chrome deal-document-reflow messages-hydration calendar-day-readability public-profile-retry public-profile-cta-copy public-profile-chrome event-focus-bottom-nav support-session-restore-error support-ticket-list-read-error cabinet-focus-bottom-nav; do
+          for spec in artist-calendar-read-error performer-first-visit favorites-list-read-error venue-profile-read-error venue-calendar-read-error venue-calendar-hall-identity venue-calendar-hall-id venue-calendar-hall-id-real compare-read-error compare-mobile shared-shortlist-read control-room-hierarchy deal-room-clarity promo-share-owner dashboard-primary-details artist-profile-facts compare-date compare-date-real compare-interval compare-interval-real performer-private-tariff-package performer-profile-read-recovery venue-halls-refresh venue-package-wiring studio-stale-draft studio-partial-submit studio-hall-preference studio-retry-alert studio-autosave-complete-proof studio-create-idempotency studio-create-recovery-real event-read-recovery studio-create-success-real studio-m04-finale-reduced studio-m04-pieces studio-m04-interior-art home-owner-fixes control-room-own-event-facts deal-chat-idempotency catalog-mobile-chrome deal-document-reflow messages-hydration calendar-day-readability public-profile-cta-copy public-profile-chrome event-focus-bottom-nav support-session-restore-error support-ticket-list-read-error cabinet-focus-bottom-nav; do
             dir=$(mktemp -d /tmp/booker-calendar-recovery-XXXXXX)
             export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
             export BOOKER_UPLOAD_DIR="$dir/uploads"
@@ -112,6 +114,8 @@ jobs:
       BOOKER_ALLOW_DEMO_SEED: "1"
       BOOKER_PAYMENT_PROVIDER: stub
       BOOKER_EMAIL_PROVIDER: disabled
+      BOOKER_SMS_PROVIDER: disabled
+      BOOKER_PUSH_PROVIDER: disabled
       E2E_REQUIRE_API: "1"
     steps:
       - uses: actions/checkout@v4
@@ -143,7 +147,7 @@ jobs:
       - name: Isolated extended comparison, package, and keyboard coverage
         working-directory: apps/web
         run: |
-          for spec in artist-calendar-state-review compare-guests compare-guests-real performer-package-disclosure venue-consent-wiring performer-package-disclosure-real venue-package-disclosure-real performer-completed-profile-fact venue-private-completed-metric catalog-focus-bottom-nav compare-keyboard-focus public-profile-secondary-focus deal-room-keyboard-focus performer-multi-artist-contract performer-multi-artist-real performer-readiness-scope catalog-empty-copy request-inbox-truth-copy performer-requests-header calendar-header calendar-polish auth-ui-details studio-estimate artist-publication-ready-off artist-publication-evidence-explicit messages-preoffer search-nojs-fallback brand-scroll-menu preoffer-chat preoffer-chat-older; do
+          for spec in artist-calendar-state-review public-profile-retry venue-public-hall-assembly-real studio-retired-draft-storage compare-guests compare-guests-real performer-package-disclosure venue-consent-wiring performer-package-disclosure-real venue-package-disclosure-real performer-completed-profile-fact venue-private-completed-metric catalog-focus-bottom-nav compare-keyboard-focus public-profile-secondary-focus deal-room-keyboard-focus performer-multi-artist-contract performer-multi-artist-real performer-readiness-scope catalog-empty-copy request-inbox-truth-copy performer-requests-header calendar-header calendar-polish auth-ui-details studio-estimate artist-publication-ready-off artist-publication-evidence-explicit messages-preoffer search-nojs-fallback brand-scroll-menu preoffer-chat preoffer-chat-older; do
             dir=$(mktemp -d /tmp/booker-extended-smoke-XXXXXX)
             export BOOKER_DATABASE_URL="sqlite:///$dir/app.sqlite"
             export BOOKER_UPLOAD_DIR="$dir/uploads"

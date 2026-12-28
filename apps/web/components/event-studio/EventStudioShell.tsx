@@ -16,6 +16,7 @@ import {
   pendingCreateDraft,
   isDraftVersionConflict,
   loadCatalog,
+  legacySubmissionNeedsReview,
   loadStoredDraft,
   mapCatalogTalent,
   mapCatalogVenue,
@@ -23,6 +24,7 @@ import {
   saveStoredDraft,
   submitEventStudioDraft,
 } from "./adapter";
+import LegacySubmissionReview from "./LegacySubmissionReview";
 import FlexibleEventV5 from "./FlexibleEventV5";
 import M04Puzzle, { type M04Submitted } from "./M04Puzzle";
 import type { EventStudioDraft, SaveStatus, TalentItem, VenueItem } from "./types";
@@ -35,6 +37,7 @@ export default function EventStudioShell() {
   const router = useRouter();
   const [draft, setDraft] = useState<EventStudioDraft>(EMPTY_DRAFT);
   const [hydrated, setHydrated] = useState(false);
+  const [legacyReview, setLegacyReview] = useState(false);
   const [talents, setTalents] = useState<TalentItem[]>([]);
   const [venues, setVenues] = useState<VenueItem[]>([]);
   const [loadingTalents, setLoadingTalents] = useState(false);
@@ -52,6 +55,7 @@ export default function EventStudioShell() {
   const completedRef = useRef(false);
 
   useEffect(() => {
+    if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
     const stored = loadStoredDraft();
     const pendingDraft = pendingCreateDraft();
     const cached = peekSubmitOutcome(getOrCreateSubmitIdempotencyKey());
@@ -82,10 +86,10 @@ export default function EventStudioShell() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated || partialEventId || completedRef.current) return;
+    if (!hydrated || legacyReview || partialEventId || completedRef.current) return;
     setSaveStatus(online ? "saving" : "offline");
     const timer = window.setTimeout(() => {
-      if (completedRef.current) return;
+      if (completedRef.current || legacySubmissionNeedsReview()) return;
       try {
         saveStoredDraft(draft);
         setSaveStatus(online ? "saved" : "offline");
@@ -94,12 +98,12 @@ export default function EventStudioShell() {
       }
     }, AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [draft, hydrated, online, partialEventId]);
+  }, [draft, hydrated, online, partialEventId, legacyReview]);
 
   useEffect(() => {
-    if (!hydrated || partialEventId || completedRef.current) return;
+    if (!hydrated || legacyReview || partialEventId || completedRef.current) return;
     const onStorage = (ev: StorageEvent) => {
-      if (completedRef.current || ev.key !== EVENT_STUDIO_DRAFT_STORAGE_KEY) return;
+      if (completedRef.current || legacySubmissionNeedsReview() || ev.storageArea !== localStorage || ev.key !== EVENT_STUDIO_DRAFT_STORAGE_KEY) return;
       const incoming = loadStoredDraft();
       if (!incoming) return;
       if (isDraftVersionConflict(draft, incoming.draft)) {
@@ -122,7 +126,7 @@ export default function EventStudioShell() {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [hydrated, draft, online, partialEventId]);
+  }, [hydrated, draft, online, partialEventId, legacyReview]);
 
   const reloadCatalog = useCallback(async () => {
     catalogAbortRef.current?.abort();
@@ -156,6 +160,7 @@ export default function EventStudioShell() {
 
   async function handleContinue() {
     if (submitLockRef.current || partialEventId || completedRef.current) return;
+    if (legacySubmissionNeedsReview()) { setLegacyReview(true); return; }
     try { saveStoredDraft(draft); } catch { setSubmitError("Не удалось сохранить черновик. Проверьте доступ к хранилищу браузера."); return; }
     if (!getToken()) {
       router.push(loginHref("/events/new?event_studio_map_v1=1"));
@@ -200,6 +205,8 @@ export default function EventStudioShell() {
     }
   }
 
+  if (legacyReview) return <LegacySubmissionReview />;
+
   if (!hydrated) {
     return (
       <main className="event-studio-shell">
@@ -238,7 +245,7 @@ export default function EventStudioShell() {
       talentsError,
       saveStatus,
       onRetrySave: () => {
-        if (completedRef.current) return;
+        if (completedRef.current || legacySubmissionNeedsReview()) return;
         try {
           saveStoredDraft(draft);
           setSaveStatus(online ? "saved" : "offline");
@@ -276,7 +283,7 @@ export default function EventStudioShell() {
       talentsError={talentsError}
       saveStatus={saveStatus}
       onRetrySave={() => {
-        if (completedRef.current) return;
+        if (completedRef.current || legacySubmissionNeedsReview()) return;
         try {
           saveStoredDraft(draft);
           setSaveStatus(online ? "saved" : "offline");

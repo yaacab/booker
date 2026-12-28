@@ -10,12 +10,24 @@ import type {
 } from "./types";
 import { EMPTY_DRAFT } from "./types";
 
-function draftStorage(): Storage { return typeof sessionStorage !== "undefined" && sessionStorage.getItem("booker.demo.token") ? sessionStorage : localStorage; }
-
 const DRAFT_KEY = "booker.eventStudioMapDraft";
 
 export const EVENT_STUDIO_DRAFT_STORAGE_KEY = DRAFT_KEY;
 const IDEMPOTENCY_KEY = "booker.eventStudioSubmitKey";
+export const LEGACY_SUBMISSION_REVIEW_MESSAGE = "Не удалось подтвердить предыдущую отправку. Проверьте свои события в обычном профиле браузера, прежде чем создавать новое.";
+
+// Old shortcut and ordinary submits once shared these tab-scoped keys. Never
+// infer their provenance, expose a cached event ID, migrate or erase them.
+export function legacySubmissionNeedsReview(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (!sessionStorage.getItem("booker.demo.token")) return false;
+    return ["pending", "result", "complete"].some(suffix => Boolean(sessionStorage.getItem(`${IDEMPOTENCY_KEY}:${suffix}`)));
+  } catch {
+    // Cannot safely inspect outstanding submission state.
+    return true;
+  }
+}
 
 type CatalogItem = {
   media_url?: string;
@@ -161,7 +173,7 @@ export type StoredDraft = {
 export function loadStoredDraft(): StoredDraft | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = draftStorage().getItem(DRAFT_KEY);
+    const raw = localStorage.getItem(DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredDraft;
     if (!parsed.draft) return null;
@@ -176,12 +188,12 @@ export function loadStoredDraft(): StoredDraft | null {
 
 export function saveStoredDraft(draft: EventStudioDraft): StoredDraft {
   const payload: StoredDraft = { draft, savedAt: new Date().toISOString() };
-  draftStorage().setItem(DRAFT_KEY, JSON.stringify(payload));
+  localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
   return payload;
 }
 
 export function clearStoredDraft(): void {
-  draftStorage().removeItem(DRAFT_KEY);
+  localStorage.removeItem(DRAFT_KEY);
 }
 
 export function bumpDraftVersion(draft: EventStudioDraft): EventStudioDraft {
@@ -298,6 +310,7 @@ export async function submitEventStudioDraft(
   talents: TalentItem[],
   idempotencyKey: string,
 ): Promise<SubmitOutcome> {
+  if (legacySubmissionNeedsReview()) throw new Error(LEGACY_SUBMISSION_REVIEW_MESSAGE);
   let pending = readPendingCreate();
   if (pending && (pending.key !== idempotencyKey || stableDraft(pending.draft) !== stableDraft(draft))) {
     throw new Error("Предыдущая попытка создания события ещё не подтверждена. Восстановите исходный черновик или проверьте свои события.");
@@ -325,6 +338,7 @@ export async function submitEventStudioDraft(
   const workspaceId = me.active_organization_id ?? null;
 
   // Re-check storage after awaited reads; another submit may have persisted a pending operation.
+  if (legacySubmissionNeedsReview()) throw new Error(LEGACY_SUBMISSION_REVIEW_MESSAGE);
   pending = readPendingCreate();
   if (pending && (pending.key !== idempotencyKey || pending.actorId !== me.id ||
       pending.orgId !== org.id || pending.workspaceId !== workspaceId ||
