@@ -5,6 +5,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function PerformerMessagesPage() {
-  return <MessagesHubClient backHref="/cabinet/performer" />;
+export default async function PerformerMessagesPage({ searchParams }: { searchParams: Promise<{ request?: string | string[] }> }) {
+  const { request } = await searchParams;
+  return <MessagesHubClient role="performer" requestId={request} />;
 }

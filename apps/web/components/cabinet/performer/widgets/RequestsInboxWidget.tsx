@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useId, useState } from "react";
 import { formatWhen, money, parseBookerDate } from "@/lib/format";
 import { STATUS_LABEL } from "@/lib/status";
+import { isConversationEntityId, requestConversationHref } from "@/lib/requestConversation";
 import { CabinetIcon } from "../../CabinetIcon";
 import type { PerformerRequest } from "../types";
 
@@ -14,7 +15,8 @@ function requestGroup(request: PerformerRequest): Filter {
   return request.offer_id || request.booking_id ? "progress" : "new";
 }
 
-export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onSendOffer }: {
+export function RequestsInboxWidget({ requests, role, cabinet, offerBusy, offerError, onSendOffer }: {
+  cabinet: "performer" | "venue";
   offerError?: { requestId: string; message: string } | null;
   requests: PerformerRequest[]; role: string; offerBusy: string | null; onSendOffer: (item: PerformerRequest, amount: number) => void;
 }) {
@@ -63,6 +65,8 @@ export function RequestsInboxWidget({ requests, role, offerBusy, offerError, onS
           </dl>
           <div className="request-detail-note"><CabinetIcon name="request" /><div><strong>{selected.booking_id ? "Обсуждение события" : selected.offer_id ? "Предложение отправлено" : archived ? "Заявка в архиве" : "Ответьте на запрос"}</strong><p>{selected.booking_id ? "Все договорённости, документы и переписка — в комнате сделки." : selected.offer_id ? "Заказчик получит ваше предложение и сможет подтвердить условия." : archived ? "Ответить на этот запрос нельзя: отправка предложения недоступна." : "Отправьте предложение с выбранной датой и стоимостью. Итоговые условия можно согласовать в комнате сделки."}</p></div></div>
           <div className="request-detail-actions">
+            {!selected.booking_id && selected.status === "RequestSent" && isConversationEntityId(selected.id) &&
+              <Link className="btn secondary" href={requestConversationHref(cabinet, selected.id)}>Открыть диалог</Link>}
             {selected.booking_id ? <Link className="btn" href={`/deals/${selected.booking_id}`}>Открыть сделку <CabinetIcon name="arrow" /></Link>
               : !selected.offer_id && !archived && role !== "viewer" ? (() => {
                 const raw = amounts[selected.id] ?? (selected.honorarium_rub ? String(selected.honorarium_rub) : "");

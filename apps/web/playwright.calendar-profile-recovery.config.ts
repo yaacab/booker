@@ -73,5 +73,6 @@ export default defineConfig(isolated, {
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",
     "brand-scroll-menu.spec.ts",
+    "preoffer-chat.spec.ts",
   ],
 });

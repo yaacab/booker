@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { api, ApiError, getToken } from "@/lib/api";
+import { api, ApiError, getActiveOrg, getToken } from "@/lib/api";
 import { CATEGORY, KIND_LABEL, categoryLabel } from "@/lib/copy";
 import { formatWhen, guestsLabel, money, moscowDate } from "@/lib/format";
 import { loginHref } from "@/lib/next";
@@ -23,6 +23,7 @@ import {
 } from "@/lib/eventDayOps";
 import { STATUS_LABEL } from "@/lib/status";
 import styles from "./control-room.module.css";
+import { isConversationEntityId, requestConversationHref } from "@/lib/requestConversation";
 
 type Requirement = RequirementLite & { notes?: string };
 
@@ -373,7 +374,7 @@ function isActiveOfferRequest(item: EventRequest): boolean {
 function isOfferAmount(amount: unknown): amount is number {
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0;
 }
-function RequestDeal({ item }: { item: EventRequest }) {
+function RequestDeal({ item, allowChat }: { item: EventRequest; allowChat: boolean }) {
   const status = item.booking_status || item.status;
   return (
     <p className="timeline">
@@ -387,7 +388,9 @@ function RequestDeal({ item }: { item: EventRequest }) {
         </>
       ) : null}
       {!item.booking_id && item.status !== "Confirmed" ? (
-        <span className="timeline"> — сделка ещё не закрыта</span>
+        <span className="timeline"> — сделка ещё не закрыта{allowChat && item.status === "RequestSent" && isConversationEntityId(item.id) ? (
+          <> · <Link href={requestConversationHref("customer", item.id)}>Открыть диалог</Link></>
+        ) : null}</span>
       ) : null}
     </p>
   );
@@ -528,6 +531,7 @@ export default function EventPage() {
 
   const requirements = event.requirements ?? [];
   const requests = attachLoose(event.requests ?? [], requirements);
+  const allowRequestChat = Boolean(event.organization_id && event.organization_id === getActiveOrg());
   const looseRequests = unmatchedRequests(requests, requirements);
   const looseOpen = openLooseRequests(requests, requirements);
   const nextSteps = buildNextSteps(requirements, requests, roleLabel);
@@ -707,7 +711,7 @@ export default function EventPage() {
 
                 {req.notes && roleRequests.length === 0 ? <p className="timeline">{req.notes}</p> : null}
                 {roleRequests.map((item) => (
-                  <RequestDeal key={item.id} item={item} />
+                  <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
                 ))}
                 <p>
                   <Link className="event-role-search" href={searchHref(date, code, event.city, event.id, req.id)}>{code === "venue" ? "Подобрать площадку на эту дату" : "Найти на эту дату"} <span aria-hidden="true">→</span></Link>
@@ -739,7 +743,7 @@ export default function EventPage() {
                           {step.filled > 0 ? ` (${step.filled} из ${step.need} закрыто)` : null}
                         </p>
                         {step.openRequests.map((item) => (
-                          <RequestDeal key={item.id} item={item} />
+                          <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
                         ))}
                         {needsReplacement(step) ? (
                           <ReplacementPanel
@@ -775,7 +779,7 @@ export default function EventPage() {
                     <strong>Заявки без роли</strong>
                     <p className="timeline">Привяжите к позиции состава или закройте в Deal Room.</p>
                     {looseOpen.map((item) => (
-                      <RequestDeal key={item.id} item={item} />
+                      <RequestDeal key={item.id} item={item} allowChat={allowRequestChat} />
                     ))}
                   </div>
                 ) : null}
@@ -796,7 +800,7 @@ export default function EventPage() {
               {looseRequests.map((item) => (
                 <article className="card" key={item.id}>
                   <strong>{item.resource_name || KIND_LABEL[item.resource_type || ""] || "Заявка"}</strong>
-                  <RequestDeal item={item} />
+                  <RequestDeal item={item} allowChat={allowRequestChat} />
                 </article>
               ))}
             </div>

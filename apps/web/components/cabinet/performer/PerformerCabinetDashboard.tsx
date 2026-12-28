@@ -84,7 +84,7 @@ export function PerformerCabinetDashboard({ section = "home" }: { section?: Perf
       </details>
     </> : section === "requests" ? <>
       {partialDealsAlert}
-      <RequestsInboxWidget offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
+      <RequestsInboxWidget cabinet="performer" offerError={offerError} requests={requests} role={role} offerBusy={offerBusy} onSendOffer={(item, amount) => void sendOffer(item, amount)} />
     </>
       : section === "services" && orgId ? <ServicesWidget orgId={orgId} role={role} />
       : section === "home" ? <>

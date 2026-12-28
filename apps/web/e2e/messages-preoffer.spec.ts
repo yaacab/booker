@@ -98,7 +98,7 @@ test("real pre-offer inbox threads remain readable and become the same authorize
           await expect(row.getByText(`Непрочитанных: ${expected.unread_count}`,{exact:true})).toBeVisible();
           await expect(row.locator("time")).toHaveAttribute("datetime",expected.last_message!.created_at);
           await expect(row.getByRole("link",{name:"Открыть переписку"})).toHaveCount(0);
-          await expect(row.getByText("Открыть переписку можно после создания сделки.")).toBeVisible();
+          await expect(row.getByRole("link",{name:"Открыть диалог",exact:true})).toHaveAttribute("href",`/cabinet/${party.role}/messages?request=${encodeURIComponent(seed.requestId)}`);
         }
         expect(await page.locator('a[href="/deals/null"]').count()).toBe(0);
         await expect(page).toHaveTitle(party.title);

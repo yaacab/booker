@@ -5,9 +5,14 @@ import { useEffect, useState } from "react";
 import { api, ApiError, getActiveOrg, getToken } from "@/lib/api";
 import { loginHref } from "@/lib/next";
 import { formatWhen } from "@/lib/format";
+import { RequestConversationPanel } from "./RequestConversationPanel";
+import { isConversationEntityId, requestConversationHref, type ConversationRole } from "@/lib/requestConversation";
 
 type InboxItem = {
   conversation_id: string;
+  request_id: string;
+  viewer_org_id: string;
+  viewer_side: string;
   booking_id: string | null;
   booking_status: string | null;
   event_title: string;
@@ -18,7 +23,16 @@ type InboxItem = {
   last_message: { body: string; kind: string; created_at?: string | null } | null;
 };
 
-export function MessagesHubClient({ backHref }: { backHref: string }) {
+export function MessagesHubClient({ role, requestId }: { role: ConversationRole; requestId?: string | string[] }) {
+  if (requestId !== undefined) {
+    const id = typeof requestId === "string" ? requestId : "";
+    return <RequestConversationPanel key={`${role}:${id}`} role={role} requestId={id} />;
+  }
+  return <MessagesInboxList role={role} />;
+}
+
+function MessagesInboxList({ role }: { role: ConversationRole }) {
+  const backHref = `/cabinet/${role}`;
   const [items, setItems] = useState<InboxItem[]>([]);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
@@ -107,6 +121,10 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
         {items.map((it) => {
           const dealPath = it.booking_id && it.deal_path === `/deals/${encodeURIComponent(it.booking_id)}`
             ? it.deal_path : null;
+          const requestPath = !it.booking_id && isConversationEntityId(it.request_id) &&
+            Boolean(getActiveOrg()) && it.viewer_org_id === getActiveOrg() &&
+            it.viewer_side === (role === "customer" ? "customer" : "supplier")
+            ? requestConversationHref(role, it.request_id) : null;
           return (
             <article className="card inbox-row" key={it.conversation_id}>
               <h2>{it.event_title || (it.booking_id ? "Сделка" : "Диалог по заявке")}</h2>
@@ -125,8 +143,10 @@ export function MessagesHubClient({ backHref }: { backHref: string }) {
               )}
               {dealPath ? (
                 <Link className="btn" href={dealPath}>Открыть переписку</Link>
+              ) : requestPath ? (
+                <Link className="btn" href={requestPath}>Открыть диалог</Link>
               ) : (
-                <p className="timeline">{it.booking_id ? "Ссылка на переписку пока недоступна." : "Открыть переписку можно после создания сделки."}</p>
+                <p className="timeline">Ссылка на переписку пока недоступна.</p>
               )}
             </article>
           );
