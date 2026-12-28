@@ -612,7 +612,7 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
                 <button
                   type="button"
                   className="secondary"
-                  disabled={pending}
+                  disabled={!queryRead || pending}
                   onClick={() => {
                     changePublicMode("login");
                     setEnrollSecret(generateTotpSecret());
