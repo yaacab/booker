@@ -119,6 +119,16 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                   <input
                     name="media_url"
                     defaultValue={profile.media_url || ""}
+                    onFocus={(event) => {
+                      const input = event.currentTarget;
+                      const rect = input.getBoundingClientRect();
+                      const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+                      // Native focus scrolling can stop when only the centre is visible.
+                      // Keep the entire first evidence field usable after the heading jump.
+                      if (rect.top < 0 || rect.bottom > window.innerHeight || hit !== input) {
+                        input.scrollIntoView({ behavior: "instant", block: "center" });
+                      }
+                    }}
                     required
                     placeholder="https://… или /design/…"
                   />

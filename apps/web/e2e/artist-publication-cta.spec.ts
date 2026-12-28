@@ -124,7 +124,7 @@ for (const role of ["owner", "viewer"] as const) for (const [width,height] of [[
 // The next Tab is issued immediately after activation, before any assertion
 // or wait for the document's scroll animation. Both normal-motion activation
 // methods must actually land on the first publication input.
-for (const [width,height] of [[390,844],[320,720]] as const) for (const activation of ["keyboard","pointer"] as const) {
+for (const [width,height] of [[390,844],[320,720],[1440,900]] as const) for (const activation of ["keyboard","pointer"] as const) {
   test(`immediate normal-motion publication continuation (${activation}, ${width})`, async ({page,request})=>{
     await page.setViewportSize({width,height});
     await page.emulateMedia({reducedMotion:"no-preference"});
