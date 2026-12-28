@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { API_BASE, DEMO_ACCOUNTS, apiHealth, fetchMe, getJson, injectSession, login } from "./helpers";
 import { moscowDay } from "../lib/calendarMonth";
 
-test("venue calendar retries failed reads without stale availability or losing calendar preferences", async ({ page, request }) => {
+test("venue calendar retries failed reads without stale availability or losing calendar preferences", async ({ page, request }, info) => {
   test.setTimeout(60_000);
   test.skip(!(await apiHealth(request)), "API недоступен");
   const session = await login(request, DEMO_ACCOUNTS.venue);
@@ -89,5 +89,44 @@ test("venue calendar retries failed reads without stale availability or losing c
   await expect(holds).not.toBeChecked();
   await expect(view.getByRole("button", { name: "Месяц" })).toHaveAttribute("aria-pressed", "true");
   await expect(failure).toBeHidden();
+  // An incomplete successful HTTP response is unknown, not zero slots.
+  await page.unroute(`${API_BASE}${path}`);
+  for (const [field, malformed] of [["slots", undefined], ["halls", undefined], ["slots", {}], ["halls", null]] as const) {
+    await page.route(`${API_BASE}${path}`, async r => {
+      const response = await r.fetch();
+      const body = await response.json();
+      if (malformed === undefined) delete body[field];
+      else body[field] = malformed;
+      await r.fulfill({ response, json: body });
+    });
+    await panel.getByRole("button", { name: "Обновить календарь" }).click();
+    await expect(failure).toBeVisible();
+    await expect(week).toBeHidden();
+    await expect(month).toBeHidden();
+    if (field === "slots" && malformed === undefined) await page.screenshot({path: info.outputPath("partial-response-error.png"), fullPage:true});
+    await page.unroute(`${API_BASE}${path}`);
+    await retry.click();
+    await expect(openDay).toBeVisible();
+    await expect(openDay).toHaveAttribute("aria-pressed", "true");
+    await expect(filter).toHaveValue(selectedHallValue);
+    await expect(holds).not.toBeChecked();
+  }
+  await page.screenshot({path: info.outputPath("partial-response-recovered.png"), fullPage:true});
+  await page.route(`${API_BASE}${path}`, async r => {
+    const response = await r.fetch();
+    const body = await response.json();
+    await r.fulfill({ response, json: { ...body, slots: [] } });
+  });
+  await panel.getByRole("button", { name: "Обновить календарь" }).click();
+  await expect(month).toBeVisible();
+  await expect(failure).toBeHidden();
+  await view.getByRole("button", { name: "Неделя" }).click();
+  await expect(week).toBeVisible();
+  await expect(panel.locator(".venue-week-slot")).toHaveCount(0);
+  await expect(panel.getByText("Пустая ячейка — нет опубликованных слотов. Время по Москве.")).toBeVisible();
+  await page.unroute(`${API_BASE}${path}`);
+  await panel.getByRole("button", { name: "Обновить календарь" }).click();
+  await view.getByRole("button", { name: "Месяц" }).click();
+  await expect(openDay).toBeVisible();
   expect(mutations).toBe(0);
 });

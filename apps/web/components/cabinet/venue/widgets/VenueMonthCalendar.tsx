@@ -27,8 +27,8 @@ export function VenueMonthCalendar({ venueId }: { venueId: string; hallNames?: s
     const scope = { venueId, revision, token: getToken(), orgId: getActiveOrg() };
     const isCurrent = () => active && getToken() === scope.token && getActiveOrg() === scope.orgId;
     api<{ halls: VenueHall[]; slots: HallSlot[] }>(`/venues/${encodeURIComponent(venueId)}`).then(data => {
-      if (!Array.isArray(data.halls)) throw new Error("Missing venue halls");
-      if (isCurrent()) setRead({ ...scope, halls: data.halls, slots: data.slots || [], error: "" });
+      if (!Array.isArray(data.halls) || !Array.isArray(data.slots)) throw new Error("Incomplete venue calendar");
+      if (isCurrent()) setRead({ ...scope, halls: data.halls, slots: data.slots, error: "" });
     }).catch(() => {
       if (isCurrent()) setRead({ ...scope, halls: [], slots: [], error: "Не удалось загрузить календарь залов." });
     });
