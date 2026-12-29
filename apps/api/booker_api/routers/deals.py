@@ -18,7 +18,7 @@ from starlette.requests import Request as HttpRequest
 from starlette.responses import Response
 
 from booker_api.booking_holds import expire_holds
-from booker_api.calendar import overlapping_slots, slot_is_bookable
+from booker_api.calendar import calendar_day_bounds, overlapping_slots, slot_is_bookable
 from booker_api.composition import (
     ensure_requirements,
     initial_requirement_fields,
@@ -105,6 +105,7 @@ from booker_api.security import (
     audit,
     auth_context,
     authenticate_token,
+    aware,
     current_user,
     ensure_admin_2fa_session,
     hold_deadline,
@@ -1727,6 +1728,14 @@ def ack_offer(
     }
 
 
+def _prepare_new_hold(db: Session, event: Event) -> None:
+    # Multi-day events can use slots on other days. Only reject elapsed calendar dates.
+    today_start, _ = calendar_day_bounds(now())
+    if aware(event.event_date) < today_start:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Дата события уже прошла")
+    expire_holds(db)
+
+
 def _assert_hold_ready(db: Session, booking: Booking) -> OfferVersion:
     offer = db.get(Offer, booking.offer_id)
     version = db.get(OfferVersion, offer.active_version_id) if offer else None
@@ -1792,7 +1801,6 @@ def hold_booking(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    expire_holds(db)
     booking = db.get(Booking, booking_id)
     if not booking:
         raise HTTPException(404, "Бронь не найдена")
@@ -1805,6 +1813,13 @@ def hold_booking(
         require_org_writer(db, user, sup_org)
     else:
         raise HTTPException(403, "Нет доступа")
+    event = db.get(Event, booking.event_id)
+    if not event:
+        raise HTTPException(404, "Событие не найдено")
+    # Authorization loaded this row before TTL cleanup. Re-read it on the next
+    # access so an expiry lock or readiness check sees the latest booking state.
+    db.expire(booking)
+    _prepare_new_hold(db, event)
     _assert_hold_ready(db, booking)
     slot = _lock_and_validate_slot(db, booking)
     hold = _apply_hold(db, booking=booking, slot=slot, actor_user_id=user.id)
@@ -1829,11 +1844,11 @@ def hold_bookings_atomic(
     db: Session = Depends(get_db),
 ):
     """E10: hold an obligatory set of bookings (e.g. multi-hall) all-or-nothing."""
-    expire_holds(db)
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(404, "Событие не найдено")
     require_org_writer(db, user, event.organization_id)
+    _prepare_new_hold(db, event)
     booking_ids = body.get("booking_ids") or []
     if not isinstance(booking_ids, list) or len(booking_ids) < 2:
         raise HTTPException(400, "Нужен обязательный набор из ≥2 бронирований")

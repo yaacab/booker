@@ -2,6 +2,9 @@
 
 import time
 
+from sqlalchemy import update
+
+from booker_api.models import Booking, BookingHold
 from tests.conftest import auth_header, register
 from tests.test_offers import ack_both, setup_negotiation
 
@@ -16,12 +19,16 @@ def setup_same_slot_negotiations(client, suffix: str):
         json={"user_id": customer2["user_id"], "role": "manager"},
         headers=auth_header(ctx["customer"]["token"]),
     )
+    first_event = client.get(
+        f"/events/{ctx['event']['id']}", headers=auth_header(ctx["customer"]["token"])
+    )
+    assert first_event.status_code == 200
     event2 = client.post(
         "/events",
         json={
             "organization_id": ctx["cust_org"]["id"],
             "title": "Другой корпоратив",
-            "event_date": "2026-09-01T18:00:00+00:00",
+            "event_date": first_event.json()["event_date"],
             "guest_count": 60,
             "budget_rub": 150000,
         },
@@ -71,8 +78,6 @@ def test_concurrent_hold_same_slot_only_one_succeeds(client):
         f"unexpected status codes: {[first.status_code, second.status_code]}"
     )
 
-    from booker_api.models import BookingHold
-
     SessionLocal = client.app.state.SessionLocal
     db = SessionLocal()
     try:
@@ -80,3 +85,30 @@ def test_concurrent_hold_same_slot_only_one_succeeds(client):
         assert len(active) == 1
     finally:
         db.close()
+
+
+def test_hold_rechecks_booking_changed_after_authorization(client, monkeypatch):
+    from booker_api.routers import deals
+
+    ctx = setup_negotiation(client)
+    ack_both(client, ctx)
+    booking_id = ctx["booking_id"]
+    expire = deals.expire_holds
+
+    def close_before_expiry(db):
+        # Simulate another writer closing the booking after the initial access check.
+        db.execute(
+            update(Booking)
+            .where(Booking.id == booking_id)
+            .values(status="Cancelled")
+            .execution_options(synchronize_session=False)
+        )
+        return expire(db)
+
+    monkeypatch.setattr(deals, "expire_holds", close_before_expiry)
+    response = client.post(
+        f"/bookings/{booking_id}/hold", headers=auth_header(ctx["customer"]["token"])
+    )
+    assert response.status_code == 409, response.text
+    with client.app.state.SessionLocal() as db:
+        assert db.query(BookingHold).count() == 0
