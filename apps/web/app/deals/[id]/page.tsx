@@ -275,13 +275,17 @@ export default function DealPage() {
     }
   }
 
-  function refreshIfCurrent() {
+  function checkRoomScope() {
     const scope = loadedScope.current;
     if (!scope || scope.bookingId !== params.id || scope.token !== getToken() || scope.orgId !== getActiveOrg()) {
       invalidateScope();
-      return;
+      return false;
     }
-    void load();
+    return true;
+  }
+
+  function refreshIfCurrent() {
+    if (checkRoomScope()) void load();
   }
 
   const readRecovery = readError ? <>
@@ -559,6 +563,7 @@ export default function DealPage() {
               <DealReviewPanel
                 bookingId={room.booking_id}
                 reviews={room.reviews ?? null}
+                canSubmit={checkRoomScope}
                 onChanged={refreshIfCurrent}
               />
               <section className="deal-recent-messages card"><div className="deal-content-heading"><h2>Последние сообщения</h2><button type="button" className="deal-text-link" onClick={() => { setTab("chat"); requestAnimationFrame(() => document.getElementById("deal-tab-chat")?.focus()); }}>Открыть чат ↗</button></div>{room.messages.length ? room.messages.slice(-2).map((item) => <div className={`msg ${item.kind === "system" ? "system" : item.kind === "operator" ? "operator" : "chat"}`} key={item.id}><strong>{item.kind === "system" ? "Система" : item.kind === "operator" ? "Оператор" : "Участник"}</strong><p>{item.body}</p></div>) : <p className="timeline">Обсудите с участниками детали события. Переписка останется в сделке.</p>}</section>

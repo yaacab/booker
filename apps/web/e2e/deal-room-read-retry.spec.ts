@@ -350,3 +350,59 @@ test("Deal Room clears its scope after a real workspace switch and logout in ano
     await context.close();
   }
 });
+
+test("Deal Room review checks the loaded scope before storage notification", async ({ page, request, baseURL }) => {
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+  expect(process.env.BOOKER_PAYMENT_PROVIDER).toBe("stub");
+  expect(process.env.BOOKER_EMAIL_PROVIDER).toBe("disabled");
+  const api = new URL(API_BASE), web = new URL(baseURL!);
+  expect([api.hostname, web.hostname]).toEqual(["127.0.0.1", "127.0.0.1"]);
+  const start = new Date(Date.now() + 46 * 86_400_000);
+  const seed = await seedNegotiation(request, {
+    slotStartsAt: start.toISOString(), slotEndsAt: new Date(start.getTime() + 4 * 3_600_000).toISOString(),
+  });
+  const path = `/deal-room/${seed.bookingId}`;
+  const room = await getJson<Room>(request, path, seed.customer.token, seed.customer.orgId);
+  let reads = 0;
+  const posts: unknown[] = [];
+  await page.route(/^https?:\/\//, async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin === web.origin) return route.continue();
+    if (url.origin !== api.origin) return route.abort();
+    const headers = { "Access-Control-Allow-Origin": web.origin };
+    // UI-only completed state. Intercept every review before it reaches the API.
+    if (url.pathname === path && req.method() === "GET") {
+      reads++;
+      return route.fulfill({ headers, json: { ...room, status: "Completed", reviews: { can_submit: true } } });
+    }
+    if (url.pathname === `/bookings/${seed.bookingId}/reviews` && req.method() === "POST") {
+      posts.push(req.postDataJSON());
+      return route.fulfill({ headers, json: { id: "synthetic-review" } });
+    }
+    if (!["GET", "OPTIONS", "HEAD"].includes(req.method())) return route.abort();
+    return route.continue();
+  });
+  await injectSession(page, seed.customer.token, seed.customer.orgId);
+  for (const key of ["booker.org", "booker.token", null]) {
+    await page.goto(`/deals/${seed.bookingId}`);
+    const panel = page.getByTestId("deal-review-panel");
+    await panel.getByLabel("Комментарий").fill("Тестовый отзыв");
+    const before = reads;
+    // One JavaScript task models a submit before the cross-tab storage event arrives.
+    await panel.locator("form").evaluate((form, key) => {
+      if (key) localStorage.setItem(key, "synthetic-other-scope");
+      (form as HTMLFormElement).requestSubmit();
+    }, key);
+    if (key) {
+      await expect(page.getByRole("alert").filter({ hasText: "Доступ к сделке изменился" })).toBeVisible({ timeout: 3000 });
+      await expect(panel).toHaveCount(0);
+      expect(reads).toBe(before);
+      expect(posts).toEqual([]);
+      await injectSession(page, seed.customer.token, seed.customer.orgId);
+    } else {
+      await expect.poll(() => reads).toBe(before + 1);
+      expect(posts).toEqual([{ rating: 5, text: "Тестовый отзыв" }]);
+    }
+  }
+});
