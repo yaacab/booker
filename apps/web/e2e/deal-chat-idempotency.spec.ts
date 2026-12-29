@@ -63,6 +63,8 @@ test("Deal Room chat sends stable idempotency keys, preserving the draft after a
     // Same text in a later intentional send is a new logical message.
     mode = "lost";
     await submit(message, 503);
+    const actionError = page.locator(".deal-page-body > p").filter({ hasText: "Сервис временно недоступен. Попробуйте ещё раз позже." });
+    await expect(actionError).toBeVisible();
     await expect(input).toHaveValue(message);
     await expect(send).toBeEnabled();
     expect(posts[1].idempotency_key).toBeTruthy();
@@ -72,8 +74,11 @@ test("Deal Room chat sends stable idempotency keys, preserving the draft after a
 
     mode = "normal";
     const retried = page.waitForResponse(r => r.url() === API_BASE + chatPath && r.request().method() === "POST");
+    const refreshed = page.waitForResponse(r => r.url() === `${API_BASE}/deal-room/${seed.bookingId}` && r.request().method() === "GET");
     await send.click();
     expect((await retried).status()).toBe(200);
+    expect((await refreshed).status()).toBe(200);
+    await expect(actionError).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "Чат" })).toHaveAttribute("aria-selected", "true");
     await expect(input).toHaveValue("");
     await expect(page.locator(".msg.chat").filter({ hasText: message })).toHaveCount(2);

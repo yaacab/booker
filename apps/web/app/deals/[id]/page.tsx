@@ -161,6 +161,7 @@ export default function DealPage() {
       if (next.booking_id !== bookingId) throw new ApiError("Сделка недоступна", 404);
       loadedScope.current = { bookingId, token, orgId };
       setRoom(next);
+      setError("");
     } catch (err) {
       if (generation === readGeneration.current && params.id === bookingId) {
         clearRoomState();
@@ -189,8 +190,11 @@ export default function DealPage() {
   }, [params.id]);
 
   useEffect(() => {
-    if (room?.event_title) document.title = `${room.event_title} · Deal Room · Букер`;
-  }, [room?.event_title]);
+    const currentRoom = room?.booking_id === params.id ? room : null;
+    document.title = currentRoom?.event_title
+      ? `${currentRoom.event_title} · Deal Room · Букер`
+      : "Deal Room · Букер";
+  }, [params.id, room?.booking_id, room?.event_title]);
 
   useEffect(() => {
     if (!quoteOpen) return;

@@ -51,6 +51,7 @@ test("Deal Room read failure and recovery, actual held customer and supplier",as
         else {await retry.focus();await page.keyboard.press("Enter");}
         expect((await recovered).status()).toBe(200);
         const main=page.locator("main.deal-reference-page");await expect(main.getByRole("heading",{name:before.event_title,exact:true})).toBeVisible();
+        await expect(page).toHaveTitle(`${before.event_title} · Deal Room · Букер`);
         await expect(main.locator(".deal-head-meta")).toContainText(party.role==="customer"?"заказчик":"исполнитель");
         await expect(main.getByRole("group",{name:"Текущее предложение"}).getByText(money(before.quote.total_rub),{exact:true})).toBeVisible();
         await expect(main.getByRole("list",{name:"Этапы сделки"}).locator('[aria-current="step"]')).toContainText("Дата удерживается");
@@ -138,6 +139,7 @@ test("Deal Room hides previously loaded actions when a refresh is denied", async
       await hold.click();
       await expect(page.locator("main [role=alert]")).toContainText("Нет доступа к сделке");
       await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+      if (status === 403) await expect(page).toHaveTitle("Deal Room · Букер");
       await expect(page.getByRole("button", { name: "Удержать дату", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Повторить загрузку сделки" })).toHaveCount(0);
       await page.screenshot({ path: info.outputPath(`denied-${status}-clears-room.png`), fullPage: true });
@@ -159,6 +161,7 @@ test("Deal Room hides previously loaded actions when a refresh is denied", async
     });
     scopeReadGate.release();
     await expect(page.locator("main [role=alert]")).toContainText("Доступ к сделке изменился");
+    await expect(page).toHaveTitle("Deal Room · Букер");
     await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
     await expect(hold).toHaveCount(0);
     scopeChange = false;
