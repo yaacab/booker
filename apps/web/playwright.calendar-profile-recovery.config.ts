@@ -40,6 +40,7 @@ export default defineConfig(isolated, {
     "studio-stale-draft.spec.ts",
     "studio-partial-submit.spec.ts",
     "studio-hall-preference.spec.ts",
+    "venue-public-hall-assembly-real.spec.ts",
     "studio-estimate.spec.ts",
     "studio-retry-alert.spec.ts",
     "studio-autosave-complete-proof.spec.ts",
