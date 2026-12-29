@@ -14,18 +14,22 @@ export async function generateMetadata({
   const { id } = await params;
   try {
     const res = await fetch(`${API}/artists/${id}`, { next: { revalidate: 300 } });
-    if (!res.ok) return { title: "Артист · Букер", robots: { index: false } };
+    if (!res.ok) return { title: { absolute: "Артист · Букер" }, robots: { index: false } };
     const data = (await res.json()) as { name?: string; city?: string; category?: string };
-    const title = data.name ? `${data.name} — артист · Букер` : "Артист · Букер";
+    const title = data.name || "Артист";
     const description = [data.name, data.city, data.category].filter(Boolean).join(" · ");
     return {
-      title,
+      title: { absolute: `${title} · Букер` },
       description,
       alternates: { canonical: `/artists/${id}` },
-      openGraph: { title, description, url: `/artists/${id}` },
+      openGraph: {
+        title: data.name ? `${data.name} — артист · Букер` : "Артист · Букер",
+        description,
+        url: `/artists/${id}`,
+      },
     };
   } catch {
-    return { title: "Артист · Букер" };
+    return { title: { absolute: "Артист · Букер" } };
   }
 }
 

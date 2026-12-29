@@ -24,6 +24,7 @@ export default defineConfig(isolated, {
     "promo-share-owner.spec.ts",
     "dashboard-primary-details.spec.ts",
     "artist-profile-facts.spec.ts",
+    "artist-profile-metadata.spec.ts",
     "compare-date.spec.ts",
     "compare-date-real.spec.ts",
     "compare-interval.spec.ts",
