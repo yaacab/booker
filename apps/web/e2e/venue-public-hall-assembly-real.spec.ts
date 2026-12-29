@@ -1,7 +1,7 @@
 import {expect,test} from "@playwright/test";
 import {execFileSync} from "node:child_process";
 import {API_BASE,DEMO_ACCOUNTS,login,register,postJson,getJson} from "./helpers";
-import {formatClock} from "../lib/format";
+import {formatClock,moscowDate} from "../lib/format";
 const KEY="booker.eventStudioMapDraft";
 type Venue={id:string;name:string;halls:{id:string;name:string;capacity:number}[];slots:{id:string;hall_id:string;hall:string;status:string;starts_at:string;ends_at:string}[];publication_enabled?:boolean;publication_eligible?:boolean;publication_reason_codes?:string[]};
 
@@ -51,7 +51,14 @@ test("actual published venue guest hall identity reaches constructor and survive
       const link=panel.getByRole("link",{name:/Создать заявку с этой площадкой/});
       const href=await link.getAttribute("href");expect(href).toBeTruthy();const destination=new URL(href!,web);expect(destination.pathname).toBe("/events/new");expect(destination.searchParams.get("venue")).toBe(item.venue.id);expect(destination.searchParams.get("hall")).toBe(target);
       await expect(page.locator(".sticky-cta a")).toHaveAttribute("href",href!);
-      for(const row of receipt.slots)await expect(page.locator(".profile-calendar-panel")).toContainText(formatClock(row.starts_at));
+      const calendar=page.locator(".profile-calendar-panel");
+      const chosen=receipt.halls.find(h=>h.id===target)!;
+      await expect(calendar.getByTestId("venue-calendar-scope")).toContainText(`Выбранный зал: ${chosen.name} · до ${chosen.capacity} гостей`);
+      for(const row of receipt.slots){
+        if(row.hall_id===target)await expect(calendar).toContainText(formatClock(row.starts_at));
+        else await expect(calendar).not.toContainText(formatClock(row.starts_at));
+      }
+      if(item===multi)await expect(page.locator(".profile-facts-strip")).toContainText("Вместимость в профиле площадки");
       await save("public-selected");
       await link.click();await expect(page.locator("#m4")).toBeVisible({timeout:15000});
       const stored=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)||"{}").draft?.assemblyV5,KEY);
@@ -65,6 +72,29 @@ test("actual published venue guest hall identity reaches constructor and survive
       await expect(page.locator(".m4-core-warn")).toHaveCount(0);
       await save("constructor");await page.reload();await expect(page.locator("#m4")).toBeVisible();await expect.poll(stored).toMatchObject({venue:item.venue.id,hall:"Основной зал",hallId:target,guests:80});await expect(page.locator(".m4-core-warn")).toHaveCount(0);await save("constructor-reload");
       expect(guestReads).toBeGreaterThanOrEqual(2);expect(writes).toEqual([]);
+      if(item===multi&&width===390){
+        // The existing default is the first hall. A catalogue date link may
+        // refer to the other exact hall; filtering by the default would hide it.
+        const defaultHall=receipt.halls[0].id;
+        const exactSlot=receipt.slots.find(s=>s.hall_id!==defaultHall)!;
+        expect(exactSlot.hall_id).not.toBe(defaultHall);
+        await page.goto(`${item.path}?slot=${encodeURIComponent(exactSlot.id)}&date=${encodeURIComponent(moscowDate(exactSlot.starts_at))}`);
+        await expect(selector).toHaveValue(exactSlot.hall_id);
+        expect(new URL((await link.getAttribute("href"))!,web).searchParams.get("hall")).toBe(exactSlot.hall_id);
+        await expect(calendar).toContainText(formatClock(exactSlot.starts_at));await expect(calendar.locator(".slot-day-hit")).toBeVisible();
+        for(const row of receipt.slots.filter(s=>s.hall_id===defaultHall))await expect(calendar).not.toContainText(formatClock(row.starts_at));
+        await save("actual-slot-link");
+        // Older/partial payload with absent hall IDs, based on the real receipt only.
+        await context.route(`${API_BASE}${item.path}`,async route=>{
+          const actual=await route.fetch();const body=await actual.json() as Venue;
+          await route.fulfill({response:actual,json:{...body,slots:body.slots.map(({hall_id:_id,...slot})=>slot)}});
+        });
+        await page.goto(item.path);await expect(page.locator("main.venue-profile-reference h1")).toContainText(receipt.name);
+        await selector.selectOption(target);await expect(calendar).toContainText("Доступность выбранного зала уточняется");
+        await expect(calendar.locator(".slot-list")).toHaveCount(0);await expect(calendar).not.toContainText("В календаре пока нет доступных слотов");
+        await expect(link).toHaveAttribute("href",href!);await save("injected-legacy-hall-unknown");
+        expect(writes).toEqual([]);
+      }
     }finally{await context.close();}
   }
   // True empty public availability: the one actual slot is held by a synthetic customer.

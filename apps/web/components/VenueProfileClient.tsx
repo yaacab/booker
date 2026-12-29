@@ -50,7 +50,7 @@ type Venue = {
     average_rating?: number;
   };
   tariffs: { id: string; title: string; honorarium_rub: number }[];
-  slots: { id: string; hall: string; starts_at: string; ends_at?: string; status: string }[];
+  slots: { id: string; hall: string; hall_id?: string; starts_at: string; ends_at?: string; status: string }[];
   halls?: { id?: string; name?: string; capacity?: number }[];
 };
 
@@ -121,6 +121,9 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
           if (controller.signal.aborted) return;
           setData(venue);
           setHalls((venue.halls || []) as HallItem[]);
+          const slotId = q.get("slot");
+          const linkedHall = slotId && Array.isArray(venue.slots) ? venue.slots.find(slot => slot.id === slotId)?.hall_id : undefined;
+          setBookingHall(linkedHall && venue.halls?.some(hall => hall.id === linkedHall) ? linkedHall : "");
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
@@ -278,10 +281,21 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
     );
   }
 
-  const pickedHall = halls.length === 1 ? halls[0]?.id : bookingHall || halls[0]?.id;
+  const pickedHall = (halls.find(hall => hall.id && hall.id === bookingHall) ?? halls.find(hall => hall.id))?.id;
   // the event wizard takes the venue (and hall) by id and checks the profile itself
   const newEventHref = `/events/new?venue=${encodeURIComponent(data.id)}${pickedHall ? `&hall=${encodeURIComponent(pickedHall)}` : ""}`;
   const canSend = authed && Boolean(eventId);
+  const selectedHall = halls.find(hall => hall.id === pickedHall);
+  const selectedCalendarHall = !canSend || halls.length === 1 ? selectedHall : undefined;
+  const hallLabel = (hall: HallItem) => `${hall.name}${hall.capacity != null ? ` · до ${guestsLabel(hall.capacity)}` : " · вместимость уточняется"}`;
+  const reportedSlots = Array.isArray(data.slots) ? data.slots : null;
+  const unknownHallSlots = !reportedSlots || reportedSlots.some(slot => !slot.hall_id || !halls.some(hall => hall.id === slot.hall_id));
+  const calendarSlots = (reportedSlots ?? []).flatMap(slot => {
+    if (!slot.hall_id) return [];
+    const hall = halls.find(item => item.id === slot.hall_id);
+    if (!hall || (selectedCalendarHall && hall.id !== selectedCalendarHall.id)) return [];
+    return [{ ...slot, hall: hallLabel(hall) }];
+  });
   const sendLabel = busy ? "Отправляем…" : "Отправить в событие";
   const synthetic = data.availability_mode === "synthetic";
 
@@ -298,7 +312,9 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
           <section className="profile-calendar-panel" aria-labelledby="venue-calendar-heading">
             <div className="profile-section-heading"><h2 id="venue-calendar-heading">Ближайшие даты</h2><span>МСК</span></div>
             {synthetic ? <p className="profile-calendar-notice">Календарь ориентировочный. Доступность уточнит оператор.</p> : null}
-            <SlotList slots={data.slots} highlightDay={day} approximate={synthetic} />
+            {selectedCalendarHall ? <p className="timeline" data-testid="venue-calendar-scope">Выбранный зал: {hallLabel(selectedCalendarHall)}</p> : halls.length > 1 ? <p className="timeline">Даты по всем залам</p> : null}
+            {unknownHallSlots ? <p className="profile-calendar-notice">{selectedCalendarHall ? "Для части дат зал не указан. Доступность выбранного зала уточняется." : "Для части дат зал не указан. Доступность залов уточняется."}</p> : null}
+            {calendarSlots.length || !unknownHallSlots ? <SlotList slots={calendarSlots} highlightDay={day} approximate={synthetic} /> : null}
           </section>
         </aside>
         <div className="public-profile-content">
@@ -317,7 +333,7 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
           </header>
 
           <dl className="profile-facts-strip">
-            <div><dt>Вместимость</dt><dd>{data.capacity ? `До ${guestsLabel(data.capacity)}` : "Уточняется"}</dd></div>
+            <div><dt>{halls.length > 1 ? "Вместимость в профиле площадки" : "Вместимость"}</dt><dd>{data.capacity ? `До ${guestsLabel(data.capacity)}` : "Уточняется"}</dd></div>
             <div><dt>Отзывов</dt><dd>{data.facts.reviews ?? 0}</dd></div>
             <div className="profile-fact-response"><dt>Профиль</dt><dd>{data.verified ? "Подтверждён" : "Не подтверждён"}</dd></div>
           </dl>
@@ -353,7 +369,7 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
           <section className="profile-booking-panel" id="profile-booking" aria-labelledby="venue-booking-heading">
             <div className="profile-section-heading"><h2 id="venue-booking-heading">Ваше событие здесь</h2><span aria-hidden="true">↗</span></div>
             <p>Добавьте площадку в событие, чтобы согласовать дату и условия.</p>
-            {!canSend && halls.length > 1 ? <label>Зал<select value={bookingHall || halls[0]?.id || ""} onChange={(e) => setBookingHall(e.target.value)} aria-label="Зал">{halls.filter((h) => h.id).map((h) => <option key={h.id} value={h.id}>{h.name}{h.capacity ? ` · до ${h.capacity}` : ""}</option>)}</select></label> : null}
+            {!canSend && halls.length > 1 ? <label>Зал<select value={pickedHall || ""} onChange={(e) => setBookingHall(e.target.value)} aria-label="Зал">{halls.filter((h) => h.id).map((h) => <option key={h.id} value={h.id}>{h.name}{h.capacity ? ` · до ${h.capacity}` : ""}</option>)}</select></label> : null}
             {authed && events.length > 0 ? <label>Событие<select value={eventId} onChange={(e) => setEventId(e.target.value)}><option value="">Выберите событие</option>{events.map((item) => <option key={item.id} value={item.id}>{item.title}{item.event_date ? ` · ${formatWhen(item.event_date)}` : ""}{item.city ? ` · ${item.city}` : ""}</option>)}</select></label> : null}
             {formError ? <p className="profile-error" role="alert">{formError}</p> : null}
             <div className="profile-booking-actions">{canSend ? <button className="btn profile-primary-action" type="button" onClick={() => void sendToEvent()} disabled={busy}>{sendLabel}<span aria-hidden="true">→</span></button> : <Link className="btn profile-primary-action" href={newEventHref}>Создать заявку с этой площадкой<span aria-hidden="true">→</span></Link>}{canSend ? <Link className="profile-text-link" href={newEventHref}>Или создать новое событие ↗</Link> : null}</div>
