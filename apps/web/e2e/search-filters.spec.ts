@@ -10,7 +10,7 @@ test.describe("Public search", () => {
     await page.getByRole("spinbutton", { name: /Своё число/ }).fill("80");
     await page.getByRole("button", { name: "Выбрать", exact: true }).click();
     await expect(page.getByRole("listbox", { name: "Формат" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Гости — изменить" })
+    await expect(page.getByRole("button", { name: "Гости: 80 · гостей — изменить", exact: true })
       .filter({ hasText: /\b80\b/ })).toBeVisible();
     await parts.getByRole("button", { name: "Площадка", exact: true }).click();
     const venue = page.getByRole("option", { name: /Клуб Сигнал/ });
