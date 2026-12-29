@@ -70,3 +70,103 @@ test("Deal Room read failure and recovery, actual held customer and supplier",as
     expect(projection(await getJson<Room>(request,path,party.token,party.orgId))).toEqual(projection(before));
   }
 });
+
+test("Deal Room hides previously loaded actions when a refresh is denied", async ({ browser, request, baseURL }, info) => {
+  test.setTimeout(120_000);
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL?.startsWith("sqlite:////tmp/")).toBe(true);
+  expect(process.env.BOOKER_PAYMENT_PROVIDER).toBe("stub");
+  expect(process.env.BOOKER_EMAIL_PROVIDER).toBe("disabled");
+  const api = new URL(API_BASE), web = new URL(baseURL!);
+  expect([api.hostname, web.hostname]).toEqual(["127.0.0.1", "127.0.0.1"]);
+  const start = new Date(Date.now() + 45 * 86_400_000);
+  const seed = await seedNegotiation(request, { slotStartsAt: start.toISOString(), slotEndsAt: new Date(start.getTime() + 4 * 3_600_000).toISOString() });
+  await postJson(request, `/offers/${seed.offerId}/ack`, seed.owner.token, { side: "supplier", quote_id: seed.quoteId }, seed.owner.orgId);
+  await postJson(request, `/offers/${seed.offerId}/ack`, seed.customer.token, { side: "customer", quote_id: seed.quoteId }, seed.customer.orgId);
+  const path = `/deal-room/${seed.bookingId}`;
+  const before = await getJson<Room>(request, path, seed.customer.token, seed.customer.orgId);
+  expect(before.status).toBe("Negotiation");
+  expect(before.hold).toBeNull();
+
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
+  try {
+    let denied = false;
+    let deniedStatus = 403;
+    let scopeChange = false;
+    let pendingScopeRead = false;
+    const scopeReadGate: { release: () => void } = { release: () => {} };
+    let fakeHoldAcks = 0;
+    let deniedReads = 0;
+    const unexpectedWrites: string[] = [];
+    await context.route(/^https?:\/\//, async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (![web.origin, api.origin].includes(url.origin)) return route.abort();
+      if (url.origin === web.origin) return route.continue();
+      const cors = { "Access-Control-Allow-Origin": web.origin };
+      if (request.method() === "POST" && url.pathname === `/bookings/${seed.bookingId}/hold`) {
+        fakeHoldAcks++;
+        denied = true;
+        return route.fulfill({ status: 200, headers: cors, json: { status: "synthetic acknowledgement only" } });
+      }
+      if (request.method() === "GET" && url.pathname === path && scopeChange) {
+        pendingScopeRead = true;
+        await new Promise<void>(resolve => { scopeReadGate.release = resolve; });
+        return route.fulfill({ status: 200, headers: cors, json: before });
+      }
+      if (request.method() === "GET" && url.pathname === path && denied) {
+        deniedReads++;
+        return route.fulfill({ status: deniedStatus, headers: cors, json: { detail: "Нет доступа к сделке" } });
+      }
+      if (!["GET", "OPTIONS", "HEAD"].includes(request.method())) {
+        if (url.pathname === "/analytics/events") return route.fulfill({ status: 204, headers: cors });
+        unexpectedWrites.push(`${request.method()} ${url.pathname}`);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    await injectSession(page, seed.customer.token, seed.customer.orgId);
+    for (const status of [401, 403, 404]) {
+      denied = false;
+      deniedStatus = status;
+      await page.goto(`/deals/${seed.bookingId}`);
+      const main = page.locator("main.deal-reference-page");
+      await expect(main.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+      const hold = main.getByRole("button", { name: "Удержать дату", exact: true });
+      await expect(hold).toBeVisible();
+      await hold.click();
+      await expect(page.locator("main [role=alert]")).toContainText("Нет доступа к сделке");
+      await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Удержать дату", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Повторить загрузку сделки" })).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath(`denied-${status}-clears-room.png`), fullPage: true });
+    }
+    expect(fakeHoldAcks).toBe(3);
+    expect(deniedReads).toBe(3);
+    expect(unexpectedWrites).toEqual([]);
+
+    denied = false;
+    await page.goto(`/deals/${seed.bookingId}`);
+    const hold = page.getByRole("button", { name: "Удержать дату", exact: true });
+    await expect(hold).toBeVisible();
+    scopeChange = true;
+    await hold.click();
+    await expect.poll(() => pendingScopeRead).toBe(true);
+    await page.evaluate(() => {
+      localStorage.setItem("booker.token", "rotated-synthetic-token");
+      localStorage.setItem("booker.org", "different-synthetic-org");
+    });
+    scopeReadGate.release();
+    await expect(page.locator("main [role=alert]")).toContainText("Доступ к сделке изменился");
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+    await expect(hold).toHaveCount(0);
+    scopeChange = false;
+
+    const after = await getJson<Room>(request, path, seed.customer.token, seed.customer.orgId);
+    expect(after.status).toBe(before.status);
+    expect(after.hold).toBeNull();
+  } finally {
+    await context.close();
+  }
+});

@@ -118,18 +118,51 @@ export default function DealPage() {
   const messageAttempt = useRef<{ bookingId: string; token: string | null; orgId: string | null; body: string; key: string } | null>(null);
   const messageSending = useRef(false);
 
+  function clearRoomState() {
+    setRoom(null);
+    setTab("summary");
+    setError("");
+    setQuoteOpen(false);
+    setOtpInput("");
+    setMessage("");
+    setNotice("");
+    setDisputeCategory("no_show");
+    messageAttempt.current = null;
+    messageSending.current = false;
+  }
+
   async function load() {
+    const bookingId = params.id;
+    const token = getToken();
+    const orgId = getActiveOrg();
     const generation = ++readGeneration.current;
+    clearRoomState();
+    setReadError(null);
     setReadPending(true);
     readInFlight.current = true;
     try {
-      const next = await api<Room>(`/deal-room/${params.id}`);
-      if (generation !== readGeneration.current) return;
+      const next = await api<Room>(`/deal-room/${bookingId}`);
+      if (generation !== readGeneration.current || params.id !== bookingId) return;
+      if (getToken() !== token || getActiveOrg() !== orgId) {
+        clearRoomState();
+        setReadError({ message: "Доступ к сделке изменился. Откройте её заново.", retryable: false });
+        return;
+      }
+      if (next.booking_id !== bookingId) throw new ApiError("Сделка недоступна", 404);
       setRoom(next);
-      setReadError(null);
-      setError("");
     } catch (err) {
-      if (generation === readGeneration.current) setReadError({ message: err instanceof Error ? err.message : "Нет доступа", retryable: err instanceof ApiError ? err.status >= 500 : err instanceof TypeError });
+      if (generation === readGeneration.current && params.id === bookingId) {
+        clearRoomState();
+        const sameScope = getToken() === token && getActiveOrg() === orgId;
+        const message = sameScope
+          ? err instanceof Error ? err.message : "Нет доступа"
+          : "Доступ к сделке изменился. Откройте её заново.";
+        const retryable = sameScope && (err instanceof ApiError ? err.status >= 500 : err instanceof TypeError);
+        setReadError({
+          message,
+          retryable,
+        });
+      }
     } finally {
       if (generation === readGeneration.current) {
         readInFlight.current = false;
@@ -197,7 +230,7 @@ export default function DealPage() {
     }}>{readPending ? "Загружаем сделку…" : "Повторить загрузку сделки"}</button> : null}
   </> : null;
 
-  if (!room) {
+  if (!room || room.booking_id !== params.id) {
     return (
       <main>
         <h1>Deal Room</h1>
