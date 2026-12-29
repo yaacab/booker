@@ -28,6 +28,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
     error,
     canManage,
     publicHref,
+    reload,
     saveCalendarEvidence,
     setPublicationEnabled,
   } = useVenueProfile(venueId, role);
@@ -39,19 +40,36 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
     if (ok) onChanged?.();
   }
 
-  const reasons = (profile?.publication_reason_codes || []).map(
-    (code) => REASON_LABELS[code] || code,
-  );
+  const reasonCodes = profile?.publication_reason_codes;
+  const reasons = Array.isArray(reasonCodes)
+    ? reasonCodes.filter((code) => typeof code === "string").map((code) => REASON_LABELS[code] || code)
+    : [];
+  const stateVersion = profile?.publication_state_version;
+  const knownVersion = typeof stateVersion === "number" && Number.isSafeInteger(stateVersion) && stateVersion >= 0;
+  // The public gate includes the owner's switch itself. Only the exact
+  // server-reported off reason means every other publication condition passed.
+  const readyOff = profile?.publication_enabled === false && profile.publication_eligible === false
+    && knownVersion && Array.isArray(reasonCodes) && reasonCodes.length === 1 && reasonCodes[0] === "publication_enabled";
+  // The existing server endpoint separately requires real owner/admin
+  // membership and checks all evidence and the state version again.
+  const canTogglePublication = (role === "owner" || role === "admin") && knownVersion
+    && (profile?.publication_enabled === true || readyOff);
 
   return (
     <DashboardWidget
       title="Публикация в каталоге"
       hint="Календарь, gate и включение публичной карточки"
       accent="venue"
-      isEmpty={!loading && !profile}
+      isEmpty={!venueId}
       empty="Сначала создайте площадку."
     >
       {loading ? <p className="timeline">Проверяем готовность…</p> : null}
+      {!loading && !profile && error ? (
+        <div>
+          <p role="alert">Не удалось загрузить площадку. {error}</p>
+          <button type="button" className="secondary publication-action publication-secondary" disabled={busy} onClick={() => void reload()}>Повторить загрузку площадки</button>
+        </div>
+      ) : null}
       {profile ? (
         <>
           <ul className="timeline" data-testid="venue-publication-status">
@@ -61,7 +79,9 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
             <li>
               {profile.publication_eligible
                 ? "● Серверный gate пройден"
-                : "○ Есть незакрытые условия публикации"}
+                : readyOff
+                  ? "● Все условия выполнены; карточка выключена"
+                  : "○ Есть незакрытые условия публикации"}
             </li>
             {publicHref ? (
               <li>
@@ -90,7 +110,7 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
                   Календарь, дней вперёд
                   <input name="calendar_days" type="number" min={30} defaultValue={90} required />
                 </label>
-                <button type="submit" disabled={busy}>
+                <button type="submit" className="publication-action publication-secondary" disabled={busy}>
                   {busy ? "Сохраняем…" : "Сохранить доказательства"}
                 </button>
               </form>
@@ -98,8 +118,8 @@ export function VenuePublicationWidget({ venueId, role, onChanged }: Props) {
               <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
                 <button
                   type="button"
-                  className="btn"
-                  disabled={busy || (!profile.publication_eligible && !profile.publication_enabled)}
+                  className={`btn publication-action ${profile.publication_enabled ? "publication-secondary" : "publication-primary"}`}
+                  disabled={busy || !canTogglePublication}
                   data-testid="venue-publication-toggle"
                   onClick={() =>
                     void setPublicationEnabled(!profile.publication_enabled).then((ok) => {

@@ -1,9 +1,12 @@
 /* Public sharing, legal documents and operations: reference completion. */
 .promo-reference { padding-block: 14px 70px; }
 .promo-back { display: inline-block; margin-bottom: 36px; font-size: 13px; color: #52634e; }
-.promo-layout { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); gap: clamp(28px,5vw,76px); align-items: start; }
+.promo-layout { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); grid-template-areas: "intro card" "benefits card"; grid-template-rows: auto 1fr; column-gap: clamp(28px,5vw,76px); align-items: start; }
+.promo-intro { grid-area: intro; }
+.promo-card { grid-area: card; }
+.promo-benefits { grid-area: benefits; }
 .site-content .promo-intro h1 { margin: 0 0 22px; font-size: clamp(40px,5.3vw,76px); line-height: 1.02; letter-spacing: -.06em; font-weight: 800; overflow-wrap: anywhere; }
-.promo-intro > p { max-width: 380px; color: #52634e; font-size: 17px; line-height: 1.65; }
+.promo-intro > p { max-width: 380px; color: #52634e; font-size: 17px; line-height: 1.65; margin-bottom: 0; }
 .promo-benefits { margin: 38px 0 0; display: grid; gap: 24px; }
 .promo-benefits > div { padding: 3px 0 3px 18px; border-left: 3px solid #bddb38; }
 .promo-benefits dt { font-size: 15px; font-weight: 700; }
@@ -19,6 +22,7 @@
 .promo-facts dd { margin: 5px 0 0; font-weight: 700; font-size: 15px; }
 .promo-mediums { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; margin: 28px 0 22px; border: 1px solid #fff; border-radius: 14px; background: #edf1eb; }
 .site-content .promo-mediums button { flex: 1; min-height: 40px; color: #263723; background: transparent; box-shadow: none; border: 0; border-radius: 10px; padding: 8px 12px; transform: none; }
+.site-content .promo-reference .promo-mediums button { transition: none; }
 .site-content .promo-mediums button[aria-pressed="true"] { background: #dcf584; }
 .promo-share-tools { display: grid; gap: 24px; align-items: center; }
 .promo-share-tools.has-qr { grid-template-columns: 160px minmax(0,1fr); }
@@ -81,7 +85,7 @@
 .operator-panel .card { padding: 0; border: 0; background: transparent; box-shadow: none; }
 .operator-panel .card + .card { margin-top: 28px; padding-top: 24px; border-top: 1px solid #dfe7da; }
 @media(max-width:1000px) {
-  .promo-layout { gap: 28px; grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); }
+  .promo-layout { column-gap: 28px; grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); }
   .promo-share-tools.has-qr { grid-template-columns: 130px minmax(0,1fr); gap: 16px; }
   .promo-profile { grid-template-columns: 120px minmax(0,1fr); gap: 16px; }
   .operator-workspace { grid-template-columns: 1fr; }
@@ -89,17 +93,30 @@
   .operator-nav > * { flex-shrink: 0; }
 }
 @media(max-width:760px) {
-  .promo-reference { padding-block: 12px 36px; }
-  .promo-back { margin-bottom: 24px; }
-  .promo-layout { grid-template-columns: 1fr; }
-  .promo-intro > p { max-width: none; font-size: 15px; }
-  .promo-benefits { margin-top: 20px; gap: 14px; }
+  body:has(.promo-reference) header.top { position: relative; top: auto; }
+  .promo-reference { padding-block: 8px 36px; }
+  .promo-back { margin-bottom: 12px; }
+  .promo-layout { grid-template-columns: minmax(0,1fr); grid-template-areas: "intro" "card" "benefits"; grid-template-rows: auto auto auto; gap: 16px; }
+  .site-content .promo-intro h1 { font-size: clamp(30px,8vw,40px); margin-bottom: 10px; }
+  .promo-intro > p { max-width: none; font-size: 14px; line-height: 1.45; margin: 0; }
+  .promo-benefits { margin-top: 0; gap: 14px; }
   .promo-benefits dt { font-size: 13px; }
   .promo-benefits dd { font-size: 12px; }
-  .promo-card { padding: 20px; }
+  .promo-card { padding: 12px; display: flex; flex-direction: column; }
+  .promo-profile { grid-template-columns: 72px minmax(0,1fr); gap: 12px; align-items: start; }
+  .promo-profile .profile-media { aspect-ratio: 1; border-radius: 12px; }
+  .promo-profile .profile-media-empty { padding: 4px; gap: 3px; }
+  .promo-profile .profile-media-monogram { width: 30px; height: 30px; font-size: 16px; }
+  .promo-profile .profile-media-empty > span:last-child { font-size: 9px; line-height: 1.2; }
+  .site-content .promo-profile h2 { font-size: 22px; margin-bottom: 4px; }
+  .promo-profile p { margin: 4px 0; line-height: 1.35; }
+  .promo-facts { margin-top: 8px; gap: 8px 12px; }
+  .promo-facts dd { margin: 2px 0 0; font-size: 13px; }
+  .promo-mediums { order: -1; margin: 0 0 12px; padding: 4px; gap: 4px; flex-wrap: nowrap; }
+  .site-content .promo-mediums button { min-width: 0; min-height: 44px; padding: 6px 2px; font-size: 13px; }
+  .promo-share-tools { margin-top: 12px; }
   .promo-share-tools.has-qr { grid-template-columns: 1fr; }
-  .promo-qr { width: 170px; justify-self: center; }
-  .promo-profile { grid-template-columns: 100px minmax(0,1fr); }
+  .promo-qr { width: 170px; max-width: 100%; justify-self: center; }
   .operator-heading { align-items: flex-start; flex-direction: column; gap: 16px; }
   .operator-summary { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
   .operator-summary > div { padding: 16px; }

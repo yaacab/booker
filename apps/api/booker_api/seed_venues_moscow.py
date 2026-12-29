@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import secrets
 from pathlib import Path
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from booker_api.db import SessionLocal, engine, init_schema
 from booker_api.models import (
@@ -273,8 +275,14 @@ def import_moscow_venues(db: Session) -> dict:
                             honorarium_rub=amount,
                         )
                     )
-                else:
+                elif tariff.honorarium_rub != amount:
                     tariff.honorarium_rub = amount
+                    # A changed price invalidates every previous disclosure preview,
+                    # even if the original price is later restored. Force SQL NULL
+                    # when a stale ORM instance has not observed a newer consent.
+                    tariff.package_disclosure_sha256 = None
+                    flag_modified(tariff, "package_disclosure_sha256")
+                    tariff.package_disclosure_revision = str(uuid4())
 
         # Availability is owner-managed. Automated imports never create open slots.
 

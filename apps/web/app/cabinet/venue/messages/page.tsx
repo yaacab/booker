@@ -5,6 +5,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function VenueMessagesPage() {
-  return <MessagesHubClient backHref="/cabinet/venue" />;
+export default async function VenueMessagesPage({ searchParams }: { searchParams: Promise<{ request?: string | string[] }> }) {
+  const { request } = await searchParams;
+  return <MessagesHubClient role="venue" requestId={request} />;
 }

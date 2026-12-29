@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { api, getToken, getActiveOrg } from "@/lib/api";
 import { loginHref } from "@/lib/next";
@@ -35,27 +35,34 @@ export function FavoriteToggle({
   const [signedIn, setSignedIn] = useState(false);
   const [favoriteId, setFavoriteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const readAttempt = useRef(0);
+  const loadedScope = useRef<string | null>(null);
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
     const token = getToken(), org = getActiveOrg();
-    if (!token) {
-      setSignedIn(false);
-      setFavoriteId(null);
-      setReady(true);
-      return;
-    }
-    setSignedIn(true);
+    const attempt = ++readAttempt.current;
+    loadedScope.current = null;
+    setFavoriteId(null);
+    setError("");
+    setReadFailed(false);
+    setSignedIn(Boolean(token));
+    setReady(!token);
+    if (!token) return;
     try {
       const items = await readFavorites();
-      if (getToken() !== token || getActiveOrg() !== org) return;
+      if (attempt !== readAttempt.current) return;
+      if (getToken() !== token || getActiveOrg() !== org) throw new Error("Favorite scope changed");
       const hit = items.find(item=>item.target_type===targetType && item.target_id===targetId);
       setFavoriteId(hit?.id ?? null);
-      setError("");
+      loadedScope.current = JSON.stringify([token, org, targetType, targetId]);
     } catch {
-      setFavoriteId(null);
+      if (attempt !== readAttempt.current) return;
+      setReadFailed(true);
+      setError("Не удалось загрузить избранное. Попробуйте ещё раз.");
     } finally {
-      setReady(true);
+      if (attempt === readAttempt.current) setReady(true);
     }
   }, [targetId, targetType]);
 
@@ -72,7 +79,11 @@ export function FavoriteToggle({
       router.push(loginHref(path));
       return;
     }
-    if (busy) return;
+    if (busy || !ready) return;
+    if (readFailed || loadedScope.current !== JSON.stringify([getToken(), getActiveOrg(), targetType, targetId])) {
+      await refresh();
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -96,7 +107,7 @@ export function FavoriteToggle({
   }
 
   const active = Boolean(favoriteId);
-  const label = !signedIn ? "В избранное" : active ? "В избранном" : "В избранное";
+  const label = readFailed ? "Повторить загрузку" : !signedIn ? "В избранное" : active ? "В избранном" : "В избранное";
 
   return (
     <span className={className} style={{ display: "inline-flex", flexDirection: "column", gap: 4 }}>
@@ -105,14 +116,14 @@ export function FavoriteToggle({
         className={compact ? `chip ${active ? "ok" : "wait"}` : "btn secondary"}
         onClick={(e) => void toggle(e)}
         disabled={busy || !ready}
-        aria-pressed={active}
-        aria-label={active ? "Убрать из избранного" : "Добавить в избранное"}
+        aria-pressed={ready && !readFailed ? active : undefined}
+        aria-label={!ready ? "Загрузка избранного" : readFailed ? "Повторить загрузку избранного" : active ? "Убрать из избранного" : "Добавить в избранное"}
         style={compact ? { cursor: "pointer", border: "none" } : undefined}
       >
-        {busy ? "…" : label}
+        {busy || !ready ? "…" : label}
       </button>
       {error ? (
-        <span className="timeline" style={{ color: "var(--danger)", fontSize: 12 }}>
+        <span role="status" className="timeline" style={{ color: "var(--danger)", fontSize: 12 }}>
           {error}
         </span>
       ) : null}

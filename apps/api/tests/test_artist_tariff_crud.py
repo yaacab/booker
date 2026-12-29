@@ -55,7 +55,7 @@ def test_patch_and_delete_artist_tariff(client):
     )
     assert profile.status_code == 200
     assert profile.json()["tariffs"] == [
-        {"id": tariff_id, "title": "Сет 3ч", "honorarium_rub": 95000}
+        {"id": tariff_id, "title": "Сет 3ч", "honorarium_rub": 95000, "public_package": None}
     ]
 
     deleted = client.delete(

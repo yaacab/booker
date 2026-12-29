@@ -6,6 +6,8 @@ import { api, getToken, trackClientEvent } from "@/lib/api";
 import { categoryLabel } from "@/lib/copy";
 import { CityField } from "@/components/CityField";
 import EventStudioShell from "@/components/event-studio/EventStudioShell";
+import LegacySubmissionReview from "@/components/event-studio/LegacySubmissionReview";
+import { legacySubmissionNeedsReview, prepareOrdinaryDraftSession } from "@/components/event-studio/adapter";
 import { isEventStudioMapV1 } from "@/lib/features";
 import { moscowToday } from "@/lib/format";
 import { loginHref } from "@/lib/next";
@@ -65,6 +67,7 @@ export default function NewEventPage() {
   const [error, setError] = useState("");
   const [unknown, setUnknown] = useState<Record<string, boolean>>({});
   const [hydrated, setHydrated] = useState(false);
+  const [legacyReview, setLegacyReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [roofName, setRoofName] = useState("");
   const [saveStatus, setSaveStatus] = useState<"saving" | "saved" | "offline" | "error">("saved");
@@ -77,8 +80,9 @@ export default function NewEventPage() {
   }, [searchParams]);
 
   useEffect(() => {
+    if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
     try {
-      const raw = (sessionStorage.getItem("booker.demo.token") ? sessionStorage : localStorage).getItem(DRAFT_KEY);
+      const raw = localStorage.getItem(DRAFT_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as {
           draft?: Draft;
@@ -138,18 +142,19 @@ export default function NewEventPage() {
   }, [step]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || legacyReview) return;
     setSaveStatus(navigator.onLine ? "saving" : "offline");
     const timer = window.setTimeout(() => {
+      if (legacySubmissionNeedsReview()) return;
       try {
-        (sessionStorage.getItem("booker.demo.token") ? sessionStorage : localStorage).setItem(DRAFT_KEY, JSON.stringify({ draft, unknown, step, roofName, savedAt: new Date().toISOString() }));
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ draft, unknown, step, roofName, savedAt: new Date().toISOString() }));
         setSaveStatus(navigator.onLine ? "saved" : "offline");
       } catch {
         setSaveStatus("error");
       }
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [draft, unknown, step, roofName, hydrated]);
+  }, [draft, unknown, step, roofName, hydrated, legacyReview]);
 
   const preview = useMemo(() => {
     const roles = unknown.artist ? [] : (draft.roles.length ? draft.roles : [draft.artist]).filter((c) => c && c !== "unknown");
@@ -185,6 +190,7 @@ export default function NewEventPage() {
   }
 
   async function submit() {
+    if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
     if (!getToken()) {
       router.push(loginHref("/events/new"));
       return;
@@ -207,6 +213,7 @@ export default function NewEventPage() {
       if (!unknown.venue && draft.venue !== "unknown") {
         requirements.push({ category_code: "venue", qty: 1 });
       }
+      if (!prepareOrdinaryDraftSession()) { setLegacyReview(true); return; }
       await api("/events", {
         method: "POST",
         body: JSON.stringify({
@@ -235,7 +242,7 @@ export default function NewEventPage() {
       });
       trackClientEvent("event.studio.completed", { guest_count: Number(draft.guests || 50) });
       router.push("/cabinet");
-      (sessionStorage.getItem("booker.demo.token") ? sessionStorage : localStorage).removeItem(DRAFT_KEY);
+      localStorage.removeItem(DRAFT_KEY);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось сохранить");
     } finally {
@@ -253,7 +260,9 @@ export default function NewEventPage() {
           ? "Не удалось сохранить черновик"
           : "Сохранено автоматически";
 
-  if (!studioFlagReady) {
+  if (legacyReview) return <LegacySubmissionReview />;
+
+  if (!studioFlagReady || !hydrated) {
     return (
       <main>
         <p className="kicker">Event Studio</p>

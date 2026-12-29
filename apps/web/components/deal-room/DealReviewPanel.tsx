@@ -15,16 +15,18 @@ export type DealReviewsState = {
 type Props = {
   bookingId: string;
   reviews: DealReviewsState;
+  canSubmit: () => boolean;
   onChanged: () => void;
 };
 
-export function DealReviewPanel({ bookingId, reviews, onChanged }: Props) {
+export function DealReviewPanel({ bookingId, reviews, canSubmit, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (!reviews) return null;
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!canSubmit()) return;
     const data = new FormData(e.currentTarget);
     setBusy(true);
     setError("");

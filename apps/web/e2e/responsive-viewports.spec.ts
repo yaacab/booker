@@ -221,33 +221,57 @@ test.describe("V07 responsive viewports (local)", () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test("keyboard chain: cabinet request → deal room @390", async ({ page, request }) => {
-    test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const viewport of [
+    { name: "390", width: 390, height: 844 },
+    { name: "320", width: 320, height: 568 },
+  ] as const) {
+    test(`keyboard chain: cabinet request → deal room @${viewport.name}`, async ({ page, request }) => {
+      test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.emulateMedia({ reducedMotion: "reduce" });
 
-    const ctx = await seedRequestAwaitingOffer(request);
-    await injectSession(page, ctx.ownerToken, ctx.artistOrgId);
-    await page.goto("/cabinet/performer/requests");
-    await expect(page.getByTestId("performer-requests-inbox")).toBeVisible({ timeout: 15_000 });
-    const pick = page.getByRole("button", { name: new RegExp(ctx.eventTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
-    await expect(pick).toBeVisible({ timeout: 15_000 });
-    await pick.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { level: 2, name: ctx.eventTitle })).toBeVisible();
-    const amount = page.getByLabel(/сумма вашего предложения/i);
-    await amount.focus();
-    await amount.fill("90000");
-    const createOffer = page.getByRole("button", { name: /создать предложение/i });
-    await createOffer.focus();
-    await expect(createOffer).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/deals\//, { timeout: 20_000 });
-    await expect(page.getByTestId("deal-room-accents")).toBeVisible({ timeout: 15_000 });
-    await page.keyboard.press("Tab");
-    await expect(page.locator(":focus")).toBeVisible();
-    await expectNoHorizontalOverflow(page);
-  });
+      const ctx = await seedRequestAwaitingOffer(request);
+      await injectSession(page, ctx.ownerToken, ctx.artistOrgId);
+      await page.goto("/cabinet/performer/requests");
+      await expect(page.getByTestId("performer-requests-inbox")).toBeVisible({ timeout: 15_000 });
+      const pick = page.getByRole("button", { name: new RegExp(ctx.eventTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
+      await expect(pick).toBeVisible({ timeout: 15_000 });
+      await pick.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("heading", { level: 2, name: ctx.eventTitle })).toBeVisible();
+      const amount = page.getByLabel(/сумма вашего предложения/i);
+      await amount.focus();
+      await amount.fill("90000");
+      const createOffer = page.getByRole("button", { name: /создать предложение/i });
+      await createOffer.focus();
+      await expect(createOffer).toBeFocused();
+      const offerResponsePromise = page.waitForResponse((response) =>
+        response.url().includes(`/requests/${ctx.requestId}/offers`) && response.request().method() === "POST",
+      );
+      await page.keyboard.press("Enter");
+      const offerResponse = await offerResponsePromise;
+      expect(offerResponse.status()).toBe(200);
+      await expect(page).toHaveURL(/\/deals\/[0-9a-f-]{36}$/i, { timeout: 20_000 });
+      const bookingId = new URL(page.url()).pathname.split("/").at(-1);
+      expect(bookingId).toMatch(/^[0-9a-f-]{36}$/i);
+      const dealResponse = await request.get(`${API_BASE}/deal-room/${bookingId}`, {
+        headers: {
+          Authorization: `Bearer ${ctx.ownerToken}`,
+          "X-Booker-Org": ctx.artistOrgId,
+        },
+      });
+      expect(dealResponse.status()).toBe(200);
+      const deal = await dealResponse.json() as { booking_id: string; event_title: string };
+      expect(deal.booking_id).toBe(bookingId);
+      expect(deal.event_title).toBe(ctx.eventTitle);
+      await expect(page.getByRole("heading", { level: 1, name: ctx.eventTitle })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("deal-room-accents")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("tab", { name: "Сводка" })).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(page.locator(":focus")).toBeVisible();
+      await expectNoHorizontalOverflow(page);
+    });
+  }
 
   test("deal room: landmark + no overflow + Tab @390", async ({ page, request }) => {
     test.skip(!(await apiHealth(request)), `API недоступен (${API_BASE})`);

@@ -71,6 +71,9 @@ async function putJson<T>(
 
 export async function apiHealth(request: APIRequestContext): Promise<boolean> {
   const res = await request.get(`${API_BASE}/health`);
+  if (!res.ok() && process.env.E2E_REQUIRE_API === "1") {
+    throw new Error(`Required API health check returned ${res.status()} at ${API_BASE}`);
+  }
   return res.ok();
 }
 
@@ -211,6 +214,16 @@ export async function seedRequestAwaitingOffer(request: APIRequestContext): Prom
   };
 }
 
+/** Use a future synthetic event date so hold-flow tests remain valid after time passes. */
+export function futureHoldSlot(days = 14): { slotStartsAt: string; slotEndsAt: string } {
+  const start = new Date(Date.now() + days * 86_400_000);
+  start.setUTCHours(18, 0, 0, 0);
+  return {
+    slotStartsAt: start.toISOString(),
+    slotEndsAt: new Date(start.getTime() + 4 * 3_600_000).toISOString(),
+  };
+}
+
 export type NegotiationSeed = {
   customer: AuthSession & { orgId: string };
   owner: AuthSession & { orgId: string };
@@ -233,8 +246,9 @@ export async function seedNegotiation(
   opts?: { honorariumRub?: number; terms?: string; slotStartsAt?: string; slotEndsAt?: string },
 ): Promise<NegotiationSeed> {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-  let startsAt = new Date(opts?.slotStartsAt ?? "2026-10-12T18:00:00+00:00");
-  let endsAt = new Date(opts?.slotEndsAt ?? "2026-10-12T22:00:00+00:00");
+  const defaultSlot = futureHoldSlot();
+  let startsAt = new Date(opts?.slotStartsAt ?? defaultSlot.slotStartsAt);
+  let endsAt = new Date(opts?.slotEndsAt ?? defaultSlot.slotEndsAt);
   const honorariumRub = opts?.honorariumRub ?? 100_000;
   const terms = opts?.terms ?? "E2E: 2 часа сет";
   const eventTitle = `E2E Deal ${suffix}`;
@@ -317,13 +331,9 @@ export type HoldRaceSeed = NegotiationSeed & {
 /** Два бронирования на один слот (оба с двусторонним ack) — для E09 exclusivity. */
 export async function seedSameSlotHoldRace(request: APIRequestContext): Promise<HoldRaceSeed> {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-  const startsAt = "2026-11-05T18:00:00+00:00";
-  const endsAt = "2026-11-05T22:00:00+00:00";
   const ctx = await seedNegotiation(request, {
     honorariumRub: 100_000,
     terms: "E2E race A",
-    slotStartsAt: startsAt,
-    slotEndsAt: endsAt,
   });
 
   await postJson(request, `/offers/${ctx.offerId}/ack`, ctx.owner.token, { side: "supplier", quote_id: ctx.quoteId }, ctx.owner.orgId);

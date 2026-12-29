@@ -1,6 +1,6 @@
 # BUKERGO — PROJECT CHECKLIST
 
-Автогенерация: `2026-11-05 12:03 UTC` из [`docs/progress/tasks.json`](progress/tasks.json).
+Автогенерация: `2026-12-27 21:08 UTC` из [`docs/progress/tasks.json`](progress/tasks.json).
 Не редактировать вручную — меняйте `tasks.json` и запускайте `python3 scripts/progress_recalc.py`.
 
 ## BUKERGO — PROJECT PROGRESS
@@ -47,8 +47,8 @@
 ## Следующие приоритеты
 
 - 🔄 `ART-07` [FULL,DESIGN] — Artist vNext IA / 10 сторибордов — утверждение и перенос (без Identity redesign)
-- 🔄 `D03` [FULL] — Согласованные экраны и состояния перенесены в Figma и web
-- 🔄 `V04` [DESIGN,FULL] — В дизайн-проекте завершены desktop/mobile макеты и состояния ключевых путей
+- 🔄 `D03` [FULL] — Согласованные экраны и состояния подтверждены в работающем web
+- 🔄 `V04` [DESIGN,FULL] — Полный desktop/mobile пакет экранов и состояний ключевых путей по работающей версии
 - 🔄 `V07` [DESIGN,FULL] — Web принят по адаптивности, доступности и скорости
 - ⬜ `REL-STAGING-HOST` [MVP,FULL,INFRA] — Owner GO на Infrastructure C / remote staging host
 - ⬜ `OWN-SMTP` [MVP,FULL] — Owner предоставил рабочий SMTP для staging/prod notifications
@@ -108,8 +108,8 @@
 - ✅ **ART-05** [MVP, FULL] Артист: services PATCH/DELETE, sync-tariff, multi-artist selector  <br/>status=`DONE`; evidence: 1944b37; test_service_crud_v2.py
 - ✅ **ART-06** [MVP, FULL] Артист: запрос верификации из кабинета (supply→admin)  <br/>status=`DONE`; evidence: apps/api/booker_api/routers/catalog.py POST /artists/{id}/verification-request; apps/api/tests/test_artist_verification_request.py; apps/web/components/cabinet/performer/widgets/PortfolioRiderWidget.tsx; docs/ops/evidence/2026-11-02-art06-verification-request.md
   - notes: Supply request → Verification queued; admin decide closes queue; cabinet CTA
-- 🔄 **ART-07** [FULL, DESIGN] Artist vNext IA / 10 сторибордов — утверждение и перенос (без Identity redesign)  <br/>status=`IN PROGRESS`; evidence: docs/design/ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md; g0 plan D01 DRAFT; docs/design/ART07_ROUTE_AUDIT_DRAFT_2026-11-05.md; docs/design/previews/artist-vnext-storyboards.html; docs/design/previews/index.html (ART-07 card); OWN-DESIGN-ACK 2026-11-05 DRAFT IA; apps/web/lib/onboardingChecklists.ts (Витрина/Слот/Готовность); apps/web/components/cabinet/performer/PerformerCabinetDashboard.tsx (draft banner); docs/ops/STAGING_HOST_INTAKE_2026-11-05.md
-  - notes: IN PROGRESS: DRAFT pack + runtime IA (checklist/draft banner). НЕ DONE — pixel Figma + полный V05 transfer.
+- 🔄 **ART-07** [FULL, DESIGN] Artist vNext IA / 10 сторибордов — утверждение и перенос (без Identity redesign)  <br/>status=`IN PROGRESS`; evidence: docs/design/ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md; g0 plan D01 DRAFT; docs/design/ART07_ROUTE_AUDIT_DRAFT_2026-11-05.md; docs/design/previews/artist-vnext-storyboards.html; docs/design/previews/index.html (ART-07 card); OWN-DESIGN-ACK 2026-11-05 DRAFT IA; apps/web/lib/onboardingChecklists.ts (Витрина/Слот/Готовность); apps/web/components/cabinet/performer/PerformerCabinetDashboard.tsx (draft banner); docs/ops/STAGING_HOST_INTAKE_2026-11-05.md; docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
+  - notes: IN PROGRESS: DRAFT pack + runtime IA сохранены. НЕ DONE до полного review и runtime сопоставления всех 10 storyboard, scoped ACK, V05; Identity redesign вне scope.
 
 ### 5. Кабинет площадки
 
@@ -206,31 +206,36 @@
 - ✅ **D01** [FULL] Атлас экранов и карта переходов (FULL)  <br/>status=`DONE`; evidence: SCREEN_REFERENCE_ATLAS.md
 - ✅ **D02** [FULL] Статичный дизайн ключевых путей явно утверждён владельцем  <br/>status=`DONE`; evidence: docs/ops/OWNER_GO_EXECUTION_2026-11-05.md; OWN-DESIGN-ACK
   - notes: Закрыто через OWN-DESIGN-ACK 2026-11-05.
-- 🔄 **D03** [FULL] Согласованные экраны и состояния перенесены в Figma и web  <br/>status=`IN PROGRESS`; evidence: ART-07 runtime IA slice 2026-11-05: onboarding copy + performer draft banner
-  - notes: IN PROGRESS soft: частичный IA transfer без pixel Figma. НЕ DONE до полного Figma+web.
+- 🔄 **D03** [FULL] Согласованные экраны и состояния подтверждены в работающем web  <br/>status=`IN PROGRESS`; evidence: ART-07 runtime IA slice 2026-11-05: onboarding copy + performer draft banner; docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
+  - notes: IN PROGRESS: исторический partial IA transfer; НЕ DONE до полного V04/V05: 21 семейство и все состояния/переходы по evidence working build.
 - ✅ **D04** [FULL, DESIGN] Направление «Рамка слота» и интерактивный черновик motion  <br/>status=`DONE`; evidence: MOTION_PREVIEW_SLOT_FRAME_V2_UNAPPROVED.md
-- ⛔ **D05** [FULL] Конкретный motion утверждён и интегрирован  <br/>status=`BLOCKED`; evidence: —
+- ⛔ **D05** [FULL] Конкретный motion утверждён и интегрирован  <br/>status=`BLOCKED`; evidence: docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
   - blocked_by: OWN-MOTION-ACK
-- ⛔ **D06** [FULL] Motion принят по доступности и мобильному E2E  <br/>status=`BLOCKED`; evidence: —
+  - notes: BLOCKED: полный actual motion scope, права, CTA/API и техническая интеграция; ACK метода не закрывает критерий.
+- ⛔ **D06** [FULL] Motion принят по доступности и мобильному E2E  <br/>status=`BLOCKED`; evidence: docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
   - blocked_by: D05
-- ✅ **OWN-DESIGN-ACK** [DESIGN, FULL] Владелец утвердил статичный дизайн ключевых путей  <br/>status=`DONE`; evidence: docs/ops/OWNER_GO_EXECUTION_2026-11-05.md; docs/design/V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_HOME_DEAL_STATES_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md; docs/design/ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md
-  - notes: ACK на DRAFT wireframe/IA pack ключевых путей. Motion отдельно. V04 pixel Figma ещё открыт.
-- ⬜ **OWN-MOTION-ACK** [DESIGN, FULL] Владелец утвердил конкретный motion «Рамка слота»  <br/>status=`TODO`; evidence: docs/ops/OWN_MOTION_ACK_PACKET_2026-11-05.md; docs/design/previews/motion-slot-frame-v2.html; docs/design/MOTION_PREVIEW_SLOT_FRAME_V2_UNAPPROVED.md
-  - notes: TODO: packet готов 2026-11-05; ждём YES/NO владельца. Не DONE.
+  - notes: BLOCKED: сохранить все критерии keyboard/ARIA, fallback, reduced transparency/motion, viewport/zoom, измерения реакции и физический mobile E2E.
+- ✅ **OWN-DESIGN-ACK** [DESIGN, FULL] Владелец утвердил статичный дизайн ключевых путей  <br/>status=`DONE`; evidence: docs/ops/OWNER_GO_EXECUTION_2026-11-05.md; docs/design/V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_HOME_DEAL_STATES_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md; docs/design/ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md; docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
+  - notes: Исторический ACK 05.11 DRAFT wireframe/IA pack. 28.12 утверждён метод по работающему web, не blanket ACK; V04 и motion ещё открыты.
+- ⬜ **OWN-MOTION-ACK** [DESIGN, FULL] Владелец утвердил конкретный motion действующей версии  <br/>status=`TODO`; evidence: docs/ops/OWN_MOTION_ACK_PACKET_2026-11-05.md; docs/design/previews/motion-slot-frame-v2.html; docs/design/MOTION_PREVIEW_SLOT_FRAME_V2_UNAPPROVED.md; docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
+  - notes: TODO: исторический «Рамка слота» v2 не канон; основной M04 normal/reduced принят scoped 27.12, полный actual motion пакет с клавиатурой, reduced и иными режимами ещё открыт.
 - ✅ **V01** [DESIGN, FULL] Атлас экранов и карта переходов созданы  <br/>status=`DONE`; evidence: docs/design/SCREEN_REFERENCE_ATLAS.md; docs/design/SCREEN_FLOW_MAP.md
 - ✅ **V02** [DESIGN, FULL] Визуальное направление и черновик motion сформулированы  <br/>status=`DONE`; evidence: docs/design/MOTION_PREVIEW_SLOT_FRAME_V2_UNAPPROVED.md
 - ✅ **V03** [DESIGN, FULL] Владелец явно утвердил дизайн ключевых путей  <br/>status=`DONE`; evidence: docs/ops/OWNER_GO_EXECUTION_2026-11-05.md; OWN-DESIGN-ACK
   - notes: Закрыто через OWN-DESIGN-ACK 2026-11-05 (DRAFT pack).
-- 🔄 **V04** [DESIGN, FULL] В дизайн-проекте завершены desktop/mobile макеты и состояния ключевых путей  <br/>status=`IN PROGRESS`; evidence: docs/design/V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md; docs/design/previews/index.html; docs/design/previews/home-states.html; docs/design/previews/search-states.html; docs/design/previews/profile-states.html; docs/design/previews/event-studio-states.html; docs/design/previews/control-room-states.html; docs/design/previews/deal-hold-forbidden.html; docs/design/previews/cabinet-empty-error.html; docs/design/previews/auth-login-recover.html; docs/design/V04_WIREFRAME_HOME_DEAL_STATES_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_PROFILE_ARTIST_VENUE_DRAFT_2026-11-05.md; docs/design/V04_WIREFRAME_CABINET_EMPTY_ERROR_DRAFT_2026-11-05.md; docs/design/V04_WIREFRAME_SEARCH_AUTH_DRAFT_2026-11-05.md; OWN-DESIGN-ACK 2026-11-05; docs/design/V04_FIGMA_HANDOFF_2026-11-05.md; docs/design/previews/motion-slot-frame-v2.html
-  - notes: IN PROGRESS: agent DRAFT+Figma handoff COMPLETE. НЕ DONE — нужен pixel Figma pack владельца.
-- ⛔ **V05** [DESIGN, FULL] Утверждённый дизайн точно перенесён в работающий web  <br/>status=`BLOCKED`; evidence: —
+- 🔄 **V04** [DESIGN, FULL] Полный desktop/mobile пакет экранов и состояний ключевых путей по работающей версии  <br/>status=`IN PROGRESS`; evidence: docs/design/V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md; docs/design/previews/index.html; docs/design/previews/home-states.html; docs/design/previews/search-states.html; docs/design/previews/profile-states.html; docs/design/previews/event-studio-states.html; docs/design/previews/control-room-states.html; docs/design/previews/deal-hold-forbidden.html; docs/design/previews/cabinet-empty-error.html; docs/design/previews/auth-login-recover.html; docs/design/V04_WIREFRAME_HOME_DEAL_STATES_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md; docs/design/V04_WIREFRAME_PROFILE_ARTIST_VENUE_DRAFT_2026-11-05.md; docs/design/V04_WIREFRAME_CABINET_EMPTY_ERROR_DRAFT_2026-11-05.md; docs/design/V04_WIREFRAME_SEARCH_AUTH_DRAFT_2026-11-05.md; OWN-DESIGN-ACK 2026-11-05; docs/design/V04_FIGMA_HANDOFF_2026-11-05.md; docs/design/previews/motion-slot-frame-v2.html; docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
+  - notes: IN PROGRESS: исторический DRAFT/Figma handoff сохранён; полный пакет D-F01–21 и D-F22 из текущего web, exact SHA, кадры/видео, scoped ACK ещё открыт.
+- ⛔ **V05** [DESIGN, FULL] Соответствие утверждённых экранов и переходов подтверждено в работающем web  <br/>status=`BLOCKED`; evidence: docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
   - blocked_by: V04
-- ⛔ **V06** [DESIGN, FULL] Motion утверждён, права на ассеты проверены и интеграция выполнена  <br/>status=`BLOCKED`; evidence: —
+  - notes: BLOCKED: полный V04, проверка всех D-W01–21, API/роли/отрицательные состояния и delta на точном SHA.
+- ⛔ **V06** [DESIGN, FULL] Motion утверждён, права на ассеты проверены и интеграция выполнена  <br/>status=`BLOCKED`; evidence: docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
   - blocked_by: OWN-MOTION-ACK
-- 🔄 **V07** [DESIGN, FULL] Web принят по адаптивности, доступности и скорости  <br/>status=`IN PROGRESS`; evidence: apps/web/e2e/cabinet-a11y.spec.ts (390 + keyboard/reduced-motion); apps/web/e2e/responsive-viewports.spec.ts (viewports + unified keyboard + login + artist/compare/legal); docs/ops/V07_LOCAL_PERF_SMOKE_2026-11-03.json; docs/ops/V07_LIGHTHOUSE_LOCAL_SUMMARY_2026-11-03.json (search perf95/a11y100 @390); fix(support) 9010ef1 busyRef + durable reply assert; docs/ops/V07_RESPONSIVE_A11Y_PROGRESS_2026-11-03.md; local playwright 2026-11-05: artist@390/1440 + compare@390 + legal@320 PASS; local playwright 2026-11-05: faq/for-artists/support@390 PASS; local playwright 2026-11-05c: faq/for-artists/support/privacy@390 PASS; local playwright 2026-11-05d: assemble/briefs/investor@390 PASS; local playwright 2026-11-05e: performer services/calendar/messages @390 PASS; local playwright 2026-11-05f: venue halls/requests/calendar + customer messages/favorites @390 PASS; local playwright 2026-11-05f: login recover + control room event @390 PASS; local playwright 2026-11-05g: saved-searches + motion preview @390 PASS; docs/ops/OWN_MOTION_ACK_PACKET_2026-11-05.md; local playwright 2026-11-05h: venue stats + /profile @390 PASS
-  - notes: IN PROGRESS: + venue stats + profile @390. НЕ DONE без OWN-MOTION-ACK/D06 и V08 staging.
-- ⛔ **V08** [DESIGN, FULL] Визуальный и функциональный путь подтверждён browser E2E на staging  <br/>status=`BLOCKED`; evidence: —
+  - notes: BLOCKED: точный motion принят и интегрирован только после полного scoped OWN-MOTION-ACK, rights/attribution, CTA/API gates и actual motion proof.
+- 🔄 **V07** [DESIGN, FULL] Web принят по адаптивности, доступности и скорости  <br/>status=`IN PROGRESS`; evidence: apps/web/e2e/cabinet-a11y.spec.ts (390 + keyboard/reduced-motion); apps/web/e2e/responsive-viewports.spec.ts (viewports + unified keyboard + login + artist/compare/legal); docs/ops/V07_LOCAL_PERF_SMOKE_2026-11-03.json; docs/ops/V07_LIGHTHOUSE_LOCAL_SUMMARY_2026-11-03.json (search perf95/a11y100 @390); fix(support) 9010ef1 busyRef + durable reply assert; docs/ops/V07_RESPONSIVE_A11Y_PROGRESS_2026-11-03.md; local playwright 2026-11-05: artist@390/1440 + compare@390 + legal@320 PASS; local playwright 2026-11-05: faq/for-artists/support@390 PASS; local playwright 2026-11-05c: faq/for-artists/support/privacy@390 PASS; local playwright 2026-11-05d: assemble/briefs/investor@390 PASS; local playwright 2026-11-05e: performer services/calendar/messages @390 PASS; local playwright 2026-11-05f: venue halls/requests/calendar + customer messages/favorites @390 PASS; local playwright 2026-11-05f: login recover + control room event @390 PASS; local playwright 2026-11-05g: saved-searches + motion preview @390 PASS; docs/ops/OWN_MOTION_ACK_PACKET_2026-11-05.md; local playwright 2026-11-05h: venue stats + /profile @390 PASS; docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
+  - notes: IN PROGRESS: исторические тесты сохранены; полный текущий exact SHA 320/390/768/1440, фактический browser zoom 200%, WCAG AA, mobile device/latency и staging остаются открытыми. НЕ DONE без полного OWN-MOTION-ACK/D06 и V08 staging.
+- ⛔ **V08** [DESIGN, FULL] Визуальный и функциональный путь подтверждён browser E2E на staging  <br/>status=`BLOCKED`; evidence: docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md
   - blocked_by: REL-STAGING-HOST, V05
+  - notes: BLOCKED: staging с изолированными тестовыми данными, exact deployed SHA, visual/motion и функциональный browser E2E по принятому interactive reference pack.
 
 ### 14. Безопасность и тестирование
 

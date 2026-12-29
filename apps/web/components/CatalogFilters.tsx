@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { MOSCOW_DISTRICTS, MOSCOW_METRO } from "@/lib/moscowDistricts";
 import { CATEGORY, categoryLabel } from "@/lib/copy";
 import { apiBase, trackClientEvent } from "@/lib/api";
@@ -87,7 +86,7 @@ export function CatalogFilters(props: CatalogFilterValues) {
 
   const closedLabel = [
     city,
-    date || "без даты",
+    kind === "service" ? null : date || "без даты",
     categoryLabel(category) || (kind === "venue" ? "площадки" : "все"),
     guests ? `от ${guests} гостей` : null,
   ]
@@ -96,6 +95,7 @@ export function CatalogFilters(props: CatalogFilterValues) {
 
   const reset = new URLSearchParams({ city });
   if (kind) reset.set("kind", kind);
+  if (kind === "service" && date) reset.set("date", date);
   if (event) reset.set("event", event);
   if (requirement) reset.set("requirement", requirement);
   if (exclude) reset.set("exclude", exclude);
@@ -148,32 +148,35 @@ export function CatalogFilters(props: CatalogFilterValues) {
               <input aria-label="Бюджет до, ₽" name="budget_max" type="number" min={0} placeholder="Любой бюджет" defaultValue={budget_max || ""} />
             </label>
           </fieldset>
-          <fieldset className="catalog-filter-group">
-            <legend>Выезд за город</legend>
-            {[{ value: "", label: "Не важно" }, { value: "false", label: "Только по городу" }, { value: "true", label: "Готовы выезжать" }].map((choice) => (
-              <label key={choice.value} className="catalog-filter-option">
-                <input type="radio" name="travel" value={choice.value} defaultChecked={(travel || "") === choice.value} />
-                <span>{choice.label}</span>
+          {kind !== "service" && <>
+            <fieldset className="catalog-filter-group">
+              <legend>Выезд за город</legend>
+              {[{ value: "", label: "Не важно" }, { value: "false", label: "Только по городу" }, { value: "true", label: "Готовы выезжать" }].map((choice) => (
+                <label key={choice.value} className="catalog-filter-option">
+                  <input type="radio" name="travel" value={choice.value} defaultChecked={(travel || "") === choice.value} />
+                  <span>{choice.label}</span>
+                </label>
+              ))}
+            </fieldset>
+            <fieldset className="catalog-filter-group catalog-additional-filters">
+              <legend>Для вашего события</legend>
+              <label>
+                Формат (исполнитель)
+                <input name="format" type="text" placeholder="wedding, club…" defaultValue={format || ""} />
               </label>
-            ))}
-          </fieldset>
-          <fieldset className="catalog-filter-group catalog-additional-filters">
-            <legend>Для вашего события</legend>
-            <label>
-              Формат (исполнитель)
-              <input name="format" type="text" placeholder="wedding, club…" defaultValue={format || ""} />
-            </label>
-            {kind === "venue" && <><label>
-              Гостей от
-              <input name="guests" type="number" min={1} placeholder="Любое количество" defaultValue={guests || ""} />
-            </label>
-            <label>
-              Рассадка
-              <input name="seating" type="text" placeholder="Банкет, театр…" defaultValue={seating || ""} />
-            </label></>}
-          </fieldset>
+              {kind === "venue" && <><label>
+                Гостей от
+                <input name="guests" type="number" min={1} placeholder="Любое количество" defaultValue={guests || ""} />
+              </label>
+              <label>
+                Рассадка
+                <input name="seating" type="text" placeholder="Банкет, театр…" defaultValue={seating || ""} />
+              </label></>}
+            </fieldset>
+          </>}
           <button type="submit" className="catalog-apply-filters">Показать варианты</button>
-          <Link className="catalog-reset-filters" href={`/search?${reset.toString()}`}><span aria-hidden="true">↺</span> Сбросить фильтры</Link>
+          {/* Use a document navigation, as the GET filter form does, so stale router state cannot retain old filters. */}
+          <a className="catalog-reset-filters" href={`/search?${reset.toString()}`}><span aria-hidden="true">↺</span> Сбросить фильтры</a>
           <p className="timeline catalog-filter-note">Доступность и условия подтверждаются перед бронированием.</p>
         </form>
       </div>

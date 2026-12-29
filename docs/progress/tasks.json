@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated_at": "2026-11-05",
-  "updated_at_iso": "2026-11-05T12:03:01Z",
+  "updated_at": "2026-12-28",
+  "updated_at_iso": "2026-12-27T21:07:50Z",
   "formula": "readiness = DONE / (DONE+TODO+IN PROGRESS+BLOCKED+DEFERRED) * 100; CANCELLED excluded",
   "historical_weighted_scores": {
     "as_of": "2026-10-02",
@@ -388,7 +388,7 @@
     },
     {
       "id": "V04",
-      "title": "В дизайн-проекте завершены desktop/mobile макеты и состояния ключевых путей",
+      "title": "Полный desktop/mobile пакет экранов и состояний ключевых путей по работающей версии",
       "direction": "design",
       "scopes": [
         "DESIGN",
@@ -413,29 +413,32 @@
         "docs/design/V04_WIREFRAME_SEARCH_AUTH_DRAFT_2026-11-05.md",
         "OWN-DESIGN-ACK 2026-11-05",
         "docs/design/V04_FIGMA_HANDOFF_2026-11-05.md",
-        "docs/design/previews/motion-slot-frame-v2.html"
+        "docs/design/previews/motion-slot-frame-v2.html",
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
       ],
       "blocked_by": [],
-      "notes": "IN PROGRESS: agent DRAFT+Figma handoff COMPLETE. НЕ DONE — нужен pixel Figma pack владельца.",
+      "notes": "IN PROGRESS: исторический DRAFT/Figma handoff сохранён; полный пакет D-F01–21 и D-F22 из текущего web, exact SHA, кадры/видео, scoped ACK ещё открыт.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-05"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "V05",
-      "title": "Утверждённый дизайн точно перенесён в работающий web",
+      "title": "Соответствие утверждённых экранов и переходов подтверждено в работающем web",
       "direction": "design",
       "scopes": [
         "DESIGN",
         "FULL"
       ],
       "status": "BLOCKED",
-      "evidence": [],
+      "evidence": [
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
+      ],
       "blocked_by": [
         "V04"
       ],
-      "notes": "",
+      "notes": "BLOCKED: полный V04, проверка всех D-W01–21, API/роли/отрицательные состояния и delta на точном SHA.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-02"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "V06",
@@ -446,13 +449,15 @@
         "FULL"
       ],
       "status": "BLOCKED",
-      "evidence": [],
+      "evidence": [
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
+      ],
       "blocked_by": [
         "OWN-MOTION-ACK"
       ],
-      "notes": "",
+      "notes": "BLOCKED: точный motion принят и интегрирован только после полного scoped OWN-MOTION-ACK, rights/attribution, CTA/API gates и actual motion proof.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-02"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "V07",
@@ -479,12 +484,13 @@
         "local playwright 2026-11-05f: login recover + control room event @390 PASS",
         "local playwright 2026-11-05g: saved-searches + motion preview @390 PASS",
         "docs/ops/OWN_MOTION_ACK_PACKET_2026-11-05.md",
-        "local playwright 2026-11-05h: venue stats + /profile @390 PASS"
+        "local playwright 2026-11-05h: venue stats + /profile @390 PASS",
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
       ],
       "blocked_by": [],
-      "notes": "IN PROGRESS: + venue stats + profile @390. НЕ DONE без OWN-MOTION-ACK/D06 и V08 staging.",
+      "notes": "IN PROGRESS: исторические тесты сохранены; полный текущий exact SHA 320/390/768/1440, фактический browser zoom 200%, WCAG AA, mobile device/latency и staging остаются открытыми. НЕ DONE без полного OWN-MOTION-ACK/D06 и V08 staging.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-05"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "V08",
@@ -495,14 +501,16 @@
         "FULL"
       ],
       "status": "BLOCKED",
-      "evidence": [],
+      "evidence": [
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
+      ],
       "blocked_by": [
         "REL-STAGING-HOST",
         "V05"
       ],
-      "notes": "",
+      "notes": "BLOCKED: staging с изолированными тестовыми данными, exact deployed SHA, visual/motion и функциональный browser E2E по принятому interactive reference pack.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-02"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "P06",
@@ -639,19 +647,20 @@
     },
     {
       "id": "D03",
-      "title": "Согласованные экраны и состояния перенесены в Figma и web",
+      "title": "Согласованные экраны и состояния подтверждены в работающем web",
       "direction": "design",
       "scopes": [
         "FULL"
       ],
       "status": "IN PROGRESS",
       "evidence": [
-        "ART-07 runtime IA slice 2026-11-05: onboarding copy + performer draft banner"
+        "ART-07 runtime IA slice 2026-11-05: onboarding copy + performer draft banner",
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
       ],
       "blocked_by": [],
-      "notes": "IN PROGRESS soft: частичный IA transfer без pixel Figma. НЕ DONE до полного Figma+web.",
+      "notes": "IN PROGRESS: исторический partial IA transfer; НЕ DONE до полного V04/V05: 21 семейство и все состояния/переходы по evidence working build.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-05"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "D05",
@@ -661,13 +670,15 @@
         "FULL"
       ],
       "status": "BLOCKED",
-      "evidence": [],
+      "evidence": [
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
+      ],
       "blocked_by": [
         "OWN-MOTION-ACK"
       ],
-      "notes": "",
+      "notes": "BLOCKED: полный actual motion scope, права, CTA/API и техническая интеграция; ACK метода не закрывает критерий.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-02"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "D06",
@@ -677,13 +688,15 @@
         "FULL"
       ],
       "status": "BLOCKED",
-      "evidence": [],
+      "evidence": [
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
+      ],
       "blocked_by": [
         "D05"
       ],
-      "notes": "",
+      "notes": "BLOCKED: сохранить все критерии keyboard/ARIA, fallback, reduced transparency/motion, viewport/zoom, измерения реакции и физический mobile E2E.",
       "source": "PROJECT_PROGRESS",
-      "updated_at": "2026-11-02"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "O01",
@@ -1308,16 +1321,17 @@
         "docs/design/V04_KEY_PATH_STATE_MATRIX_DRAFT_2026-11-03.md",
         "docs/design/V04_WIREFRAME_HOME_DEAL_STATES_DRAFT_2026-11-03.md",
         "docs/design/V04_WIREFRAME_EVENT_STUDIO_STEPS_2_5_DRAFT_2026-11-03.md",
-        "docs/design/ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md"
+        "docs/design/ARTIST_VNEXT_STORYBOARD_DRAFT_2026-11-03.md",
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
       ],
       "blocked_by": [],
-      "notes": "ACK на DRAFT wireframe/IA pack ключевых путей. Motion отдельно. V04 pixel Figma ещё открыт.",
+      "notes": "Исторический ACK 05.11 DRAFT wireframe/IA pack. 28.12 утверждён метод по работающему web, не blanket ACK; V04 и motion ещё открыты.",
       "source": "PROJECT_PROGRESS D02",
-      "updated_at": "2026-11-05"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "OWN-MOTION-ACK",
-      "title": "Владелец утвердил конкретный motion «Рамка слота»",
+      "title": "Владелец утвердил конкретный motion действующей версии",
       "direction": "design",
       "scopes": [
         "DESIGN",
@@ -1327,12 +1341,13 @@
       "evidence": [
         "docs/ops/OWN_MOTION_ACK_PACKET_2026-11-05.md",
         "docs/design/previews/motion-slot-frame-v2.html",
-        "docs/design/MOTION_PREVIEW_SLOT_FRAME_V2_UNAPPROVED.md"
+        "docs/design/MOTION_PREVIEW_SLOT_FRAME_V2_UNAPPROVED.md",
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
       ],
       "blocked_by": [],
-      "notes": "TODO: packet готов 2026-11-05; ждём YES/NO владельца. Не DONE.",
+      "notes": "TODO: исторический «Рамка слота» v2 не канон; основной M04 normal/reduced принят scoped 27.12, полный actual motion пакет с клавиатурой, reduced и иными режимами ещё открыт.",
       "source": "PROJECT_PROGRESS D05",
-      "updated_at": "2026-11-05"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "OWN-LEGAL-GO",
@@ -1686,12 +1701,13 @@
         "OWN-DESIGN-ACK 2026-11-05 DRAFT IA",
         "apps/web/lib/onboardingChecklists.ts (Витрина/Слот/Готовность)",
         "apps/web/components/cabinet/performer/PerformerCabinetDashboard.tsx (draft banner)",
-        "docs/ops/STAGING_HOST_INTAKE_2026-11-05.md"
+        "docs/ops/STAGING_HOST_INTAKE_2026-11-05.md",
+        "docs/design/CURRENT_BUILD_ACCEPTANCE_CROSSWALK_2026-12-28.md"
       ],
       "blocked_by": [],
-      "notes": "IN PROGRESS: DRAFT pack + runtime IA (checklist/draft banner). НЕ DONE — pixel Figma + полный V05 transfer.",
+      "notes": "IN PROGRESS: DRAFT pack + runtime IA сохранены. НЕ DONE до полного review и runtime сопоставления всех 10 storyboard, scoped ACK, V05; Identity redesign вне scope.",
       "source": "G0/G1",
-      "updated_at": "2026-11-05"
+      "updated_at": "2026-12-28"
     },
     {
       "id": "VEN-01",

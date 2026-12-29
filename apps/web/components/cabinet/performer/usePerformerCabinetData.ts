@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, getActiveOrg, getToken, setActiveOrg, trackClientEvent } from "@/lib/api";
 import { cabinetPathForKind } from "@/lib/cabinetRoutes";
 import type {
@@ -29,7 +29,13 @@ export function usePerformerCabinetData() {
   const [requests, setRequests] = useState<PerformerRequest[]>([]);
   const [bookings, setBookings] = useState<PerformerBooking[]>([]);
   const [dealRooms, setDealRooms] = useState<PerformerDealRoom[]>([]);
+  const [missingDealRoomIds, setMissingDealRoomIds] = useState<string[]>([]);
+  const [dealDetailsLoading, setDealDetailsLoading] = useState(false);
+  const dealDetailsGeneration = useRef(0);
   const [completeness, setCompleteness] = useState<ProfileCompleteness | null>(null);
+  const [profileReadiness, setProfileReadiness] = useState<"loading" | "matched" | "absent" | "unknown">("loading");
+  const [summaryArtistName, setSummaryArtistName] = useState("");
+  const [offerError, setOfferError] = useState<{ requestId: string; message: string } | null>(null);
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
   const [artistId, setArtistId] = useState("");
 
@@ -39,6 +45,10 @@ export function usePerformerCabinetData() {
       setReady(true);
       return;
     }
+    const generation = ++dealDetailsGeneration.current;
+    setDealDetailsLoading(true);
+    setCompleteness(null);
+    setProfileReadiness("loading");
     try {
       const me = await api<{
         email: string;
@@ -65,28 +75,50 @@ export function usePerformerCabinetData() {
       const [rq, bk, comp, targets] = await Promise.all([
         api<{ items: PerformerRequest[] }>(`/requests${q}`),
         api<{ items: PerformerBooking[] }>(`/bookings${q}`),
-        api<ProfileCompleteness>(`/organizations/${encodeURIComponent(org.id)}/supply-completeness`),
-        api<{ items: { resource_type: string; resource_id: string }[] }>(
+        api<ProfileCompleteness>(`/organizations/${encodeURIComponent(org.id)}/supply-completeness`).catch(() => null),
+        api<{ items: { resource_type: string; resource_id: string; label: string }[] }>(
           `/organizations/${encodeURIComponent(org.id)}/calendar-targets`,
         ),
       ]);
+      if (generation !== dealDetailsGeneration.current || getActiveOrg() !== org.id) return;
       setRequests(rq.items);
       setBookings(bk.items);
-      setCompleteness(comp);
-      const artist = targets.items.find((t) => t.resource_type === "artist");
+      const artists = targets.items.filter((t) => t.resource_type === "artist");
+      const artist = artists[0];
       setArtistId(artist?.resource_id || "");
+      setSummaryArtistName(artists.length > 1 ? artist?.label || "" : "");
+      // Readiness belongs to one profile, not the whole organization. A stale
+      // or differently scoped reply must not become the first target's score.
+      const valid = comp?.applicable === true && typeof comp.score === "number"
+        && Number.isFinite(comp.score) && comp.score >= 0 && comp.score <= 100
+        && Array.isArray(comp.items);
+      const matched = valid && artist && comp.resource_type === "artist"
+        && comp.resource_id === artist.resource_id;
+      const absent = valid && !artist && comp.resource_type === undefined
+        && comp.resource_id === undefined && comp.eligible === false && comp.score < 100
+        && comp.items.some(item => item.id === "catalog_profile" && item.done === false);
+      setCompleteness(matched || absent ? comp : null);
+      setProfileReadiness(matched ? "matched" : absent ? "absent" : "unknown");
       const activeBookings = bk.items.filter((b) => ACTIVE_DEAL_STATUSES.has(b.status));
       const rooms = await Promise.all(
         activeBookings.map((b) =>
           api<PerformerDealRoom>(`/deal-room/${b.id}`).catch(() => null),
         ),
       );
-      setDealRooms(rooms.filter((r): r is PerformerDealRoom => r != null));
+      if (generation === dealDetailsGeneration.current) {
+        setDealRooms(rooms.filter((r): r is PerformerDealRoom => r != null));
+        setMissingDealRoomIds(activeBookings.filter((_, index) => rooms[index] === null).map((b) => b.id));
+      }
       trackClientEvent("cabinet.viewed", { kind: "performer" });
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка");
+      if (generation === dealDetailsGeneration.current) {
+        setCompleteness(null);
+        setProfileReadiness("unknown");
+        setError(err instanceof Error ? err.message : "Ошибка");
+      }
     } finally {
+      if (generation === dealDetailsGeneration.current) setDealDetailsLoading(false);
       setReady(true);
     }
   }, [router]);
@@ -94,6 +126,23 @@ export function usePerformerCabinetData() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function retryMissingDealRooms() {
+    if (!missingDealRoomIds.length || dealDetailsLoading || getActiveOrg() !== orgId) return;
+    const generation = dealDetailsGeneration.current;
+    setDealDetailsLoading(true);
+    try {
+      const rooms = await Promise.all(missingDealRoomIds.map((id) =>
+        api<PerformerDealRoom>(`/deal-room/${id}`).catch(() => null),
+      ));
+      if (generation !== dealDetailsGeneration.current || getActiveOrg() !== orgId) return;
+      const recovered = rooms.filter((room): room is PerformerDealRoom => room != null);
+      setDealRooms((current) => [...current.filter((room) => !recovered.some((next) => next.booking_id === room.booking_id)), ...recovered]);
+      setMissingDealRoomIds(missingDealRoomIds.filter((_, index) => rooms[index] === null));
+    } finally {
+      if (generation === dealDetailsGeneration.current) setDealDetailsLoading(false);
+    }
+  }
 
   const now = Date.now();
 
@@ -182,22 +231,25 @@ export function usePerformerCabinetData() {
   const empty =
     ready &&
     !error &&
+    missingDealRoomIds.length === 0 &&
     newRequests.length === 0 &&
     awaitingResponse.length === 0 &&
     expiringOffers.length === 0 &&
     activeHolds.length === 0 &&
     upcomingPerformances.length === 0 &&
     calendarConflicts.length === 0 &&
+    (profileReadiness === "matched" || profileReadiness === "absent") &&
     !profileIncomplete;
 
   async function sendOffer(item: PerformerRequest, amount?: number) {
+    setOfferError(null);
     if (!item.slot_id) {
-      setError("Нет свободного слота для оффера");
+      setOfferError({ requestId: item.id, message: "Нет свободного слота для оффера" });
       return;
     }
     const honorarium = amount ?? item.honorarium_rub;
     if (!honorarium || honorarium <= 0) {
-      setError("Укажите сумму предложения");
+      setOfferError({ requestId: item.id, message: "Укажите сумму предложения" });
       return;
     }
     setOfferBusy(item.id);
@@ -208,8 +260,8 @@ export function usePerformerCabinetData() {
       });
       trackClientEvent("cabinet.offer_sent", { request_id: item.id });
       window.location.href = `/deals/${res.booking_id}`;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать предложение");
+    } catch {
+      setOfferError({ requestId: item.id, message: "Не удалось создать предложение. Попробуйте ещё раз." });
     } finally {
       setOfferBusy(null);
     }
@@ -230,12 +282,18 @@ export function usePerformerCabinetData() {
     negotiations: dealRooms.filter(d=>d.status==="Negotiation"),
     expiringOffers,
     activeHolds,
+    dealDetailsPartial: missingDealRoomIds.length > 0,
+    dealDetailsLoading,
+    retryMissingDealRooms,
     upcomingPerformances,
     calendarConflicts,
     profileIncomplete,
+    profileReadiness,
+    summaryArtistName,
     profileCompleteness: completeness?.applicable ? completeness : null,
     empty,
     offerBusy,
+    offerError,
     sendOffer,
     reload: load,
   };

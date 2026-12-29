@@ -193,7 +193,8 @@ export default function EventStudioMap({
 
   const budgetText = useMemo(() => {
     if (!budgetHint) return "уточним после предложений";
-    return `${money(budgetHint.minRub).replace(" ₽", "")}–${money(budgetHint.maxRub)}`;
+    if (budgetHint.knownSubtotalRub === null) return "Цена по запросу";
+    return `от ${money(budgetHint.knownSubtotalRub)}`;
   }, [budgetHint]);
 
   const puzzleSlots = useMemo(() => {
@@ -322,7 +323,7 @@ export default function EventStudioMap({
 
             <div id="studio-summary" className={`event-summary${stage === "Проверка" ? " map-card-focus" : ""}`}>
               <div className="studio-composition"><small>В вашем событии</small><strong>{selectedCount} {selectedCount === 1 ? "участник" : selectedCount > 1 && selectedCount < 5 ? "участника" : "участников"}</strong><span>Команду можно дополнить позже</span></div>
-              <div className="studio-budget"><small>Ориентир бюджета</small><strong className={!budgetHint ? "budget-pending" : ""}>{budgetText}</strong><span>Точную стоимость предложат участники</span></div>
+              <div className="studio-budget"><small>Ориентир бюджета</small><strong className={budgetHint?.knownSubtotalRub == null ? "budget-pending" : ""}>{budgetText}</strong><span>{budgetHint && budgetHint.knownSubtotalRub !== null ? `Тарифы «от» за выбранные позиции: ${budgetHint.pricedCount}${budgetHint.unknownCount ? `; по запросу: ${budgetHint.unknownCount}` : ""}. Не итоговая цена: длительность, конкретный зал и доплаты уточняются.` : "Точную стоимость предложат участники"}</span></div>
               <button type="button" disabled={submitting} onClick={onContinue}>{submitting ? "Отправляем…" : "Продолжить"}<Icon name="arrow" /></button>
               {submitError ? <p className="submit-error" role="alert">{submitError}</p> : null}
             </div>

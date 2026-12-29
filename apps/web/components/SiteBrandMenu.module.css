@@ -1,0 +1,91 @@
+.disclosure {
+  position: relative;
+  flex: 0 0 auto;
+  --menu-ink: #1c1915;
+  --menu-paper: #faf6ee;
+  --menu-line: #d5c5ab;
+  --menu-hover: #eee4d4;
+  --menu-accent: #745b32;
+  --logo-scrim: rgba(250, 246, 238, .93);
+}
+.trigger {
+  min-height: 44px;
+  min-width: 44px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 13px;
+  background: transparent;
+  transition: background-color .18s ease;
+}
+.trigger::-webkit-details-marker { display: none; }
+.mark { display: inline-flex; align-items: center; gap: 6px; }
+.chevron { flex-shrink: 0; color: var(--menu-accent); transition: transform .22s ease; }
+.trigger :global(.brand-word), .trigger :global(.brand-tagline) { transition: opacity .18s ease; }
+.disclosure[data-scrolled] .trigger {
+  /* A local translucent scrim only under the wordmark keeps contrast over busy
+     content; the surrounding transparent header and its layout stay unchanged. */
+  background-color: var(--logo-scrim);
+}
+.disclosure[data-scrolled] .trigger :global(.brand-word) { opacity: .78; }
+.disclosure[data-scrolled] .trigger :global(.brand-tagline) { opacity: .88; }
+.disclosure[open] .chevron { transform: rotate(180deg); }
+.trigger:focus-visible { outline: 2px solid var(--menu-accent); outline-offset: 3px; }
+.panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  display: grid;
+  width: min(300px, calc(100vw - 40px));
+  max-height: min(420px, calc(100dvh - 128px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid var(--menu-line);
+  border-radius: 20px;
+  background: var(--menu-paper);
+  box-shadow: 0 18px 46px rgba(29, 24, 18, .17);
+  transform-origin: top left;
+}
+.disclosure:not([open]) .panel { display: none; }
+.disclosure[open] .panel { animation: brand-reveal .22s cubic-bezier(.2,.75,.28,1) both; }
+.panel a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 10px 13px;
+  gap: 14px;
+  border-radius: 12px;
+  color: var(--menu-ink);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-decoration: none;
+}
+.panel a span { color: var(--menu-accent); font-size: 13px; }
+.panel a:hover, .panel a[aria-current="page"] { background: var(--menu-hover); }
+.panel a:focus-visible { outline: 2px solid var(--menu-accent); outline-offset: -3px; }
+@keyframes brand-reveal {
+  from { opacity: 0; transform: translateY(-6px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+:global(html[data-edition="black"]) .disclosure {
+  --menu-ink: #f1f3f0;
+  --menu-paper: #191c1d;
+  --menu-line: #47504b;
+  --menu-hover: #2a3030;
+  --menu-accent: #d6b77e;
+  --logo-scrim: rgba(25, 28, 29, .93);
+}
+:global(html[data-edition="black"]) .disclosure[open] .trigger { background-color: var(--logo-scrim); }
+@layer booker-scene {
+  :global(html[data-edition="black"]) .disclosure:is([open], [data-scrolled]) .trigger :global(.brand-word),
+  :global(html[data-edition="black"]) .disclosure:is([open], [data-scrolled]) .trigger :global(.brand-tagline) { color: #f1f3f0 !important; }
+  /* Legacy cream link overrides are in this layer, and apply to Black Edition too. */
+  :global(html[data-booker-theme="cream"]) .disclosure .panel a { color: var(--menu-ink) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trigger, .chevron, .trigger :global(.brand-word), .trigger :global(.brand-tagline) { transition: none; }
+  .disclosure[open] .panel { animation: none; }
+}

@@ -92,6 +92,29 @@ def requirement_payload(row: EventTeamRequirement) -> dict:
     }
 
 
+def _requirement_fields(raw: dict, code: str, i: int, prior_status: str | None) -> dict:
+    return {
+        "category_code": code,
+        "role_label": str(raw.get("role_label") or ROLE_LABEL.get(code, code)),
+        "qty": max(1, int(raw.get("qty") or 1)),
+        "required": bool(raw.get("required", True)),
+        "status": str(raw.get("status") or prior_status or "open"),
+        "sort_order": int(raw["sort_order"]) if raw.get("sort_order") is not None else i,
+        "notes": str(raw.get("notes") or ""),
+    }
+
+
+def initial_requirement_fields(explicit: list[dict] | None, notes: str) -> list[dict]:
+    """The same defaults as replacement, with no existing rows to match."""
+    source = explicit if explicit is not None else parse_notes(notes)
+    result = []
+    for i, raw in enumerate(source):
+        code = str(raw.get("category_code") or "").strip().lower()
+        if code:
+            result.append(_requirement_fields(raw, code, i, None))
+    return result
+
+
 def replace_requirements(
     db: Session,
     event: Event,
@@ -130,13 +153,8 @@ def replace_requirements(
             row = EventTeamRequirement(event_id=event.id, category_code=code)
             db.add(row)
             created_rows.append(row)
-        row.category_code = code
-        row.role_label = str(raw.get("role_label") or ROLE_LABEL.get(code, code))
-        row.qty = max(1, int(raw.get("qty") or 1))
-        row.required = bool(raw.get("required", True))
-        row.status = str(raw.get("status") or getattr(row, "status", None) or "open")
-        row.sort_order = int(raw["sort_order"]) if raw.get("sort_order") is not None else i
-        row.notes = str(raw.get("notes") or "")
+        for field, value in _requirement_fields(raw, code, i, row.status).items():
+            setattr(row, field, value)
         rows.append(row)
 
     leftover_ids = [row.id for row in unused if row.id]

@@ -6,16 +6,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { EventStudioMapProps } from "./EventStudioMap";
 import type { TalentItem, VenueItem } from "./types";
 import { toVisual, fromVisual, type VisualDraft } from "./v5Adapter";
-import { M04Engine, RING, PIECE_LABEL, FINALE_IMAGE, type Face, type PieceId } from "./m04Engine";
+import { M04Engine, RING, PIECE_LABEL, type Face, type PieceId } from "./m04Engine";
 import { PILOT_CITIES } from "@/lib/copy";
+import { m04InteriorImage } from "./m04InteriorArt";
 import { apiBase } from "@/lib/api";
+import { resolveFinaleArt } from "./m04FinaleArt";
 import "./m04-puzzle.css";
 
-type V = VisualDraft & { hall?: string | null };
+type V = VisualDraft;
 export type M04Submitted = { eventId: string; reused: boolean } | null;
 type Props = EventStudioMapProps & { submitted: M04Submitted; onGoEvent: () => void; onGoHome: () => void };
 
 const ph = (id: string, w = 700) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${w}&q=72`;
+// Shared by the crop and its inset keyline, in a 240 × 184 frame.
+const CHOICE_PATH = "M18 27 H94 C110 27 96 24 96 15 C96 -3 138 -3 138 15 C138 24 124 27 140 27 H196 Q212 27 212 43 V75 C212 90 216 78 225 78 C243 78 243 117 225 117 C216 117 212 105 212 120 V166 Q212 182 196 182 H18 Q2 182 2 166 V92 C2 77 6 89 15 89 C34 89 34 50 15 50 C6 50 2 62 2 47 V43 Q2 27 18 27 Z";
 const FORMATS = [
   { id: "private", title: "Частная вечеринка", note: "Друзья, музыка, свой ритм", img: ph("1470337458703-46ad1756a187") },
   { id: "wedding", title: "Свадьба", note: "Церемония и банкет", img: ph("1519167758481-83f550bb49b3") },
@@ -51,7 +55,7 @@ const isFilled = (v: V, id: PieceId) =>
     : id === "artist" ? v.artists.length > 0 || !!v.artistsDeferred : id === "venue" ? !!v.venue || !!v.venueDeferred
       : id === "rider" ? !!v.rider : v.budget !== null;
 
-type Opt = { key: string; title: string; sub?: string; img?: string; kind?: "defer" | "skeleton" | "error" | "empty"; talent?: TalentItem; venue?: VenueItem; value?: string | number };
+type Opt = { key: string; title: string; sub?: string; img?: string; kind?: "defer" | "skeleton" | "error" | "empty"; talent?: TalentItem; venue?: VenueItem; value?: string | number; illustrative?: boolean };
 
 export default function M04Puzzle(p: Props) {
   const v = useMemo<V>(() => toVisual(p.draft) as V, [p.draft]);
@@ -66,7 +70,7 @@ export default function M04Puzzle(p: Props) {
   const [sec, setSec] = useState<PieceId>(() => RING.find((id) => !isFilled(toVisual(p.draft) as V, id)) ?? "format");
   const [idx, setIdx] = useState<Record<PieceId, number>>({ format: 0, date: 0, guests: 2, artist: 0, venue: 0, rider: 0, budget: 2 });
   const [detail, setDetail] = useState<{ kind: "artist" | "venue"; id: string } | null>(null);
-  const [hallIdx, setHallIdx] = useState(0);
+  const [detailHallId, setDetailHallId] = useState<string | null>(null);
   const [editing, setEditing] = useState<PieceId | null>(null);
   const [time, setTime] = useState(v.time || "19:00"), [city, setCity] = useState(v.city || "Москва");
   const [ownGuests, setOwnGuests] = useState(""), [ownBudget, setOwnBudget] = useState("");
@@ -91,24 +95,27 @@ export default function M04Puzzle(p: Props) {
     const k = known.venues[id];
     return k ? ({ id, name: k.name, city: "", honorariumFrom: null, halls: k.halls } as VenueItem) : undefined;
   }, [p.venues, known.venues]);
+  const selectedHall = venueById(v.venue)?.halls?.find((h) => h.id === v.hallId)
+    ?? (v.venue ? known.venues[v.venue]?.halls.find((h) => h.id === v.hallId) : undefined);
+  const hallNeedsChoice = !!(v.venue && (v.hall || v.hallId) && !selectedHall);
   const faceFor = useCallback((id: PieceId, x: V): Face => {
     switch (id) {
-      case "format": { const fm = FORMATS.find((q) => q.id === x.format) ?? FORMATS[5]; return { kind: "photo", img: fm.img, value: fm.title }; }
-      case "date": { const d = x.dateISO ? new Date(`${x.dateISO}T12:00:00Z`) : null; return { kind: "text", text: d ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : "—", sub: `${x.time ?? ""} · ${x.city ?? ""}` }; }
-      case "guests": return { kind: "text", text: String(x.guests ?? "—"), sub: "гостей" };
+      case "format": { const fm = FORMATS.find((q) => q.id === x.format) ?? FORMATS[5]; return { kind: "photo", img: m04InteriorImage("format", fm.id) ?? fm.img, value: fm.title }; }
+      case "date": { const d = x.dateISO ? new Date(`${x.dateISO}T12:00:00Z`) : null; return { kind: "text", text: d ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : "—", sub: `${x.time ?? ""} · ${x.city ?? ""}`, img: m04InteriorImage("date", "date") }; }
+      case "guests": return { kind: "text", text: String(x.guests ?? "—"), sub: "гостей", img: m04InteriorImage("guests", String(x.guests ?? "")) };
       case "artist": {
         if (x.artistsDeferred || !x.artists.length) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const ts = x.artists.map((a) => talentById(a)), names = ts.map((t, i) => t?.name ?? known.artists[x.artists[i]] ?? `Артист ${i + 1}`);
-        if (ts.length > 1) return { kind: "collage", imgs: ts.map((t) => t?.mediaUrl || FORMATS[4].img), value: names.join(" + ") };
-        return ts[0]?.mediaUrl ? { kind: "photo", img: ts[0].mediaUrl, value: names[0] } : { kind: "text", text: names[0].split(" ")[0], sub: ts[0]?.roleLabel ?? "артист" };
+        if (ts.length > 1) return { kind: "collage", imgs: ts.map((t, i) => m04InteriorImage("artist", x.artists[i], t?.mediaUrl) ?? FORMATS[4].img), value: names.join(" + "), illustrative: ts.some((t) => !t?.mediaUrl?.trim()) };
+        return ts[0]?.mediaUrl?.trim() ? { kind: "photo", img: m04InteriorImage("artist", x.artists[0], ts[0].mediaUrl)!, value: names[0] } : { kind: "text", text: names[0].split(" ")[0], sub: ts[0]?.roleLabel ?? "артист", img: m04InteriorImage("artist", x.artists[0]), illustrative: true };
       }
       case "venue": {
         if (x.venueDeferred || !x.venue) return { kind: "text", text: "Позже", sub: "подберём варианты" };
         const vn = venueById(x.venue), name = vn?.name ?? "Площадка", val = x.hall ? `${name} · ${x.hall}` : name;
-        return vn?.mediaUrl ? { kind: "photo", img: vn.mediaUrl, value: val } : { kind: "text", text: name.length > 12 ? name.slice(0, 11) + "…" : name, sub: x.hall ?? "площадка" };
+        return vn?.mediaUrl?.trim() ? { kind: "photo", img: m04InteriorImage("venue", x.venue, vn.mediaUrl)!, value: val } : { kind: "text", text: name, sub: x.hall ?? "площадка", img: m04InteriorImage("venue", x.venue), illustrative: true };
       }
-      case "rider": { const n = x.rider?.requirements?.length ?? 0; return { kind: "text", text: n ? String(n) : "Без", sub: n ? "требований" : "особых требований" }; }
-      case "budget": return { kind: "text", text: x.budget ? (x.budget % 1000 === 0 ? `${x.budget / 1000} тыс` : new Intl.NumberFormat("ru-RU").format(x.budget)) : "—", sub: "₽ · лимит" };
+      case "rider": { const n = x.rider?.requirements?.length ?? 0; const art = x.rider?.requirements?.find((r) => RIDER.includes(r)) ?? RIDER[0]; return { kind: "text", text: n ? String(n) : "Без", sub: n ? "требований" : "особых требований", img: m04InteriorImage("rider", art) }; }
+      case "budget": return { kind: "text", text: x.budget ? (x.budget % 1000 === 0 ? `${x.budget / 1000} тыс` : new Intl.NumberFormat("ru-RU").format(x.budget)) : "—", sub: "₽ · лимит", img: m04InteriorImage("budget", String(x.budget ?? "")) };
     }
   }, [talentById, venueById, known.artists]);
 
@@ -133,11 +140,10 @@ export default function M04Puzzle(p: Props) {
   // honest warnings: hall too small, date changed after suppliers were chosen
   useEffect(() => {
     const e = eng.current; if (!e) return;
-    const vn = venueById(v.venue), hall = vn?.halls?.find((h) => h.name === v.hall);
-    const small = hall?.capacity && v.guests && v.guests > hall.capacity ? `зал на ${hall.capacity} — гостей ${v.guests}` : null;
+    const small = hallNeedsChoice ? "выберите зал заново" : selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity ? `зал на ${selectedHall.capacity} — гостей ${v.guests}` : null;
     e.setWarn("venue", small ?? (dateStale && v.venue ? "проверить на новую дату" : null));
     e.setWarn("artist", dateStale && v.artists.length ? "проверить на новую дату" : null);
-  }, [v, venueById, dateStale]);
+  }, [v, selectedHall, hallNeedsChoice, dateStale]);
   useEffect(() => { if (eng.current) eng.current.onPiece = (id) => void editPiece(id); });
 
   // artists kept in an old draft or a stale ?artist= link may no longer be public (removed or hidden profiles): drop them quietly
@@ -170,7 +176,7 @@ export default function M04Puzzle(p: Props) {
     checkedVenues.current.add(id);
     void fetch(`${apiBase()}/venues/${encodeURIComponent(id)}`, { cache: "no-store" }).then(async (r) => {
       if (r.status === 404) {
-        if (vRef.current.venue === id) { update({ venue: null, hall: null } as Partial<V>); announce("Площадка из черновика больше недоступна — выберите другую"); }
+        if (vRef.current.venue === id) { update({ venue: null, hall: null, hallId: null } as Partial<V>); announce("Площадка из черновика больше недоступна — выберите другую"); }
         return;
       }
       if (!r.ok) return;
@@ -179,9 +185,12 @@ export default function M04Puzzle(p: Props) {
         .filter((h) => h.id && h.name).map((h) => ({ id: h.id!, name: h.name!, capacity: h.capacity ?? null }));
       setKnown((k) => ({ ...k, venues: { ...k.venues, [id]: { name: data?.name ?? "Площадка", halls } } }));
       if (vRef.current.venue !== id) return;
-      const wanted = pendingHall.current ? halls.find((h) => h.id === pendingHall.current) : halls.length === 1 ? halls[0] : undefined;
+      const current = vRef.current;
+      const wanted = pendingHall.current ? halls.find((h) => h.id === pendingHall.current)
+        : current.hallId ? halls.find((h) => h.id === current.hallId)
+        : !current.hall && halls.length === 1 ? halls[0] : undefined;
       pendingHall.current = null;
-      if (wanted && vRef.current.hall !== wanted.name) update({ hall: wanted.name } as Partial<V>);
+      if (wanted && (current.hallId !== wanted.id || current.hall !== wanted.name)) update({ hall: wanted.name, hallId: wanted.id });
     }).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.venue]);
@@ -213,7 +222,7 @@ export default function M04Puzzle(p: Props) {
     const presetVenue = url.searchParams.get("venue"), presetHall = url.searchParams.get("hall");
     if (preset && !x.artists.includes(preset)) Object.assign(patch, { artists: [preset, ...x.artists].slice(0, 3), artistsDeferred: false });
     if (presetVenue && !["need", "own", "unknown"].includes(presetVenue)) {
-      if (presetVenue !== x.venue) Object.assign(patch, { venue: presetVenue, venueDeferred: false, hall: null });
+      if (presetVenue !== x.venue || presetHall) Object.assign(patch, { venue: presetVenue, venueDeferred: false, hall: null, hallId: null });
       pendingHall.current = presetHall;
     }
     if (preset || presetVenue || presetHall || url.searchParams.has("roof")) {
@@ -234,17 +243,17 @@ export default function M04Puzzle(p: Props) {
   /* ---------- carousel options ---------- */
   const opts: Opt[] = useMemo(() => {
     switch (sec) {
-      case "format": return FORMATS.map((f) => ({ key: f.id, title: f.title, sub: f.note, img: f.img }));
+      case "format": return FORMATS.map((f) => ({ key: f.id, title: f.title, sub: f.note, img: m04InteriorImage("format", f.id) }));
       case "date": return []; // native date picker in the controls row
-      case "guests": return GUESTS.map((n) => ({ key: String(n), title: n >= 300 ? "300+" : String(n), sub: "гостей", value: n }));
-      case "budget": return BUDGETS.map((n) => ({ key: String(n), title: short(n), sub: "лимит · не цена", value: n }));
-      case "rider": return RIDER.map((r) => ({ key: r, title: r, sub: riderSel.includes(r) ? "выбрано" : "нажмите, чтобы отметить" }));
+      case "guests": return GUESTS.map((n) => ({ key: String(n), title: n >= 300 ? "300+" : String(n), sub: "гостей", value: n, img: m04InteriorImage("guests", String(n)) }));
+      case "budget": return BUDGETS.map((n) => ({ key: String(n), title: short(n), sub: "лимит · не цена", value: n, img: m04InteriorImage("budget", String(n)) }));
+      case "rider": return RIDER.map((r) => ({ key: r, title: r, sub: riderSel.includes(r) ? "выбрано" : "нажмите, чтобы отметить", img: m04InteriorImage("rider", r) }));
       case "artist": case "venue": {
         if (p.loadingTalents) return [0, 1, 2, 3].map((i) => ({ key: `sk${i}`, title: "", kind: "skeleton" as const }));
         if (p.talentsError) return [{ key: "err", title: "Каталог временно недоступен", sub: "черновик сохранён", kind: "error" as const }];
         const list: Opt[] = sec === "artist"
-          ? p.talents.map((t) => ({ key: t.id, title: t.name, sub: t.roleLabel, img: t.mediaUrl, talent: t }))
-          : p.venues.map((x) => ({ key: x.id, title: x.name, sub: x.metro || x.district || x.city, img: x.mediaUrl, venue: x }));
+          ? p.talents.map((t) => ({ key: t.id, title: t.name, sub: t.roleLabel, img: m04InteriorImage("artist", t.id, t.mediaUrl), talent: t, illustrative: !t.mediaUrl?.trim() }))
+          : p.venues.map((x) => ({ key: x.id, title: x.name, sub: x.metro || x.district || x.city, img: m04InteriorImage("venue", x.id, x.mediaUrl), venue: x, illustrative: !x.mediaUrl?.trim() }));
         if (!list.length) {
           list.push(
             sec === "artist"
@@ -339,8 +348,8 @@ export default function M04Puzzle(p: Props) {
         if (o.kind === "defer") return commit("artist", { artists: [], artistsDeferred: true }, from);
         setDetail({ kind: "artist", id: o.key }); window.history.pushState({ m4detail: 1 }, "", window.location.hash); return;
       case "venue":
-        if (o.kind === "defer") return commit("venue", { venue: null, venueDeferred: true, hall: null }, from);
-        setHallIdx(0); setDetail({ kind: "venue", id: o.key }); window.history.pushState({ m4detail: 1 }, "", window.location.hash); return;
+        if (o.kind === "defer") return commit("venue", { venue: null, venueDeferred: true, hall: null, hallId: null }, from);
+        setDetailHallId(vRef.current.venue === o.key ? vRef.current.hallId ?? null : o.venue?.halls?.[0]?.id ?? null); setDetail({ kind: "venue", id: o.key }); window.history.pushState({ m4detail: 1 }, "", window.location.hash); return;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sec, commit, time, city, p.onReloadCatalog, toggleRider]);
@@ -351,9 +360,9 @@ export default function M04Puzzle(p: Props) {
     const from = detailPhoto.current?.getBoundingClientRect() ?? null, x = vRef.current;
     setDetail(null); window.history.back();
     if (detail.kind === "venue") {
-      const vn = venueById(detail.id), hall = vn?.halls?.[hallIdx]?.name ?? null;
+      const hall = venueById(detail.id)?.halls?.find((h) => h.id === detailHallId);
       setDateStale(false);
-      return commit("venue", { venue: detail.id, venueDeferred: false, hall }, from);
+      return commit("venue", { venue: detail.id, venueDeferred: false, hall: hall?.name ?? null, hallId: hall?.id ?? null }, from);
     }
     const inList = x.artists.includes(detail.id);
     if (inList) { // remove from the line-up
@@ -370,7 +379,7 @@ export default function M04Puzzle(p: Props) {
     }
     setDateStale(false);
     return commit("artist", { artists: [detail.id], artistsDeferred: false }, from);
-  }, [detail, hallIdx, venueById, commit, update, faceFor]);
+  }, [detail, detailHallId, venueById, commit, update, faceFor]);
 
   const editPiece = useCallback(async (id: PieceId) => {
     if (editing && editing !== id) await eng.current?.lift(editing, false);
@@ -381,7 +390,7 @@ export default function M04Puzzle(p: Props) {
     if (!editing) return;
     const id = editing, center = opts[cur] ? rectOf(opts[cur].key) : null;
     const patch: Partial<V> = id === "format" ? { format: null } : id === "date" ? { dateISO: null, date: null } : id === "guests" ? { guests: null }
-      : id === "artist" ? { artists: [], artistsDeferred: false } : id === "venue" ? { venue: null, venueDeferred: false, hall: null } : id === "rider" ? { rider: null } : { budget: null };
+      : id === "artist" ? { artists: [], artistsDeferred: false } : id === "venue" ? { venue: null, venueDeferred: false, hall: null, hallId: null } : id === "rider" ? { rider: null } : { budget: null };
     busy.current.add(id); setEditing(null); update(patch);
     await eng.current?.flyOut(id, center); busy.current.delete(id);
     announce(`${PIECE_LABEL[id]}: убрано`);
@@ -411,16 +420,27 @@ export default function M04Puzzle(p: Props) {
   useEffect(() => {
     if (!p.submitted || fin !== "none") return;
     let alive = true;
+    const format = vRef.current.format;
     (async () => {
       setFin("run");
       const e = eng.current;
-      if (e) await e.assemble();
+      const art = resolveFinaleArt(format).then((src) => {
+        if (alive) for (const layer of [finMuted.current, finVivid.current]) {
+          if (layer) layer.style.backgroundImage = `url("${src}")`;
+        }
+        return src;
+      });
+      if (e) await e.assemble(art);
+      else await art;
+      if (!alive) return;
       const box = e?.screenRectOfBoard(), c = e?.centerScreen(), F = finRef.current;
       if (F && box && c) {
         for (const L of [finMuted.current, finVivid.current]) if (L) Object.assign(L.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
         const W = window.innerWidth, H = window.innerHeight, at = (r: number) => `circle(${r}px at ${c.x}px ${c.y}px)`;
         F.style.clipPath = at(c.r); F.style.opacity = "1";
         if (finGlow.current) Object.assign(finGlow.current.style, { left: `${c.x}px`, top: `${c.y}px`, width: `${c.r * 2.4}px`, height: `${c.r * 2.4}px` });
+        const sc = Math.max(W / box.w, H / box.h) * 1.04, tx = W / 2 - (box.x + box.w / 2), ty = H / 2 - (box.y + box.h / 2);
+        const grow = [{ transform: "translate(0px,0px) scale(1)" }, { transform: `translate(${tx}px,${ty}px) scale(${sc})` }];
         if (!reduced()) {
           await Promise.all([
             finVivid.current!.animate([{ clipPath: `circle(0px at ${c.x - box.x}px ${c.y - box.y}px)` }, { clipPath: `circle(${c.r * 1.25}px at ${c.x - box.x}px ${c.y - box.y}px)` }], { duration: 1300, easing: "cubic-bezier(.25,.6,.2,1)", fill: "forwards" }).finished,
@@ -428,14 +448,16 @@ export default function M04Puzzle(p: Props) {
           ]);
           finVivid.current!.getAnimations().forEach((a) => a.cancel()); finVivid.current!.style.clipPath = "none";
           const Rc = Math.max(...[[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => Math.hypot(x - c.x, y - c.y))) + 4;
-          const sc = Math.max(W / box.w, H / box.h) * 1.04, tx = W / 2 - (box.x + box.w / 2), ty = H / 2 - (box.y + box.h / 2);
-          const grow = [{ transform: "translate(0px,0px) scale(1)" }, { transform: `translate(${tx}px,${ty}px) scale(${sc})` }];
           await Promise.all([
             F.animate([{ clipPath: at(c.r) }, { clipPath: at(Rc) }], { duration: 1150, easing: "cubic-bezier(.65,0,.25,1)", fill: "forwards" }).finished,
             finMuted.current!.animate(grow, { duration: 1150, easing: "cubic-bezier(.65,0,.25,1)", fill: "forwards" }).finished,
             finVivid.current!.animate(grow, { duration: 1150, easing: "cubic-bezier(.65,0,.25,1)", fill: "forwards" }).finished,
           ]);
-        } else { finVivid.current!.style.clipPath = "none"; F.style.clipPath = "none"; }
+        } else {
+          finVivid.current!.style.clipPath = "none"; F.style.clipPath = "none";
+          finMuted.current!.style.transform = grow[1].transform;
+          finVivid.current!.style.transform = grow[1].transform;
+        }
       }
       if (!alive) return;
       setFin("title"); announce(p.submitted?.reused ? "Заявка уже отправлена" : "Заявка отправлена");
@@ -451,11 +473,19 @@ export default function M04Puzzle(p: Props) {
   const coreTitle = FORMATS.find((f) => f.id === v.format)?.title ?? "Новое событие";
   const summary = [v.artists.length ? v.artists.map((a) => talentById(a)?.name ?? known.artists[a] ?? "артист").join(" + ") : v.artistsDeferred ? "артиста подберём" : null,
     v.venue ? `${venueById(v.venue)?.name ?? "площадка"}${v.hall ? ` · ${v.hall}` : ""}` : v.venueDeferred ? "площадку подберём" : null].filter(Boolean).join(" · ");
-  const warnText = (() => { const vn = venueById(v.venue), hall = vn?.halls?.find((h) => h.name === v.hall); if (hall?.capacity && v.guests && v.guests > hall.capacity) return `зал на ${hall.capacity} — гостей ${v.guests}`; return dateStale && (v.artists.length || v.venue) ? "дата изменилась — проверим артиста и зал" : null; })();
+  const compactSummary = [v.artists.length ? `${v.artists.length} ${v.artists.length === 1 ? "артист" : "артиста"}` : v.artistsDeferred ? "артист позже" : null,
+    v.venue ? (v.hall ? "зал" : "площадка") : v.venueDeferred ? "площадка позже" : null].filter(Boolean).join(" · ");
+  const warnText = (() => { if (hallNeedsChoice) return "выберите зал заново"; if (selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity) return `зал на ${selectedHall.capacity} — гостей ${v.guests}`; return dateStale && (v.artists.length || v.venue) ? "дата изменилась — проверим артиста и зал" : null; })();
   const coreMode = p.submitting ? "sending" : allFilled && !editing ? "ready" : "build";
+  const compactWarnText = hallNeedsChoice ? "Выберите зал" : selectedHall?.capacity && v.guests && v.guests > selectedHall.capacity
+    ? (coreMode === "ready" ? "Мало мест" : `${v.guests}/${selectedHall.capacity} мест`) : dateStale ? "Проверьте дату" : warnText;
+  const coreWarning = warnText && <span className="m4-core-warn"><span className="m4-sr">проверьте: {warnText}</span><span className="m4-core-s-compact" aria-hidden="true">{compactWarnText}</span></span>;
   const carouselHidden = (allFilled && !editing) || fin !== "none";
   const dTalent = detail?.kind === "artist" ? talentById(detail.id) : undefined, dVenue = detail?.kind === "venue" ? venueById(detail.id) : undefined;
-  const ringC = 2 * Math.PI * 41;
+  const detailHall = dVenue?.halls?.find((h) => h.id === detailHallId);
+  // Keep the stroke within the SVG core even at the inward tabs and at peak bob.
+  const ringRadius = 35;
+  const ringC = 2 * Math.PI * ringRadius;
 
   return (
     <div id="m4" className={`m4-root${fin !== "none" ? " is-finale" : ""}${coreMode === "ready" || coreMode === "sending" || fin !== "none" ? " is-ready" : ""}`}>
@@ -469,11 +499,11 @@ export default function M04Puzzle(p: Props) {
         <div className="m4-puzzle">
           <svg ref={svgRef} className="m4-svg" aria-label="Пазл события: семь частей вокруг центра" role="group" />
           <div className={`m4-core is-${coreMode}`}>
-            <svg className="m4-core-ring" viewBox="0 0 100 100" aria-hidden><circle cx="50" cy="50" r="41" className="m4-ring-bg" /><circle cx="50" cy="50" r="41" className="m4-ring-fg" style={{ strokeDasharray: coreMode === "sending" ? `${ringC * 0.18} ${ringC}` : `${(ringC * filledCount) / 7} ${ringC}` }} /></svg>
+            <svg className="m4-core-ring" viewBox="0 0 100 100" aria-hidden><circle cx="50" cy="50" r={ringRadius} className="m4-ring-bg" /><circle cx="50" cy="50" r={ringRadius} className="m4-ring-fg" style={{ strokeDasharray: coreMode === "sending" ? `${ringC * 0.18} ${ringC}` : `${(ringC * filledCount) / 7} ${ringC}` }} /></svg>
             <span className="m4-k">Моё событие</span>
             <b className="m4-core-t">{coreTitle}</b>
-            {coreMode === "build" && <>{warnText ? <span className="m4-core-warn">проверьте: {warnText}</span> : <span className="m4-core-s">{summary || "выберите в карусели"}</span>}<span className="m4-core-n">{filledCount} из 7</span></>}
-            {coreMode === "ready" && <><button type="button" className="m4-send" onClick={p.onContinue}>{p.submitError ? "Повторить" : <>Отправить<span className="m4-send-x">запрос</span></>}</button>{warnText ? <span className="m4-core-warn">проверьте: {warnText}</span> : <span className="m4-core-n">7 из 7 собрано</span>}</>}
+            {coreMode === "build" && <>{coreWarning ?? <span className="m4-core-s"><span className="m4-sr">{summary || "выберите в карусели"}</span><span className="m4-core-s-compact" aria-hidden="true">{compactSummary || "выберите в карусели"}</span></span>}<span className="m4-core-n">{filledCount} из 7</span></>}
+            {coreMode === "ready" && <><button type="button" className="m4-send" onClick={p.onContinue}>{p.submitError ? "Повторить" : <>Отправить<span className="m4-send-x">запрос</span></>}</button>{coreWarning ?? <span className="m4-core-n">7 из 7 собрано</span>}</>}
             {coreMode === "sending" && <><span className="m4-core-s">Отправляем…</span><span className="m4-core-n">ждём ответ сервера</span></>}
           </div>
         </div>
@@ -500,6 +530,14 @@ export default function M04Puzzle(p: Props) {
             {(sec === "artist" || sec === "venue") && <span className="m4-fine">{sec === "artist" ? "до 3 артистов · выбор — ещё не бронь" : "площадка и конкретный зал · вместимость из каталога"}</span>}
             {editing === sec && <button type="button" className="m4-chip m4-clear" onClick={() => void clearPiece()}>Убрать из события</button>}
           </div>
+          <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
+            <defs>
+              <path id="m4-choice-shape" d={CHOICE_PATH} />
+              <clipPath id="m4-choice-clip" clipPathUnits="objectBoundingBox">
+                <use href="#m4-choice-shape" transform="scale(.004166667 .005434783)" />
+              </clipPath>
+            </defs>
+          </svg>
           <div className="m4-car" role="listbox" aria-label={PIECE_LABEL[sec]} tabIndex={0} onKeyDown={onKey} onPointerDown={onDown} onPointerUp={onUp} onWheel={onWheel}>
             {opts.map((o, i) => {
               const d = i - cur, a = Math.abs(d);
@@ -510,10 +548,14 @@ export default function M04Puzzle(p: Props) {
               const style = { "--d": d, "--a": a } as CSSProperties;
               return (
                 <button key={o.key} ref={(n) => { if (n) cardRefs.current.set(o.key, n); else cardRefs.current.delete(o.key); }} type="button" role="option" aria-selected={sel}
-                  className={`m4-card${o.img ? " has-img" : ""}${o.kind ? ` is-${o.kind}` : ""}${a === 0 ? " is-center" : ""}${a === 3 ? " is-far" : ""}`} style={style} tabIndex={a === 0 ? 0 : -1}
+                  className={`m4-card${o.img && !o.kind ? " has-img" : ""}${o.kind ? ` is-${o.kind}` : ""}${a === 0 ? " is-center" : ""}${a === 3 ? " is-far" : ""}`} style={style} tabIndex={a === 0 ? 0 : -1}
                   onClick={() => { if (a !== 0) setCur(i); void activate(o); }}
                   onMouseEnter={() => a === 0 && eng.current?.hint(sec, !isFilled(v, sec))} onMouseLeave={() => eng.current?.hint(sec, false)}>
+                  <svg className="m4-edge" aria-hidden="true" viewBox="0 0 240 184" preserveAspectRatio="none">
+                    <use href="#m4-choice-shape" />
+                  </svg>
                   {o.img ? <span className="m4-card-img" style={{ backgroundImage: `url("${o.img}")` }} /> : null}
+                  {o.illustrative && <span className="m4-illustrative">Иллюстрация</span>}
                   <span className="m4-card-k">{o.kind === "defer" ? PIECE_LABEL[sec] : sec === "date" ? o.sub : PIECE_LABEL[sec]}</span>
                   {o.kind === "defer" && <span className="m4-card-star" aria-hidden>✦</span>}
                   <span className="m4-card-t">{o.title}</span>
@@ -550,12 +592,12 @@ export default function M04Puzzle(p: Props) {
                 {dVenue?.address && <li><b>Адрес</b>{dVenue.address}</li>}
                 {dVenue?.availabilityLabel && <li><b>Календарь</b>{dVenue.availabilityLabel}</li>}
               </ul>
-              {dVenue && (dVenue.halls?.length ? <div className="m4-halls"><span className="m4-k">Выберите зал</span><div>{dVenue.halls.map((h, i) => <button key={h.id} type="button" className={`m4-chip${i === hallIdx ? " is-on" : ""}`} aria-pressed={i === hallIdx} onClick={() => setHallIdx(i)}>{h.name}{h.capacity ? ` · ${h.capacity}` : ""}</button>)}</div>
-                {(() => { const h = dVenue.halls![hallIdx]; return h?.capacity && v.guests && v.guests > h.capacity ? <p className="m4-warn-t">Мало мест: {h.capacity} &lt; {v.guests} гостей</p> : null; })()}</div> : <p className="m4-fine">Залы площадка уточнит в ответе на запрос</p>)}
+              {dVenue && (dVenue.halls?.length ? <div className="m4-halls"><span className="m4-k">Выберите зал</span><div>{dVenue.halls.map((h) => <button key={h.id} type="button" className={`m4-chip${h.id === detailHallId ? " is-on" : ""}`} aria-pressed={h.id === detailHallId} onClick={() => setDetailHallId(h.id)}>{h.name}{h.capacity ? ` · ${h.capacity}` : ""}</button>)}</div>
+                {(() => { const h = detailHall; return h?.capacity && v.guests && v.guests > h.capacity ? <p className="m4-warn-t">Мало мест: {h.capacity} &lt; {v.guests} гостей</p> : null; })()}</div> : <p className="m4-fine">Залы площадка уточнит в ответе на запрос</p>)}
               <p className="m4-fine">Выбор — ещё не бронь. Цену и доступность подтвердит сервер.</p>
               <div className="m4-detail-act">
                 <button type="button" className="m4-btn" onClick={() => void chooseDetail()}>
-                  {dVenue ? (dVenue.halls?.[hallIdx] ? `Выбрать зал «${dVenue.halls[hallIdx].name}»` : "Выбрать площадку")
+                  {dVenue ? (detailHall ? `Выбрать зал «${detailHall.name}»` : "Выбрать площадку")
                     : v.artists.includes(dTalent!.id) ? "Убрать из состава" : v.artists.length && !v.artistsDeferred ? (v.artists.length >= 3 ? "Состав полный · 3 из 3" : `Добавить в состав · ${v.artists.length + 1} из 3`) : "Выбрать артиста"}
                 </button>
                 <a className="m4-link" href={dTalent ? `/artists/${dTalent.id}` : `/venues/${dVenue!.id}`}>Страница {dTalent ? "артиста" : "площадки"}</a>
@@ -567,8 +609,8 @@ export default function M04Puzzle(p: Props) {
       )}
 
       <div ref={finRef} className="m4-fin" aria-hidden={fin === "none"}>
-        <div ref={finMuted} className="m4-fin-img is-muted" style={{ backgroundImage: `url("${FINALE_IMAGE}")` }} />
-        <div ref={finVivid} className="m4-fin-img" style={{ backgroundImage: `url("${FINALE_IMAGE}")` }} />
+        <div ref={finMuted} className="m4-fin-img is-muted" />
+        <div ref={finVivid} className="m4-fin-img" />
         <div ref={finGlow} className="m4-fin-glow" />
       </div>
       {(fin === "title" || fin === "buttons") && (

@@ -4,7 +4,8 @@ import { AddToAssembly } from "./AddToAssembly";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { apiBase, api, getToken } from "@/lib/api";
+import { api, getToken } from "@/lib/api";
+import { readPublicProfile, publicProfileReadFailure } from "@/lib/publicProfileRead";
 import { CHIP, categoryLabel } from "@/lib/copy";
 import { formatWhen, money, moscowDate } from "@/lib/format";
 import { loginHref } from "@/lib/next";
@@ -14,6 +15,7 @@ import { SlotList } from "@/components/SlotList";
 import { ProfileMedia } from "@/components/ProfileMedia";
 import { OrgReviewsBlock } from "@/components/profile/OrgReviewsBlock";
 import { HandoffArrival } from "@/components/scene/HandoffArrival";
+import { artistProfileTitle } from "@/lib/publicProfileTitle";
 
 type Slot = { id: string; starts_at: string; ends_at: string; status: string };
 type Artist = {
@@ -57,6 +59,8 @@ export function ArtistProfileClient() {
   const router = useRouter();
   const [data, setData] = useState<Artist | null>(null);
   const [error, setError] = useState("");
+  const [retryable, setRetryable] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [slotId, setSlotId] = useState("");
   const [busy, setBusy] = useState(false);
   const [wantedDay, setWantedDay] = useState<string | null>(null);
@@ -68,6 +72,11 @@ export function ArtistProfileClient() {
   const [catalogHref, setCatalogHref] = useState("/search");
 
   useEffect(() => {
+    const controller = new AbortController();
+    setData(null);
+    setError("");
+    setRetryable(false);
+    setSlotId("");
     const q = new URLSearchParams(window.location.search);
     const backQuery = new URLSearchParams(q);
     backQuery.delete("slot");
@@ -79,9 +88,9 @@ export function ArtistProfileClient() {
     setWantedDay(day);
     if (fromEvent) setEventId(fromEvent);
     if (fromReq) setRequirementId(fromReq);
-    fetch(`${apiBase()}/artists/${params.id}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Не найден"))))
-      .then((json: Artist) => {
+    readPublicProfile<Artist>(`/artists/${params.id}`, controller.signal)
+      .then((json) => {
+        if (controller.signal.aborted) return;
         setData(json);
         const day = q.get("date");
         const live = json.slots.filter(
@@ -94,8 +103,14 @@ export function ArtistProfileClient() {
         const open = fromUrl || fromDay || live.find((s) => s.status === "open");
         if (open) setSlotId(open.id);
       })
-      .catch((err: Error) => setError(err.message));
-  }, [params.id]);
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        const failure = publicProfileReadFailure(err, "Не найден");
+        setError(failure.message);
+        setRetryable(failure.retryable);
+      });
+    return () => controller.abort();
+  }, [params.id, loadAttempt]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -139,8 +154,8 @@ export function ArtistProfileClient() {
   }, [eventId]);
 
   useEffect(() => {
-    if (data?.name) document.title = `${data.name} · Букер`;
-  }, [data]);
+    if (data?.name) document.title = artistProfileTitle(data.name);
+  }, [data?.name]);
 
   async function request() {
     if (!getToken()) {
@@ -182,7 +197,11 @@ export function ArtistProfileClient() {
       <main className="public-profile-reference">
         <h1>Профиль</h1>
         {!error ? <div className="public-profile-layout" aria-hidden="true"><div className="profile-media bk-cover-skeleton" /><div className="bk-cover-skeleton is-text" /></div> : null}
-        <p>{error || ""}</p>
+        {error ? <p role="alert">{error}</p> : <p role="status" aria-label="Загрузка профиля">Загрузка…</p>}
+        {error && retryable ? <button type="button" className="btn secondary" onClick={() => {
+          setError("");
+          setLoadAttempt(value => value + 1);
+        }}>Повторить загрузку профиля</button> : null}
         {!error ? (
           <div className="grid">
             <div className="skeleton" />
@@ -226,15 +245,15 @@ export function ArtistProfileClient() {
               {!data.verified ? <span className="chip wait">{CHIP.pending}</span> : null}
             </div>
             <div className="public-profile-actions">
-              <a className="btn profile-primary-action" href="#profile-booking">Добавить в событие <span aria-hidden="true">→</span></a>
+              <a className="btn profile-primary-action" href="#profile-booking">Перейти к заявке <span aria-hidden="true">→</span></a>
               <div className="profile-secondary-actions"><AddToAssembly id={data.id} kind="artist" /><FavoriteToggle targetType="artist" targetId={data.id} /><Link className="btn secondary" href={`/artists/${data.id}/share`}>Поделиться <span aria-hidden="true">↗</span></Link></div>
             </div>
           </header>
 
           <dl className="profile-facts-strip">
-            <div><dt>Завершённых сделок</dt><dd>{data.facts.deals ?? 0}</dd></div>
+            <div><dt>Сделок организации на платформе</dt><dd>{typeof data.facts.deals === "number" && Number.isInteger(data.facts.deals) && data.facts.deals >= 0 ? data.facts.deals : "Нет данных"}</dd></div>
             <div><dt>Отзывов</dt><dd>{data.facts.reviews ?? 0}</dd></div>
-            <div className="profile-fact-response"><dt>Обычно отвечает</dt><dd>{data.facts.response || "Пока нет данных"}</dd></div>
+            <div className="profile-fact-response"><dt>Ориентир ответа</dt><dd>{data.facts.response || "Пока нет данных"}</dd></div>
           </dl>
 
           <section className="public-profile-section">

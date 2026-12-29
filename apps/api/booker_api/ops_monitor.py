@@ -13,6 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
@@ -186,6 +187,73 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _hex_digest(value: object, lengths: tuple[int, ...] = (64,)) -> bool:
+    return (
+        isinstance(value, str) and len(value) in lengths
+        and all(char in "0123456789abcdef" for char in value)
+    )
+
+
+def _pg_restore_evidence_matches(backup: dict, restore: dict) -> bool:
+    """Check the L03 operational envelope, never a generic SQLite v2 OK marker."""
+    if (
+        backup.get("version") != 2 or restore.get("version") != 2
+        or backup.get("db_engine") != "postgresql" or restore.get("db_engine") != "postgresql"
+        or backup.get("source_environment") not in ("test", "staging")
+        or restore.get("source_environment", backup.get("source_environment"))
+        != backup.get("source_environment")
+        or backup.get("encryption") != "sealed-aes-256-gcm-v1"
+        or not _hex_digest(backup.get("encryption_key_id"), (16,))
+        or not str(backup.get("archive", "")).endswith(".bke")
+    ):
+        return False
+    archive_id = backup.get("archive_id")
+    try:
+        if not isinstance(archive_id, str):
+            return False
+        UUID(archive_id)
+    except ValueError:
+        return False
+    for field in ("manifest_sha256", "postgresql_verification_sha256"):
+        if not _hex_digest(backup.get(field)) or restore.get(field) != backup.get(field):
+            return False
+    revision = backup.get("schema_revision")
+    if (
+        not isinstance(revision, str) or not revision
+        or restore.get("schema_revision") != revision
+        or any(not part or part != part.strip() or part.lower() == "unknown"
+               for part in revision.split(","))
+    ):
+        return False
+    attachments = backup.get("attachments")
+    if (
+        not isinstance(attachments, dict)
+        or set(attachments) != {"count", "bytes", "identity_sha256"}
+        or any(type(attachments[field]) is not int or attachments[field] < 0
+               for field in ("count", "bytes"))
+        or not _hex_digest(attachments.get("identity_sha256"))
+        or not isinstance(restore.get("attachments"), dict)
+        or any(type(restore["attachments"].get(field)) is not int for field in ("count", "bytes"))
+        or restore.get("attachments") != attachments
+    ):
+        return False
+    verification = restore.get("verification")
+    if not isinstance(verification, dict) or verification.get("kind") != "postgresql_operational_v1":
+        return False
+    if not all(verification.get(field) is True for field in (
+        "binding", "aead", "extract", "restore", "schema", "marker",
+        "constraints", "uploads", "isolation", "cleanup",
+    )):
+        return False
+    if not all(isinstance(verification.get(field), str) and verification[field].strip()
+               for field in ("run_id", "client_version", "server_version")):
+        return False
+    return (
+        _hex_digest(verification.get("candidate_sha"), (40, 64))
+        and _hex_digest(verification.get("target_identity_sha256"))
+    )
+
+
 def evidence_snapshot(backup_dir: Path, now: datetime) -> dict[str, int | str | None]:
     backup_status, backup_at, backup = _read_evidence(backup_dir / ".ops-backup.json", "backup")
     restore_status, restore_at, restore = _read_evidence(backup_dir / ".ops-restore.json", "restore")
@@ -239,6 +307,14 @@ def evidence_snapshot(backup_dir: Path, now: datetime) -> dict[str, int | str | 
             or restore.get("verifier_version") != "booker-restore-v2"
         )
     )
+    if restore_status == "ok" and (
+        configured_engine == "postgresql"
+        or backup.get("db_engine") == "postgresql" or restore.get("db_engine") == "postgresql"
+    ):
+        restore_mismatch = (
+            restore_mismatch or backup_status != "ok" or backup_binding != "ok"
+            or not _pg_restore_evidence_matches(backup, restore)
+        )
     return {
         "backup_status": backup_status,
         "backup_last_attempt_age_seconds": _age_seconds(backup_at, now),
@@ -317,7 +393,8 @@ def snapshot_signals(snapshot: dict[str, int | str | None]) -> list[Signal]:
 
 
 def transitions(
-    active: list[Signal], state: dict, now: datetime, cooldown_seconds: int
+    active: list[Signal], state: dict, now: datetime, cooldown_seconds: int,
+    *, preserve_active_keys: set[str] | None = None,
 ) -> tuple[list[dict], dict]:
     epoch = int(now.timestamp())
     current = {signal.key: signal for signal in active}
@@ -338,6 +415,9 @@ def transitions(
     for key, prior in previous.items():
         if key in current or not isinstance(prior, dict):
             continue
+        if key in (preserve_active_keys or set()) and prior.get("active"):
+            next_state[key] = prior
+            continue
         if prior.get("active"):
             events.append({"key": key, "severity": "info", "state": "recovered",
                            "value": 0, "at": epoch})
@@ -351,6 +431,7 @@ def transitions(
 def run_cycle(
     signals: list[Signal], *, state_file: Path, now: datetime,
     transport: str = "disabled", test_sink: Path | None = None,
+    preserve_active_prefixes: tuple[str, ...] = (),
 ) -> list[dict]:
     if transport not in {"disabled", "test_file"}:
         raise ValueError("unsupported alert transport")
@@ -366,8 +447,15 @@ def run_cycle(
         if state_file.is_symlink() or (state_file.exists() and state_file.stat().st_size > MAX_STATE_BYTES):
             raise ValueError("unsafe operations state")
         state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+        previous = state.get("alerts", {}) if isinstance(state, dict) else {}
+        preserve_active_keys = {
+            key for key, prior in previous.items()
+            if isinstance(key, str) and key.startswith(preserve_active_prefixes)
+            and isinstance(prior, dict) and prior.get("active")
+        } if preserve_active_prefixes and isinstance(previous, dict) else set()
         events, next_state = transitions(
-            signals, state, now, settings.ops_alert_cooldown_minutes * 60
+            signals, state, now, settings.ops_alert_cooldown_minutes * 60,
+            preserve_active_keys=preserve_active_keys,
         )
         if transport == "test_file":
             if test_sink is None or not test_sink.is_absolute() or test_sink.is_symlink():
@@ -427,6 +515,7 @@ def main() -> None:
     signals = http_signals(lines, allowed_routes)
     if source_failed:
         signals.append(Signal("monitor_http_source_failed", "critical", 1))
+    service_failed = False
     if not args.journal_file:
         if len(lines) >= MAX_HTTP_EVENTS:
             signals.append(Signal("monitor_http_sample_saturated", "warning", len(lines)))
@@ -438,21 +527,45 @@ def main() -> None:
             if service.returncode != 0:
                 signals.append(Signal("api_service_inactive", "critical", 1))
         except (OSError, subprocess.SubprocessError):
+            service_failed = True
             signals.append(Signal("monitor_service_source_failed", "critical", 1))
+    database_failed = False
     try:
         with SessionLocal() as db:
             snapshot = database_snapshot(db, now)
     except (OSError, SQLAlchemyError, ValueError):
         snapshot = {}
+        database_failed = True
         signals.append(Signal("monitor_database_failed", "critical", 1))
+    evidence_failed = False
     try:
         snapshot.update(evidence_snapshot(args.backup_dir, now))
     except OSError:
+        evidence_failed = True
         signals.append(Signal("monitor_backup_source_failed", "critical", 1))
-    signals.extend(snapshot_signals(snapshot))
+    snapshot_alerts = snapshot_signals(snapshot)
+    preserve_active_prefixes = ("http_5xx:", "http_slow:") if source_failed else ()
+    if service_failed:
+        preserve_active_prefixes += ("api_service_inactive",)
+    if database_failed:
+        database_prefixes = ("outbox_", "support_", "reconciliation_")
+        snapshot_alerts = [
+            signal for signal in snapshot_alerts
+            if not signal.key.startswith(database_prefixes)
+        ]
+        preserve_active_prefixes += database_prefixes
+    if evidence_failed:
+        evidence_prefixes = ("backup_", "restore_", "db_engine_mismatch")
+        snapshot_alerts = [
+            signal for signal in snapshot_alerts
+            if not signal.key.startswith(evidence_prefixes)
+        ]
+        preserve_active_prefixes += evidence_prefixes
+    signals.extend(snapshot_alerts)
     events = run_cycle(
         signals, state_file=args.state_file, now=now,
         transport=settings.ops_alert_transport, test_sink=args.test_sink,
+        preserve_active_prefixes=preserve_active_prefixes,
     )
     print(json.dumps({"active": len(signals), "transitions": len(events)}, sort_keys=True))
 

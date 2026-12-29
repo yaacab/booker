@@ -3,13 +3,23 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BrandLockup } from "@/components/BrandLockup";
-import { api, createOrgWithConfirm, setActiveOrg, setToken } from "@/lib/api";
+import { ApiError, api, createOrgWithConfirm, setActiveOrg, setToken } from "@/lib/api";
 import { cabinetPathForKind } from "@/lib/cabinetRoutes";
 import { safeNext } from "@/lib/next";
 import { RoleHandoffCard } from "@/components/scene/RoleHandoffCard";
 import { isSceneRole } from "@/lib/sceneRoles";
 
 type AuthMode = "login" | "register" | "recover" | "reset" | "staff-recover" | "staff-recovery-codes";
+type AuthField = "email" | "password" | "totp";
+const REGISTRATION_ROLES = {
+  customer: { title: "Заказчик", description: "Подбираю артистов и площадки, собираю событие." },
+  artist: { title: "Артист / менеджер", description: "Получаю заявки и управляю датами выступлений." },
+  venue: { title: "Площадка", description: "Показываю залы и управляю календарём площадки." },
+} as const;
+type RegistrationRole = keyof typeof REGISTRATION_ROLES;
+
+const TOTP_REQUIRED = "Нужен код второго фактора";
+const INVALID_LOGIN = "Неверный логин или пароль";
 
 type LegalPackDocument = {
   key: string;
@@ -53,7 +63,12 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
-  const [selectedRole, setSelectedRole] = useState(artistWelcome ? "artist" : "customer");
+  const [selectedRole, setSelectedRole] = useState<RegistrationRole>(artistWelcome ? "artist" : "customer");
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<AuthField, string>>>({});
+  const [showPassword, setShowPassword] = useState(false);
+  const [showTotp, setShowTotp] = useState(false);
+  const [totpFocusRequest, setTotpFocusRequest] = useState(0);
+  const totpRef = useRef<HTMLInputElement>(null);
   const [queryRead, setQueryRead] = useState(false);
   const [roleFromQuery, setRoleFromQuery] = useState(false);
   const [arrival, setArrival] = useState<"none" | "handoff" | "plain">("none");
@@ -88,6 +103,41 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
     }
     setQueryRead(true);
   }, []);
+
+  useEffect(() => {
+    if (showTotp && totpFocusRequest > 0) totpRef.current?.focus();
+  }, [showTotp, totpFocusRequest]);
+
+  function clearFieldError(field: AuthField) {
+    setFieldErrors((current) => current[field] ? { ...current, [field]: undefined } : current);
+  }
+
+  function invalidField(field: AuthField, input: HTMLInputElement) {
+    const { validity } = input;
+    const message = field === "email"
+      ? validity.valueMissing ? "Укажите email." : "Введите email в правильном формате."
+      : field === "password"
+        ? validity.valueMissing ? "Введите пароль." : "Не меньше 8 символов."
+        : "Введите шесть цифр.";
+    setFieldErrors((current) => ({ ...current, [field]: message }));
+  }
+
+  function changePublicMode(next: "login" | "register" | "recover", nextNotice = "") {
+    if (mode === "reset") {
+      setResetToken("");
+      const url = new URL(window.location.href);
+      url.searchParams.delete("reset");
+      url.searchParams.delete("mode");
+      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    }
+    setShowPassword(false);
+    setShowTotp(false);
+    setTotpFocusRequest(0);
+    setFieldErrors({});
+    setError("");
+    setNotice(nextNotice);
+    setMode(next);
+  }
 
   useEffect(() => {
     const titles = {
@@ -157,8 +207,10 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
     e.preventDefault();
     setError("");
     setNotice("");
+    setFieldErrors({});
     setPending(true);
     const form = new FormData(e.currentTarget);
+    let submittingLogin = false;
     try {
       if (mode === "reset") {
         await api("/auth/recover/confirm", {
@@ -168,8 +220,7 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
             password: String(form.get("password") || ""),
           }),
         });
-        setNotice("Пароль обновлён. Войдите с новым паролем.");
-        setMode("login");
+        changePublicMode("login", "Пароль обновлён. Войдите с новым паролем.");
         return;
       }
       if (mode === "recover") {
@@ -210,6 +261,7 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
           legalPack.acceptance_effect === "test_acknowledgement" &&
           form.get("draft_test_acknowledgement") === "on";
       }
+      submittingLogin = mode === "login";
       const res = await api<{
         token: string;
         is_platform_admin?: boolean;
@@ -218,6 +270,7 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
         method: "POST",
         body: JSON.stringify(payload),
       });
+      submittingLogin = false;
       setToken(res.token);
       if (res.is_platform_admin) localStorage.setItem("booker.admin", "1");
       else localStorage.removeItem("booker.admin");
@@ -264,12 +317,17 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
         setToken(null);
         localStorage.removeItem("booker.admin");
       }
-      const message = err instanceof Error ? err.message : "Ошибка входа";
-      setError(
-        mode === "login" && message === "Нужен код второго фактора"
-          ? "Нужен шестизначный код из приложения-аутентификатора. Введите его и повторите вход."
-          : message,
-      );
+      const message = err instanceof Error ? err.message : "Не удалось выполнить запрос.";
+      if (submittingLogin && err instanceof ApiError && err.status === 401 && message === TOTP_REQUIRED) {
+        if (totpRef.current) totpRef.current.value = "";
+        setShowTotp(true);
+        setTotpFocusRequest((request) => request + 1);
+        setFieldErrors({ totp: "Введите шестизначный код из приложения и повторите вход." });
+      } else if (submittingLogin && err instanceof ApiError && err.status === 401 && message === INVALID_LOGIN) {
+        setFieldErrors({ password: INVALID_LOGIN });
+      } else {
+        setError(message);
+      }
     } finally {
       setPending(false);
     }
@@ -323,7 +381,7 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
       ) : mode === "reset" ? (
         <p className="timeline">Введите новый пароль для аккаунта.</p>
       ) : mode === "recover" ? (
-        <p className="timeline">Укажите email — отправим инструкцию, если аккаунт существует.</p>
+        <p className="timeline">Укажите email аккаунта. Если он существует, отправим ссылку для сброса пароля.</p>
       ) : null}
       {mode === "staff-recover" ? (
         <form className="card surface-glass" style={{ display: "grid", gap: 16 }} onSubmit={recoverStaffTotp}>
@@ -346,23 +404,23 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
           <button type="button" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); setMode("login"); setNotice(""); }}>Перейти ко входу</button>
         </section>
       ) : (
-      <form className="card surface-glass" style={{ display: "grid", gap: 16 }} onSubmit={onSubmit}>
+      <form key={mode} className={`card surface-glass auth-public-form auth-form-${mode}`} onSubmit={onSubmit}>
         {mode === "register" ? (
           <>
             <label>
               Имя
               <input name="full_name" autoComplete="name" placeholder={artistWelcome ? "Как тебя зовут?" : undefined} required />
             </label>
-            {artistWelcome ? <input type="hidden" name="kind" value="artist" /> : roleFromQuery ? (
+            {artistWelcome || roleFromQuery ? (
+              <div className="auth-role-summary" data-testid="registration-role-summary">
+                <input type="hidden" name="kind" value={artistWelcome ? "artist" : selectedRole} />
+                <strong>{REGISTRATION_ROLES[artistWelcome ? "artist" : selectedRole].title}</strong>
+                <small>{REGISTRATION_ROLES[artistWelcome ? "artist" : selectedRole].description}</small>
+              </div>
+            ) : <fieldset className="role-picker auth-role-picker" data-testid="role-picker">
+              <legend>Как вы будете пользоваться Букером?</legend>
               <input type="hidden" name="kind" value={selectedRole} />
-            ) : <fieldset className="role-picker" data-testid="role-picker">
-              <legend>Роль</legend>
-              <input type="hidden" name="kind" value={selectedRole} />
-              {[
-                ["customer", "Заказчик", "Ищу артистов для своего события"],
-                ["artist", "Артист / менеджер", "Ищу заказы и управляю выступлениями"],
-                ["venue", "Площадка", "Размещаю пространство и слоты"],
-              ].map(([value, title, description]) => (
+              {(Object.keys(REGISTRATION_ROLES) as RegistrationRole[]).map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -371,7 +429,7 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
                   data-testid={`role-option-${value}`}
                   onClick={() => setSelectedRole(value)}
                 >
-                  <span><strong>{title}</strong><small>{description}</small></span>
+                  <span><strong>{REGISTRATION_ROLES[value].title}</strong><small>{REGISTRATION_ROLES[value].description}</small></span>
                   <span aria-hidden>{selectedRole === value ? "✓" : ""}</span>
                 </button>
               ))}
@@ -379,39 +437,65 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
           </>
         ) : null}
         {mode !== "reset" ? (
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="username" required />
-          </label>
+          <div className="auth-field">
+            <label htmlFor="auth-email">Email</label>
+            <input id="auth-email" name="email" type="email" autoComplete="username" required
+              aria-invalid={fieldErrors.email ? true : undefined}
+              aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
+              onInvalid={(event) => invalidField("email", event.currentTarget)}
+              onChange={() => clearFieldError("email")}
+            />
+            {fieldErrors.email ? <p id="auth-email-error" className="bk-form-error auth-field-error" role="alert">{fieldErrors.email}</p> : null}
+          </div>
         ) : null}
         {mode !== "recover" ? (
-          <label>
-            {mode === "reset" ? "Новый пароль" : "Пароль"}
-            <input
-              name="password"
-              type="password"
-              autoComplete={mode === "register" || mode === "reset" ? "new-password" : "current-password"}
-              required
-              minLength={8}
-              placeholder={artistWelcome ? "Не меньше 8 символов" : undefined}
-            />
-          </label>
+          <div className="auth-field">
+            <label htmlFor="auth-password">{mode === "reset" ? "Новый пароль" : "Пароль"}</label>
+            <div className="auth-password-control">
+              <input id="auth-password" name="password" type={showPassword ? "text" : "password"}
+                autoComplete={mode === "register" || mode === "reset" ? "new-password" : "current-password"}
+                required minLength={8}
+                aria-invalid={fieldErrors.password ? true : undefined}
+                aria-describedby={[mode !== "login" && "auth-password-help", fieldErrors.password && "auth-password-error"].filter(Boolean).join(" ") || undefined}
+                onInvalid={(event) => invalidField("password", event.currentTarget)}
+                onChange={() => clearFieldError("password")}
+              />
+              <button type="button" className="secondary auth-password-toggle"
+                aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
+                aria-controls="auth-password" onClick={() => setShowPassword((visible) => !visible)}
+              >{showPassword ? "Скрыть" : "Показать"}</button>
+            </div>
+            {mode !== "login" ? <small id="auth-password-help">Не меньше 8 символов.</small> : null}
+            {fieldErrors.password ? <p id="auth-password-error" className="bk-form-error auth-field-error" role="alert">{fieldErrors.password}</p> : null}
+          </div>
         ) : null}
         {mode === "login" ? (
-          <div style={{ display: "grid", gap: 4 }}>
-            <label htmlFor="login-totp">Код из приложения-аутентификатора</label>
-            <input
-              id="login-totp"
-              name="totp"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              minLength={6}
-              maxLength={6}
-              aria-describedby="login-totp-help"
-            />
-            <small id="login-totp-help">Шесть цифр. Заполните, если у вас включён второй фактор.</small>
+          <div className="auth-2fa">
+            <button type="button" className="secondary text-button auth-factor-toggle" aria-expanded={showTotp}
+              aria-controls="auth-factor-fields" disabled={pending} onClick={() => {
+                if (showTotp) {
+                  setFieldErrors((errors) => ({ ...errors, totp: undefined }));
+                  setTotpFocusRequest(0);
+                }
+                setShowTotp((visible) => !visible);
+              }}
+            >{showTotp ? "Скрыть код Authenticator" : "Ввести код Authenticator"}</button>
+            <div id="auth-factor-fields" hidden={!showTotp}>
+              {showTotp ? (
+                <div className="auth-field">
+                  <label htmlFor="login-totp">Код из приложения-аутентификатора</label>
+                  <input ref={totpRef} id="login-totp" name="totp" type="text"
+                    inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6}
+                    aria-invalid={fieldErrors.totp ? true : undefined}
+                    aria-describedby={fieldErrors.totp ? "login-totp-help auth-totp-error" : "login-totp-help"}
+                    onInvalid={(event) => invalidField("totp", event.currentTarget)}
+                    onChange={() => clearFieldError("totp")}
+                  />
+                  <small id="login-totp-help">Шесть цифр. Заполните, если у вас включён второй фактор.</small>
+                  {fieldErrors.totp ? <p id="auth-totp-error" className="bk-form-error auth-field-error" role="alert">{fieldErrors.totp}</p> : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {mode === "register" ? (
@@ -512,23 +596,25 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
             Вернуться ко входу
           </button>
         ) : mode === "reset" ? (
-          <button type="button" className="secondary" onClick={() => setMode("login")}>
+          <button type="button" className="secondary" disabled={pending} onClick={() => changePublicMode("login")}>
             Вернуться ко входу
           </button>
         ) : (
           <>
-            <button type="button" className="secondary" onClick={() => setMode(mode === "login" ? "register" : "login")}>
+            <button type="button" className="secondary" disabled={pending} onClick={() => changePublicMode(mode === "login" ? "register" : "login")}>
               {mode === "login" ? "Создать аккаунт" : "Вернуться ко входу"}
             </button>
             {mode === "login" ? (
               <>
-                <button type="button" className="secondary" onClick={() => setMode("recover")}>
+                <button type="button" className="secondary" disabled={pending} onClick={() => changePublicMode("recover")}>
                   Забыли пароль?
                 </button>
                 <button
                   type="button"
                   className="secondary"
+                  disabled={!queryRead || pending}
                   onClick={() => {
+                    changePublicMode("login");
                     setEnrollSecret(generateTotpSecret());
                     setError("");
                     setNotice("");
@@ -545,7 +631,6 @@ export default function AuthPage({ artistWelcome = false }: { artistWelcome?: bo
           </>
         )}
       </p>
-      {!artistWelcome && process.env.NEXT_PUBLIC_DEMO_CABINETS === "1" && <p className="login-demo-note"><a href="/dev/cabinets">Тестовые кабинеты и данные для проверки ↗</a></p>}
       </section>
     </main>
   );

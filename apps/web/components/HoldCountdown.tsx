@@ -15,7 +15,7 @@ export function HoldCountdown({ expiresAt }: { expiresAt: string }) {
 
   return (
     <p className="mono hold-gold">
-      hold до {formatWhen(expiresAt)} · {label}
+      Удержание до {formatWhen(expiresAt)} · {label}
     </p>
   );
 }

@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { categoryLabel } from "@/lib/copy";
 import { money } from "@/lib/format";
+import { TariffPackageDisclosurePanel } from "../../tariff/TariffPackageDisclosurePanel";
+import { TariffPackageDraftPanel } from "../../tariff/TariffPackageDraftPanel";
 import { DashboardWidget } from "../../DashboardWidget";
 import { usePerformerProfile } from "../usePerformerProfile";
 
@@ -12,9 +14,23 @@ type PortfolioRiderWidgetProps = {
   role: string;
 };
 
+function safePortfolioHref(value: string): string | null {
+  // Match the gallery's HTTPS / same-origin path restriction and reject URL
+  // spellings which browsers could normalize into an external origin.
+  if (!value || /[\x00-\x20\x7f\\]/.test(value)) return null;
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  if (!value.startsWith("https://")) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.hostname && !parsed.username && !parsed.password ? value : null;
+  } catch { return null; }
+}
+
 export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps) {
   const {
     profile,
+    artistId,
+    retryProfile,
     artistTargets,
     selectArtist,
     loading,
@@ -25,13 +41,26 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
     addTariff,
     updateTariff,
     deleteTariff,
+    packageSnapshot,
+    updateTariffPackage,
+    refreshTariffPackage,
+    disclosureView,
+    openTariffDisclosure,
+    refreshTariffDisclosure,
+    changeTariffDisclosure,
     updateRider,
     requestVerification,
   } = usePerformerProfile(orgId, role);
   const [editing, setEditing] = useState<string | null>(null);
   const [editingRider, setEditingRider] = useState(false);
 
+  const mediaUrl = typeof profile?.media_url === "string" ? profile.media_url.trim() : "";
+  const mediaHref = safePortfolioHref(mediaUrl);
+  const mediaHelp = role === "owner" || role === "admin"
+    ? "Настройте медиа в разделе публикации."
+    : "Подтвердить медиа может владелец или администратор организации.";
   const rider = profile?.rider || {};
+  const completedProfileBookings = profile?.facts?.completed_profile_booking_count;
   const hasRider = Boolean(rider.format || rider.lineup || rider.tech);
 
   return (
@@ -39,33 +68,46 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
       title="Витрина и райдер"
       hint="Публичная страница и технические требования"
       accent="performer"
-      isEmpty={!loading && !profile}
+      isEmpty={!loading && !profile && !error}
       empty="Создайте профиль в каталоге — откройте свободные слоты выше или в календаре."
     >
-      {loading ? <p className="timeline">Загружаем витрину…</p> : null}
-      {error && !profile ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
+      {artistTargets.length > 1 ? (
+        <label className="cabinet-inline-form" data-testid="performer-artist-selector">
+          Профиль
+          <select
+            value={artistId}
+            disabled={tariffBusy}
+            onChange={(e) => {
+              setEditing(null);
+              setEditingRider(false);
+              selectArtist(e.target.value);
+            }}
+          >
+            {artistTargets.map((item) => (
+              <option key={item.resource_id} value={item.resource_id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {loading ? <p className="timeline" role="status">Загружаем витрину…</p> : null}
+      {error && !profile ? (
+        <div>
+          <p role="alert" style={{ color: "var(--danger)" }}>{error}</p>
+          <button type="button" className="secondary" disabled={loading || tariffBusy} onClick={retryProfile}>Повторить загрузку витрины</button>
+        </div>
+      ) : null}
 
       {profile ? (
         <>
-          {artistTargets.length > 1 ? (
-            <label className="cabinet-inline-form" data-testid="performer-artist-selector">
-              Профиль
-              <select
-                value={profile.id}
-                onChange={(e) => selectArtist(e.target.value)}
-              >
-                {artistTargets.map((item) => (
-                  <option key={item.resource_id} value={item.resource_id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
           <ul className="timeline" data-testid="performer-portfolio-summary">
             <li>
               <strong>{profile.name}</strong> · {categoryLabel(profile.category)} · {profile.city}
             </li>
+            {canManage && typeof completedProfileBookings === "number" && Number.isSafeInteger(completedProfileBookings) && completedProfileBookings >= 0 ? (
+              <li data-testid="performer-completed-profile-bookings">Завершённые сделки этого профиля в Букере: <strong>{completedProfileBookings}</strong></li>
+            ) : null}
             {profile.verified ? (
               <li>● Верификация пройдена</li>
             ) : profile.verification_request_queued ? (
@@ -88,15 +130,15 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
                 </button>
               </li>
             ) : null}
-            {profile.media_url ? (
+            {mediaHref ? (
               <li>
                 ●{" "}
-                <a href={profile.media_url} target="_blank" rel="noopener noreferrer">
+                <a href={mediaHref} target="_blank" rel="noopener noreferrer">
                   Портфолио / медиа
                 </a>
               </li>
             ) : (
-              <li>○ Портфолио — добавьте ссылку через менеджера</li>
+              <li>○ {mediaUrl ? "Ссылка на портфолио некорректна." : "Портфолио — ссылка не добавлена."} {mediaHelp}</li>
             )}
           </ul>
 
@@ -194,7 +236,42 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
             </ul>
           ) : null}
 
-          {publicHref ? (
+          {canManage && profile.tariffs.length > 0 ? (
+            <section style={{ marginTop: 12, minWidth: 0 }} aria-label="Дополнительные сведения тарифов">
+              <p className="cabinet-eyebrow">Дополнительные сведения тарифов</p>
+              <p className="timeline">Необязательный частный черновик для каждого тарифа. Заполнение не включает показ заказчикам.</p>
+              {profile.tariffs.map(t => {
+                const snapshot = packageSnapshot(t.id);
+                const disclosure = disclosureView(t.id);
+                return snapshot ? (
+                  <Fragment key={snapshot.tariffKey}>
+                  <details className="workspace-disclosure" style={{ minWidth: 0 }} data-testid={`performer-tariff-package-${t.id}`}>
+                    <summary style={{ overflowWrap: "anywhere" }}>Черновик пакета: {t.title} <span aria-hidden="true">＋</span></summary>
+                    <div style={{ minWidth: 0, margin: "8px 4px" }}>
+                      <TariffPackageDraftPanel snapshot={snapshot}
+                        onSave={(value, basis) => updateTariffPackage(t.id, value, basis)}
+                        onClear={basis => updateTariffPackage(t.id, null, basis)}
+                        onRefresh={scope => refreshTariffPackage(t.id, scope)} />
+                    </div>
+                  </details>
+                  {disclosure ? (
+                    <details className="workspace-disclosure" style={{ minWidth: 0 }} data-testid={`performer-tariff-disclosure-${t.id}`}
+                      onToggle={e => { if (e.currentTarget.open) void openTariffDisclosure(disclosure.scope); }}>
+                      <summary style={{ overflowWrap: "anywhere" }}>Согласие на будущий показ: {t.title} <span aria-hidden="true">＋</span></summary>
+                      <div style={{ minWidth: 0, margin: "8px 4px" }}>
+                        {disclosure.loading ? <p role="status" className="timeline">Загружаем частный предпросмотр…</p> :
+                          <TariffPackageDisclosurePanel key={disclosure.key} scope={disclosure.scope} snapshot={disclosure.snapshot} memberRole={role}
+                            onChange={changeTariffDisclosure} onRefresh={refreshTariffDisclosure} />}
+                      </div>
+                    </details>
+                  ) : null}
+                  </Fragment>
+                ) : null;
+              })}
+            </section>
+          ) : null}
+
+          {publicHref && profile.id === artistId && profile.publication_eligible === true ? (
             <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
               <Link className="btn secondary" href={publicHref} data-testid="performer-public-link">
                 Открыть публичную витрину
@@ -206,7 +283,13 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
                 Поделиться / QR
               </Link>
             </div>
-          ) : null}
+          ) : (
+            <p className="timeline" style={{ marginTop: 12 }}>
+              {profile.publication_eligible === false
+                ? "Публичная карточка пока недоступна заказчикам."
+                : "Не удалось подтвердить доступность публичной карточки."}
+            </p>
+          )}
 
           {canManage ? (
             <form

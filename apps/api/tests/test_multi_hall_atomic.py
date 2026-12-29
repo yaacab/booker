@@ -1,10 +1,15 @@
 """E10: atomic multi-hall (multi-booking) hold — no partial capture."""
 
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from booker_api.models import AvailabilitySlot, Booking, BookingHold
 from tests.conftest import auth_header, publish_venue, register
 from tests.test_offers import ack_both
 
 
-def _setup_two_hall_package(client):
+def _setup_two_hall_package(client, *, event_date=None):
     customer = register(client, "c-mh@booker.test", "Клиент")
     owner = register(client, "o-mh@booker.test", "Площадка")
     cust_org = client.post(
@@ -29,6 +34,10 @@ def _setup_two_hall_package(client):
         headers=auth_header(owner["token"]),
     ).json()["id"]
 
+    starts_at = (datetime.now(UTC) + timedelta(days=7)).replace(
+        hour=18, minute=0, second=0, microsecond=0
+    )
+    ends_at = starts_at + timedelta(hours=4)
     slots = []
     for hall_id in (hall_a, hall_b):
         slot = client.post(
@@ -36,8 +45,8 @@ def _setup_two_hall_package(client):
             json={
                 "resource_type": "hall",
                 "resource_id": hall_id,
-                "starts_at": "2026-12-01T18:00:00+00:00",
-                "ends_at": "2026-12-01T22:00:00+00:00",
+                "starts_at": starts_at.isoformat(),
+                "ends_at": ends_at.isoformat(),
             },
             headers=auth_header(owner["token"]),
         ).json()
@@ -50,7 +59,7 @@ def _setup_two_hall_package(client):
         json={
             "organization_id": cust_org["id"],
             "title": "Два зала обязательны",
-            "event_date": "2026-12-01T18:00:00+00:00",
+            "event_date": (event_date or starts_at).isoformat(),
             "guest_count": 150,
             "budget_rub": 400000,
         },
@@ -126,8 +135,6 @@ def test_atomic_multi_hall_no_partial_on_conflict(client):
     SessionLocal = client.app.state.SessionLocal
     db = SessionLocal()
     try:
-        from booker_api.models import AvailabilitySlot
-
         slot_b = db.get(AvailabilitySlot, ctx["slots"][1]["id"])
         assert slot_b is not None
         slot_b.status = "held"
@@ -151,8 +158,6 @@ def test_atomic_multi_hall_no_partial_on_conflict(client):
 
     db = SessionLocal()
     try:
-        from booker_api.models import AvailabilitySlot
-
         slot_a = db.get(AvailabilitySlot, ctx["slots"][0]["id"])
         assert slot_a is not None
         assert slot_a.status == "open"
@@ -181,3 +186,44 @@ def test_atomic_multi_hall_hold_rejects_viewer_and_outsider_without_partial_capt
         room = client.get(f"/deal-room/{booking_id}", headers=customer_headers)
         assert room.status_code == 200
         assert room.json()["status"] == "Negotiation"
+
+
+@pytest.mark.parametrize("atomic", [False, True])
+def test_past_event_cannot_claim_future_halls(client, SessionLocal, monkeypatch, atomic):
+    current = datetime.now(UTC).replace(hour=21, minute=1, second=0, microsecond=0)
+    monkeypatch.setattr("booker_api.routers.deals.now", lambda: current)
+    ctx = _setup_two_hall_package(client, event_date=current - timedelta(minutes=2))
+    headers = auth_header(ctx["customer"]["token"])
+    event_id = ctx["event"]["id"]
+    assert client.get(f"/events/{event_id}", headers=headers).status_code == 200
+    if atomic:
+        response = client.post(
+            f"/events/{event_id}/holds/atomic",
+            json={"booking_ids": ctx["booking_ids"]},
+            headers=headers,
+        )
+    else:
+        response = client.post(f"/bookings/{ctx['booking_ids'][0]}/hold", headers=headers)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "Дата события уже прошла"
+    with SessionLocal() as db:
+        assert db.query(BookingHold).count() == 0
+        for bid in ctx["booking_ids"]:
+            booking = db.get(Booking, bid)
+            assert booking.status == "Negotiation"
+            assert db.get(AvailabilitySlot, booking.slot_id).status == "open"
+
+
+def test_today_event_can_hold_future_halls_on_a_different_day(client, monkeypatch):
+    # 00:01 Moscow time, still the previous day in UTC.
+    current = datetime.now(UTC).replace(hour=21, minute=1, second=0, microsecond=0)
+    monkeypatch.setattr("booker_api.routers.deals.now", lambda: current)
+    ctx = _setup_two_hall_package(client, event_date=current - timedelta(minutes=1))
+    response = client.post(
+        f"/events/{ctx['event']['id']}/holds/atomic",
+        json={"booking_ids": ctx["booking_ids"]},
+        headers=auth_header(ctx["customer"]["token"]),
+    )
+    assert response.status_code == 200, response.text
+    assert [hold["status"] for hold in response.json()["holds"]] == ["DateHeld", "DateHeld"]

@@ -1,10 +1,16 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, isWriteRole, trackClientEvent } from "@/lib/api";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, getActiveOrg, getToken, isWriteRole, trackClientEvent } from "@/lib/api";
 import type { PerformerCalendarTarget, PerformerService } from "./types";
 
 type ServiceTemplate = { id: string; title: string; category_code: string };
+export type ServiceDraftPatch = Partial<Pick<PerformerService, "title" | "description" | "honorarium_rub">>;
+export type ServiceDraftResult = { state: "saved" | "retry" | "check" | "conflict"; message?: string };
+type ServiceScope = { orgId: string; role: string; token: string | null };
+const sameBinding = (a: PerformerService, b: PerformerService) => a.resource_id === b.resource_id && a.resource_type === b.resource_type;
+const matchesPatch = (row: PerformerService, patch: ServiceDraftPatch) => Object.entries(patch).every(([key, value]) => row[key as keyof ServiceDraftPatch] === value);
+
 
 export function usePerformerServices(orgId: string, role: string) {
   const [services, setServices] = useState<PerformerService[]>([]);
@@ -14,9 +20,22 @@ export function usePerformerServices(orgId: string, role: string) {
   const [busy, setBusy] = useState(false);
   const [templateBusy, setTemplateBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [loadedScope, setLoadedScope] = useState<ServiceScope | null>(null);
+  const scopeRef = useRef({ orgId, role });
+  scopeRef.current = { orgId, role };
+  const generation = useRef(0);
+  const draftLock = useRef(false);
+  const currentScope = useCallback((scope: ServiceScope) =>
+    scopeRef.current.orgId === scope.orgId && scopeRef.current.role === scope.role &&
+    getActiveOrg() === scope.orgId && getToken() === scope.token, []);
+
 
   const reload = useCallback(async () => {
     if (!orgId) return;
+    const scope = { orgId, role, token: getToken() };
+    const revision = ++generation.current;
+    const current = () => generation.current === revision && currentScope(scope);
+    setLoadedScope(null);
     setLoading(true);
     try {
       const [svc, tpl, calendarTargets] = await Promise.all([
@@ -26,21 +45,36 @@ export function usePerformerServices(orgId: string, role: string) {
           `/organizations/${encodeURIComponent(orgId)}/calendar-targets`,
         ).catch(() => ({ items: [] })),
       ]);
+      if (!current()) return;
+      if (!Array.isArray(svc.items)) throw new Error("Не удалось загрузить услуги");
       setServices(svc.items);
+      setLoadedScope(scope);
       setTemplates(tpl.items);
       setTargets(calendarTargets.items.filter((item) => item.resource_type === "artist"));
       setError("");
     } catch (err) {
+      if (!current()) return;
       setError(err instanceof Error ? err.message : "Не удалось загрузить услуги");
       setServices([]);
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [orgId]);
+  }, [orgId, role, currentScope]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    const invalidate = () => {
+      if (loadedScope && !currentScope(loadedScope)) {
+        generation.current++;
+        setLoadedScope(null);
+      }
+    };
+    window.addEventListener("storage", invalidate);
+    return () => window.removeEventListener("storage", invalidate);
+  }, [loadedScope, currentScope]);
 
   async function createService(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -125,6 +159,80 @@ export function usePerformerServices(orgId: string, role: string) {
     }
   }
 
+  function canEditDraft(row: PerformerService) {
+    return Boolean(loadedScope && loadedScope.token && currentScope(loadedScope) &&
+      isWriteRole(role) && row.organization_id === orgId && row.published === false &&
+      ((row.resource_type === "artist" && Boolean(row.resource_id)) ||
+       (row.resource_type == null && row.resource_id == null)));
+  }
+
+  async function saveDraft(row: PerformerService, patch: ServiceDraftPatch, checkOnly = false): Promise<ServiceDraftResult> {
+    const scope = loadedScope;
+    if (scope && !currentScope(scope)) {
+      generation.current++;
+      setLoadedScope(null);
+      return { state: "conflict", message: "Контекст черновика изменился." };
+    }
+    const revision = generation.current;
+    const ownRow = services.find(item => item.id === row.id);
+    const changed = Object.keys(patch).length > 0;
+    if (!scope || !canEditDraft(row) || !ownRow || !canEditDraft(ownRow) ||
+        !sameBinding(row, ownRow) || !changed || draftLock.current || busy || templateBusy) {
+      return { state: "conflict", message: "Контекст черновика изменился. Откройте его заново." };
+    }
+    if (!checkOnly && Object.keys(patch).some(key => ownRow[key as keyof ServiceDraftPatch] !== row[key as keyof ServiceDraftPatch])) {
+      return { state: "conflict", message: "Черновик изменился. Откройте его заново." };
+    }
+    const current = () => currentScope(scope) && generation.current === revision;
+    const ownsDraft = (item: PerformerService) => item?.id === row.id &&
+      item.organization_id === scope.orgId && item.published === false && sameBinding(row, item);
+    const accept = (item: PerformerService) => setServices(prev => prev.map(old => old.id === row.id ? item : old));
+    draftLock.current = true;
+    setBusy(true);
+    try {
+      if (!checkOnly) {
+        try {
+          const updated = await api<PerformerService>(`/services/${encodeURIComponent(row.id)}?draft_only=true`, {
+            method: "PATCH", body: JSON.stringify(patch),
+          });
+          if (!current()) return { state: "conflict", message: "Организация изменилась." };
+          if (ownsDraft(updated) && matchesPatch(updated, patch)) {
+            accept(updated);
+            return { state: "saved" };
+          }
+        } catch (err) {
+          if (!current()) return { state: "conflict", message: "Организация изменилась." };
+          if (err instanceof ApiError && [400, 401, 403, 422].includes(err.status)) {
+            return { state: "retry", message: err.message };
+          }
+          // 5xx, network errors, conflicts and unexpected acknowledgements may
+          // conceal a successful update. Re-read before permitting another PATCH.
+        }
+      }
+      try {
+        const response = await api<{ items: PerformerService[] }>(`/services?organization_id=${encodeURIComponent(scope.orgId)}`);
+        if (!current()) return { state: "conflict", message: "Организация изменилась." };
+        if (!Array.isArray(response.items)) throw new Error("Некорректный список");
+        const updated = response.items.find(item => item.id === row.id);
+        if (!updated || !ownsDraft(updated)) {
+          setServices(response.items);
+          return { state: "conflict", message: "Услуга больше не является этим черновиком." };
+        }
+        accept(updated);
+        if (matchesPatch(updated, patch)) return { state: "saved" };
+        if (Object.keys(patch).some(key => updated[key as keyof ServiceDraftPatch] !== row[key as keyof ServiceDraftPatch])) {
+          return { state: "conflict", message: "Черновик изменился. Откройте его заново, чтобы не потерять другие изменения." };
+        }
+        return { state: "retry", message: "Изменения не сохранены. Можно повторить сохранение." };
+      } catch {
+        return { state: "check", message: "Не удалось проверить сохранение. Сначала повторите проверку." };
+      }
+    } finally {
+      draftLock.current = false;
+      setBusy(false);
+    }
+  }
+
   async function deleteService(id: string) {
     if (!orgId || !isWriteRole(role)) return;
     setBusy(true);
@@ -186,6 +294,8 @@ export function usePerformerServices(orgId: string, role: string) {
     createService,
     createFromTemplate,
     patchService,
+    canEditDraft,
+    saveDraft,
     deleteService,
     bindService,
     syncTariff,

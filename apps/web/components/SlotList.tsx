@@ -21,8 +21,10 @@ function bufferCopy(slot: SlotRow): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
-function statusCopy(status: string, busySource?: string): { label: string; cls: string } {
-  if (status === "open") return { label: "свободен", cls: "ok" };
+function statusCopy(status: string, busySource?: string, approximate = false): { label: string; cls: string } {
+  if (status === "open") return approximate
+    ? { label: "уточнить доступность", cls: "wait" }
+    : { label: "свободен", cls: "ok" };
   if (status === "held") return { label: "hold", cls: "wait" };
   if (status === "confirmed") return { label: "занят", cls: "live" };
   if (status === "busy") {
@@ -57,12 +59,14 @@ export function SlotList({
   value,
   onChange,
   selectable = false,
+  approximate = false,
   highlightDay,
 }: {
   slots: SlotRow[];
   value?: string;
   onChange?: (id: string) => void;
   selectable?: boolean;
+  approximate?: boolean;
   highlightDay?: string | null;
 }) {
   const hitRef = useRef<{ el: HTMLElement; day: string } | null>(null);
@@ -115,7 +119,7 @@ export function SlotList({
           <h3 className="slot-day">{g.day}{hit ? " · эта дата" : ""}</h3>
           <ul className="slot-list">
             {g.items.map((s) => {
-              const st = statusCopy(s.status, s.busy_source);
+              const st = statusCopy(s.status, s.busy_source, approximate);
               const open = s.status === "open";
               const on = value === s.id;
               const buffer = bufferCopy(s);

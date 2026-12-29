@@ -52,7 +52,7 @@ chmod 700 "${PID_DIR}" || true
     if [[ -f "${PID_DIR}/${name}.pid" ]]; then
       old="$(tr -d '[:space:]' <"${PID_DIR}/${name}.pid" || true)"
       if [[ -n "${old}" ]] && [[ "${old}" =~ ^[0-9]+$ ]]; then
-        if python3 -c "import sys; sys.path.insert(0,'${ROOT}/infra'); from staging_preflight import pid_owned_by_booker_staging; sys.exit(0 if pid_owned_by_booker_staging(int('${old}')) else 1)"; then
+        if python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1] + "/infra"); from staging_preflight import pid_owned_by_booker_staging; sys.exit(not pid_owned_by_booker_staging(int(sys.argv[2]), sys.argv[3], Path(sys.argv[1])))' "${ROOT}" "${old}" "${name}"; then
           OWNED_STOP=1
         fi
       fi
@@ -149,7 +149,7 @@ echo "== seed (demo only, runtime=test) =="
     "${PY}" -m booker_api.seed
 )
 
-# Stop previous staging app processes ONLY if we own them (cmdline check)
+# Stop previous staging app processes ONLY if we own them (staging ownership check)
 stop_owned_pid() {
   local name="$1"
   local pidfile="${PID_DIR}/${name}.pid"
@@ -162,16 +162,8 @@ stop_owned_pid() {
   if [[ -z "${old}" ]] || ! [[ "${old}" =~ ^[0-9]+$ ]]; then
     return 0
   fi
-  if ! kill -0 "${old}" 2>/dev/null; then
-    return 0
-  fi
-  if python3 -c "import sys; sys.path.insert(0,'${ROOT}/infra'); from staging_preflight import pid_owned_by_booker_staging; sys.exit(0 if pid_owned_by_booker_staging(int('${old}')) else 1)"; then
-    echo "staging-up: stopping owned ${name} pid ${old}"
-    kill "${old}" || true
-    sleep 1
-    if kill -0 "${old}" 2>/dev/null; then
-      kill -9 "${old}" || true
-    fi
+  if python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1] + "/infra"); from staging_preflight import stop_booker_staging_pid; sys.exit(not stop_booker_staging_pid(int(sys.argv[2]), sys.argv[3], Path(sys.argv[1])))' "${ROOT}" "${old}" "${name}"; then
+    echo "staging-up: stopped owned ${name} pid ${old}"
   else
     echo "staging-up: refuse to kill foreign pid ${old} from stale ${name}.pid" >&2
   fi
@@ -183,6 +175,7 @@ echo "== start API on 127.0.0.1:${API_PORT} =="
 (
   cd "${ROOT}/apps/api"
   nohup env \
+    BOOKER_STAGING_PROCESS_ROLE=api \
     BOOKER_DATABASE_URL="${BOOKER_DATABASE_URL}" \
     BOOKER_UPLOAD_DIR="${BOOKER_UPLOAD_DIR}" \
     BOOKER_RUNTIME_ENV="${BOOKER_RUNTIME_ENV}" \
@@ -232,6 +225,7 @@ echo "== start web on 127.0.0.1:${WEB_PORT} =="
 (
   cd "${WEB_DIR}"
   nohup env \
+    BOOKER_STAGING_PROCESS_ROLE=web \
     NEXT_PUBLIC_API_URL="http://127.0.0.1:${API_PORT}" \
     BOOKER_INTERNAL_API_URL="http://127.0.0.1:${API_PORT}" \
     npm run start -- --hostname 127.0.0.1 --port "${WEB_PORT}" \

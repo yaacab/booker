@@ -86,14 +86,17 @@ def issue_token(db: Session, user: User, *, request: Request | None = None) -> s
     return raw
 
 
-def authenticate_token(db: Session, raw: str) -> tuple[User, SessionToken]:
+def authenticate_token(
+    db: Session, raw: str, *, cleanup_expired: bool = True,
+) -> tuple[User, SessionToken]:
     token_hash = hashlib.sha256(raw.encode()).hexdigest()
     row = db.get(SessionToken, token_hash) or db.get(SessionToken, raw)
     if not row:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия недействительна")
     if row.expires_at is not None and aware(row.expires_at) <= now():
-        db.delete(row)
-        db.commit()
+        if cleanup_expired:
+            db.delete(row)
+            db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия истекла")
     user = db.get(User, row.user_id)
     if not user:

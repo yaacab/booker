@@ -27,9 +27,14 @@ export function CalendarOverviewWidget({
   const [busyId, setBusyId] = useState("");
   const [actionError, setActionError] = useState("");
   const canManage = isWriteRole(role);
+  const calendarReady = !loading && !error;
+  const readError = !loading && error ? <div>
+    <p className="timeline" role="alert" style={compact ? undefined : { color: "var(--danger)" }}>{error}</p>
+    <button type="button" className="secondary" onClick={() => void reload()}>Повторить загрузку календаря</button>
+  </div> : null;
 
   async function deleteOpenSlot(slotId: string) {
-    if (!canManage) return;
+    if (!canManage || !calendarReady) return;
     if (!window.confirm("Удалить этот открытый слот?")) return;
     setBusyId(slotId);
     setActionError("");
@@ -45,7 +50,7 @@ export function CalendarOverviewWidget({
 
   if (compact) return <DashboardWidget title="Открытые слоты" accent="performer">
     <div className="workspace-widget-link"><Link href="/cabinet/performer/calendar">Управлять →</Link></div>
-    {loading ? <p className="timeline" role="status">Загружаем даты…</p> : error ? <p className="timeline" role="alert">{error}</p> : openSlots.length ? <div className="workspace-open-dates">
+    {loading ? <p className="timeline" role="status">Загружаем даты…</p> : error ? readError : openSlots.length ? <div className="workspace-open-dates">
       {openSlots.slice(0, 6).map(slot => {
         const date = parseBookerDate(slot.starts_at);
         return <Link href="/cabinet/performer/calendar" key={slot.id} title={`${formatWhen(slot.starts_at)} — ${formatClock(slot.ends_at)}`}>
@@ -61,15 +66,15 @@ export function CalendarOverviewWidget({
 
   return <div className="workspace-calendar-panel" data-testid="performer-calendar-overview">
     {loading ? <p className="timeline" role="status">Загружаем календарь…</p> : null}
-    {error ? <p role="alert" style={{ color: "var(--danger)" }}>{error}</p> : null}
-    {!loading && !error ? <MonthCalendar entries={slots} manageHref="#calendar-manage" /> : null}
+    {readError}
+    {calendarReady ? <MonthCalendar entries={slots} manageHref="#calendar-manage" /> : null}
     <div className="workspace-calendar-summary">
-      <span>Открытых слотов <strong>{openSlots.length}</strong></span>
+      <span>Открытых слотов <strong>{calendarReady ? openSlots.length : "—"}</strong></span>
       <span>Подтверждённых дат <strong>{confirmedDates}</strong></span>
-      {activeVacation ? <span>Отпуск до {activeVacation.ends_at ? formatWhen(activeVacation.ends_at) : "—"}</span> : null}
+      {calendarReady && activeVacation ? <span>Отпуск до {activeVacation.ends_at ? formatWhen(activeVacation.ends_at) : "—"}</span> : null}
       <a href="#supply-settings" onClick={() => { const details = document.getElementById("supply-settings"); if (details instanceof HTMLDetailsElement) details.open = true; }}>Импорт календаря и отпуск →</a>
     </div>
-    {openSlots.length ? (
+    {calendarReady && openSlots.length ? (
       <ul className="dashboard-list" data-testid="performer-open-slot-actions">
         {openSlots.slice(0, 12).map((slot) => (
           <li key={slot.id}>

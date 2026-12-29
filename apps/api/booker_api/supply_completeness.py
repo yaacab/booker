@@ -29,7 +29,8 @@ def supply_completeness(db: Session, org: Organization) -> dict:
         return {"score": 100, "items": [], "applicable": False, "eligible": False}
 
     if org.kind == "artist":
-        profile = db.query(Artist).filter(Artist.organization_id == org.id).first()
+        # Match the canonical first calendar target for organization-level readiness.
+        profile = db.query(Artist).filter(Artist.organization_id == org.id).order_by(Artist.id).first()
         eligibility = artist_publication_eligibility(db, profile) if profile else None
     else:
         profile = db.query(Venue).filter(Venue.organization_id == org.id).first()

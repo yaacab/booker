@@ -1,0 +1,32 @@
+/* Main role dashboards only; secondary cabinet routes keep their own geometry. */
+.site-content main.cabinet-reference[data-cabinet-section="home"] > .cabinet-hero > .cabinet-hero-actions > .btn {
+  min-height: 44px;
+}
+
+@media (max-width: 700px) {
+  .site-content main.cabinet-reference[data-cabinet-section="home"] > .cabinet-hero > .cabinet-hero-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .site-content main.cabinet-reference[data-cabinet-section="home"] > .cabinet-hero > .cabinet-hero-actions > .btn {
+    white-space: normal;
+  }
+
+  .site-content main.cabinet-reference[data-cabinet-section="home"] .dashboard-empty {
+    min-height: 0;
+    padding: 10px 4px;
+  }
+}
+
+
+/* A draft form spans the service card's price column, not just its title column. */
+.site-content .cabinet-reference .workspace-service-list .dashboard-action-card > .service-draft-editor {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+}
+.site-content .cabinet-reference .workspace-service-list .service-draft-editor :is(input,textarea,button) {
+  min-width: 0;
+  min-height: 44px;
+}

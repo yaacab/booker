@@ -11,14 +11,13 @@ export const PIECE_LABEL: Record<PieceId, string> = {
 
 export type Face =
   | { kind: "photo"; img: string; value: string; label?: string }
-  | { kind: "collage"; imgs: string[]; value: string; label?: string }
-  | { kind: "text"; text: string; sub?: string; label?: string };
+  | { kind: "collage"; imgs: string[]; value: string; label?: string; illustrative?: boolean }
+  | { kind: "text"; text: string; sub?: string; label?: string; img?: string; illustrative?: boolean };
 
 const NS = "http://www.w3.org/2000/svg";
 const C0: [number, number] = [360, 305];
 const R0 = 165, R1 = 330, N = 7, GAP = 16, FS = 1.3;
 export const VIEW = { x: -70, y: -60, w: 860, h: 730 };
-export const FINALE_IMAGE = "https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&fit=crop&w=1600&q=75";
 const IMG_BOX = { x: -90, y: -90, w: 900, h: 790 };
 
 const TH = (k: number) => ((-90 - 180 / N + (k * 360) / N) * Math.PI) / 180;
@@ -72,6 +71,119 @@ function txt(parent: Element, x: number, y: number, s: string, cls: string, size
   t.textContent = s;
   return t;
 }
+/** Measure the text with the same SVG font/styles that will be painted. */
+function svgTextWidth(parent: Element, value: string, cls: string, size: number) {
+  const probe = txt(parent, 0, 0, value, cls, size);
+  const width = probe.getComputedTextLength();
+  probe.remove();
+  return width;
+}
+/**
+ * Find the text-safe width from the real piece clip path, including the full
+ * glyph-height band. This is deliberately based on the actual SVG sector,
+ * not its rectangular bbox (which includes large areas outside a wedge).
+ */
+const sectorWidths = new WeakMap<SVGPathElement, Map<string, number>>();
+function sectorTextWidth(path: SVGPathElement, cx: number, y: number, halfHeight: number) {
+  let cache = sectorWidths.get(path);
+  if (!cache) { cache = new Map(); sectorWidths.set(path, cache); }
+  const key = `${cx}:${y}:${halfHeight}`;
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  let radius = 240;
+  const point = new DOMPoint();
+  // Text is middle-anchored, so use the smaller contiguous distance on
+  // either side of the centre for EVERY sampled row (including zero).
+  for (let i = 0; i <= 8 && radius > 0; i++) {
+    point.y = y - halfHeight + i * halfHeight / 4;
+    for (let dx = 0; dx <= radius; dx += 2) {
+      point.x = cx - dx;
+      if (!path.isPointInFill(point)) { radius = Math.max(0, dx - 2); break; }
+      point.x = cx + dx;
+      if (!path.isPointInFill(point)) { radius = Math.max(0, dx - 2); break; }
+    }
+  }
+  const width = Math.max(0, radius * 2 - 12);
+  cache.set(key, width);
+  return width;
+}
+function safeTextRow(path: SVGPathElement, cx: number, y: number, _centerY: number, halfHeight: number, minWidth = 0) {
+  const bandCenter = y - halfHeight * 0.4;
+  let best = { x: cx, y, width: sectorTextWidth(path, cx, bandCenter, halfHeight) };
+  // Angled sectors can narrow to a tab at the nominal axis. Centre the
+  // row in its neighbouring wide interior rather than clipping the text.
+  for (let dx = 10; dx <= 80 && best.width < minWidth + 8; dx += 10) {
+    for (const x of [cx - dx, cx + dx]) {
+      const width = sectorTextWidth(path, x, bandCenter, halfHeight);
+      if (width > best.width) best = { x, y, width };
+    }
+  }
+  return best;
+}
+function fittedLines(parent: Element, path: SVGPathElement, cx: number, y: number, raw: string,
+  cls: string, initialSize: number, lineHeight: number, maxLines: number, centerY: number) {
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return { lines: [] as string[], size: initialSize };
+  let size = initialSize;
+  const wrapAt = (fontSize: number) => {
+    const lines: string[] = []; let line = "";
+    for (const word of words) {
+      const row = lines.length;
+      const candidate = line ? `${line} ${word}` : word;
+      const width = safeTextRow(path, cx, y + row * lineHeight, centerY, fontSize * 0.8 + 4,
+        svgTextWidth(parent, candidate, cls, fontSize)).width;
+      if (line && svgTextWidth(parent, candidate, cls, fontSize) > width - 8) {
+        lines.push(line); line = word;
+      } else line = candidate;
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  const fits = (lines: string[], fontSize: number) => lines.every((line, i) =>
+    svgTextWidth(parent, line, cls, fontSize) + 8 <= safeTextRow(path, cx, y + i * lineHeight, centerY, fontSize * 0.8 + 4,
+      svgTextWidth(parent, line, cls, fontSize)).width);
+  let lines = wrapAt(size);
+  while ((lines.length > maxLines || !fits(lines, size)) && size > 19) {
+    size -= 1.5; lines = wrapAt(size);
+  }
+  if (lines.length > maxLines) {
+    lines = lines.slice(0, maxLines);
+    const last = lines[maxLines - 1];
+    const width = safeTextRow(path, cx, y + (maxLines - 1) * lineHeight, centerY, size * 0.8 + 4).width;
+    let shortened = last;
+    while (shortened && svgTextWidth(parent, `${shortened}…`, cls, size) > width) shortened = Array.from(shortened).slice(0, -1).join("");
+    lines[maxLines - 1] = shortened ? `${shortened}…` : "…";
+  }
+  return { lines, size };
+}
+function fittedText(parent: Element, path: SVGPathElement, cx: number, y: number, raw: string,
+  cls: string, size: number, lineHeight: number, maxLines: number, centerY: number, weight = 400) {
+  const layout = fittedLines(parent, path, cx, y, raw, cls, size, lineHeight, maxLines, centerY);
+  layout.lines.forEach((line, i) => {
+    const row = safeTextRow(path, cx, y + i * lineHeight, centerY, layout.size * 0.8 + 4,
+      svgTextWidth(parent, line, cls, layout.size));
+    const baseline = row.y, width = row.width;
+    let visible = line;
+    const node = txt(parent, row.x, baseline, visible, cls, layout.size, "middle", weight);
+    node.setAttribute("data-m04-safe-width", String(f(width)));
+    // Keep an extra typographic margin in case a web font finishes loading
+    // after this face was measured. The SVG clip still provides the hard edge.
+    const paintWidth = Math.max(0, width - 8);
+    if (node.getComputedTextLength() > paintWidth) {
+      // Avoid squeezing a long one-word name into illegible spacing. Its full
+      // value remains in the accessible label/title; only the visible line is elided.
+      let chars = Array.from(visible); visible = "…";
+      while (chars.length > 1) {
+        const candidate = `${chars.slice(0, -1).join("")}…`;
+        node.textContent = candidate;
+        if (node.getComputedTextLength() <= paintWidth) { visible = candidate; break; }
+        chars = chars.slice(0, -1);
+      }
+      node.textContent = visible;
+    }
+  });
+  return layout.lines;
+}
 export function wrap(s: string, max: number) {
   const out: string[] = []; let cur = "";
   for (const w of s.split(" ")) { if ((cur + " " + w).trim().length > max && cur) { out.push(cur); cur = w; } else cur = (cur + " " + w).trim(); }
@@ -108,7 +220,7 @@ export class M04Engine {
     const cg = el("g", { "clip-path": `url(#${uid}-c-core)` }, this.coreBob);
     const cb = bbox(ARC.flat());
     el("rect", { x: cb.x - 90, y: cb.y - 90, width: cb.w + 180, height: cb.h + 180, fill: `url(#${uid}-paper)`, opacity: 0.95 }, cg);
-    this.coreCont = el("image", { href: FINALE_IMAGE, ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
+    this.coreCont = el("image", { ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
     this.coreBev = el("path", { d: piecePath("core"), class: "m4-bevel", stroke: `url(#${uid}-bevel)` }, cg);
     for (const id of RING) this.buildPiece(id);
     this.outHalo = el("circle", { cx: C0[0], cy: C0[1], r: R1 + GAP + 5, fill: "none", stroke: "#ffd98f", "stroke-width": 22, opacity: 0, filter: `url(#${uid}-soft)` }, this.board);
@@ -124,7 +236,7 @@ export class M04Engine {
     const cg = el("g", { "clip-path": `url(#${this.uid}-c-${id})` }, bob);
     el("rect", { x: c.x - 90, y: c.y - 90, width: c.w + 180, height: c.h + 180, fill: "#f4eee5" }, cg);
     const face = el("g", { class: "m4-face" }, cg);
-    const cont = el("image", { href: FINALE_IMAGE, ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
+    const cont = el("image", { ...IMG_BOX, preserveAspectRatio: "xMidYMid slice", opacity: 0, class: "m4-muted" }, cg);
     const bevel = el("path", { d, class: "m4-bevel", stroke: `url(#${this.uid}-bevel)` }, cg);
     const seam = el("path", { d, class: "m4-seam" }, bob);
     const [cx, cy] = centerOf(id);
@@ -141,6 +253,15 @@ export class M04Engine {
     const p = this.pieces[id], c = CELLS[id], [cx, cy] = c.c, fs = FS, fc = p.face;
     while (fc.firstChild) fc.removeChild(fc.firstChild);
     const lbl = (F.label || PIECE_LABEL[id]).toUpperCase();
+    const displayLabel = F.label ? lbl : id === "date" ? "ДАТА" : id === "venue" ? (F.kind === "text" && F.sub && F.sub !== "площадка" && F.text !== "Позже" ? "ЗАЛ" : "МЕСТО") : lbl;
+    const clip = this.defs.querySelector(`#${this.uid}-c-${id} path`) as SVGPathElement;
+    const fullValue = F.kind === "text" ? [F.text, F.sub].filter(Boolean).join(" · ") : F.value;
+    const isIllustrative = "illustrative" in F && Boolean(F.illustrative);
+    const accessibleValue = `${F.label || PIECE_LABEL[id]}: ${fullValue}${isIllustrative ? " · иллюстрация" : ""} — изменить`;
+    p.g.setAttribute("aria-label", accessibleValue);
+    p.g.setAttribute("data-m04-piece", id);
+    p.g.setAttribute("data-m04-clip", `${this.uid}-c-${id}`);
+    const title = el("title", {}, fc); title.textContent = accessibleValue.replace(/ — изменить$/, "");
     if (F.kind === "photo" || F.kind === "collage") {
       const imgs = F.kind === "photo" ? [F.img] : F.imgs, X = c.x - 60, W = c.w + 120;
       imgs.forEach((src, k) => {
@@ -149,14 +270,21 @@ export class M04Engine {
         if (k) el("line", { x1: f(X + (k * W) / imgs.length), x2: f(X + (k * W) / imgs.length), y1: c.y - 60, y2: c.y + c.h + 60, stroke: "rgba(233,194,122,.8)", "stroke-width": 1.4 }, fc);
       });
       el("ellipse", { cx: f(cx), cy: f(cy + 4 * fs), rx: f(c.w * 0.38), ry: f(32 * fs), fill: "rgba(36,18,8,.46)", filter: `url(#${this.uid}-soft)` }, fc);
-      txt(fc, cx, cy - 10 * fs, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : lbl, "m4-t-k", 9.5 * fs);
-      wrap(F.value, F.kind === "collage" ? 12 : 15).slice(0, 2).forEach((l, i) => txt(fc, cx, cy + 12 * fs + i * 19 * fs, l, "m4-t-v", (F.kind === "collage" ? 16 : 19) * fs));
+      fittedText(fc, clip, cx, cy - 30, F.kind === "collage" ? `АРТИСТЫ · ${imgs.length}` : displayLabel,
+        "m4-t-k", 19, 19, 1, cy, 600);
+      if (F.kind === "collage" && F.illustrative) fittedText(fc, clip, cx, cy - 53, "ПРИМЕР", "m4-t-illustration", 14, 16, 1, cy, 600);
+      fittedText(fc, clip, cx, cy - 2, F.value, "m4-t-v", 22, 27, 3, cy, 500);
     } else {
       el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: `url(#${this.uid}-paper)` }, fc);
-      txt(fc, cx, cy - 18 * fs, lbl, "m4-t-k m4-dark", 9.5 * fs);
-      txt(fc, cx, cy + 10 * fs, F.text, "m4-t-big", (F.text.length > 7 ? 22 : 28) * fs);
-      el("circle", { cx: f(cx), cy: f(cy + 21 * fs), r: 1.8 * fs, fill: "#c9a467" }, fc);
-      if (F.sub) txt(fc, cx, cy + 36 * fs, F.sub.toUpperCase(), "m4-t-sub", 8.5 * fs);
+      if (F.img) {
+        el("image", { href: F.img, x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, preserveAspectRatio: "xMidYMid slice", class: "m4-interior-face" }, fc);
+        el("rect", { x: c.x - 60, y: c.y - 60, width: c.w + 120, height: c.h + 120, fill: "rgba(255,250,242,.70)", class: "m4-interior-wash" }, fc);
+      }
+      fittedText(fc, clip, cx, cy - 30, displayLabel, "m4-t-k m4-dark", 19, 19, 1, cy, 600);
+      if (F.illustrative) fittedText(fc, clip, cx, cy - 53, "ПРИМЕР", "m4-t-illustration", 14, 16, 1, cy, 600);
+      const primary = fittedText(fc, clip, cx, cy - 3, F.text, "m4-t-big", 22, 27, 2, cy, 500);
+      const subY = cy - 3 + primary.length * 27 + 1;
+      if (F.sub) fittedText(fc, clip, cx, subY, id === "rider" && F.sub === "требований" ? "ТРЕБ." : F.sub.toUpperCase(), "m4-t-sub", 15, 20, id === "venue" ? 1 : 2, cy, 500);
     }
   }
 
@@ -277,13 +405,16 @@ export class M04Engine {
   }
 
   /** finale part 1: settle, close the air gaps, dissolve seams into one muted picture */
-  async assemble() {
+  async assemble(art: Promise<string>) {
     const settle = (b: SVGGElement) => {
       const m = getComputedStyle(b).transform; b.classList.add("is-still"); b.style.transform = "";
       return m && m !== "none" ? this.anim(b, [{ transform: m }, { transform: "none" }], 420, "ease-out") : Promise.resolve();
     };
     await Promise.all([...RING.map((id) => settle(this.pieces[id].bob)), settle(this.coreBob)]);
     await Promise.all(RING.map((id) => this.move(id, this.sockPose(id, 0), 700, { ease: "cubic-bezier(.3,.7,.2,1)" })));
+    const src = await art;
+    this.coreCont.setAttribute("href", src);
+    for (const id of RING) this.pieces[id].cont.setAttribute("href", src);
     await Promise.all([
       this.anim(this.coreCont, [{ opacity: 0 }, { opacity: 1 }], 600, "ease-out"), this.anim(this.coreBev, [{ opacity: 1 }, { opacity: 0 }], 600),
       ...RING.map((id, i) => this.anim(this.pieces[id].cont, [{ opacity: 0 }, { opacity: 1 }], 600, "ease-out", reduced() ? 0 : i * 60)),

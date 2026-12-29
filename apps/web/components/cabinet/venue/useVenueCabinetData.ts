@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, getActiveOrg, getToken, setActiveOrg, trackClientEvent } from "@/lib/api";
 import { cabinetPathForKind } from "@/lib/cabinetRoutes";
 import type {
@@ -24,6 +24,17 @@ const COMPLETED_STATUSES = new Set(["Completed"]);
 const CANCELLED_STATUSES = new Set(["Cancelled", "Declined", "Expired"]);
 const NEGOTIATION_STATUSES = new Set(["Negotiation", "DateHeld", "AwaitingContract", "AwaitingPayment"]);
 
+async function readDealRooms(ids: string[]) {
+  const results = await Promise.all(ids.map(async (id) => ({
+    id,
+    room: await api<VenueDealRoom>(`/deal-room/${encodeURIComponent(id)}`).catch(() => null),
+  })));
+  return {
+    rooms: results.map(({ room }) => room).filter((room): room is VenueDealRoom => room != null),
+    failedIds: results.filter(({ room }) => room == null).map(({ id }) => id),
+  };
+}
+
 export function useVenueCabinetData() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
@@ -35,8 +46,12 @@ export function useVenueCabinetData() {
   const [requests, setRequests] = useState<VenueRequest[]>([]);
   const [bookings, setBookings] = useState<VenueBooking[]>([]);
   const [dealRooms, setDealRooms] = useState<VenueDealRoom[]>([]);
+  const [failedDealRoomIds, setFailedDealRoomIds] = useState<string[]>([]);
+  const [dealRoomsLoading, setDealRoomsLoading] = useState(false);
+  const dealRoomLoadVersion = useRef(0);
   const [completeness, setCompleteness] = useState<ProfileCompleteness | null>(null);
   const [halls, setHalls] = useState<VenueHallTarget[]>([]);
+  const [offerError, setOfferError] = useState<{ requestId: string; message: string } | null>(null);
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -45,6 +60,8 @@ export function useVenueCabinetData() {
       setReady(true);
       return;
     }
+    const version = ++dealRoomLoadVersion.current;
+    setDealRoomsLoading(true);
     try {
       const me = await api<{
         email: string;
@@ -79,20 +96,35 @@ export function useVenueCabinetData() {
       setCompleteness(comp);
       setHalls(targets.items);
       const activeBookings = bk.items.filter((b) => ACTIVE_DEAL_STATUSES.has(b.status));
-      const rooms = await Promise.all(
-        activeBookings.map((b) =>
-          api<VenueDealRoom>(`/deal-room/${b.id}`).catch(() => null),
-        ),
-      );
-      setDealRooms(rooms.filter((r): r is VenueDealRoom => r != null));
+      const result = await readDealRooms(activeBookings.map((b) => b.id));
+      if (version !== dealRoomLoadVersion.current) return;
+      setDealRooms(result.rooms);
+      setFailedDealRoomIds(result.failedIds);
       trackClientEvent("cabinet.viewed", { kind: "venue" });
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка");
+      if (version === dealRoomLoadVersion.current) setError(err instanceof Error ? err.message : "Ошибка");
     } finally {
-      setReady(true);
+      if (version === dealRoomLoadVersion.current) {
+        setDealRoomsLoading(false);
+        setReady(true);
+      }
     }
   }, [router]);
+
+  async function retryDealRooms() {
+    if (dealRoomsLoading || !failedDealRoomIds.length || getActiveOrg() !== orgId) return;
+    const version = ++dealRoomLoadVersion.current;
+    setDealRoomsLoading(true);
+    try {
+      const result = await readDealRooms(failedDealRoomIds);
+      if (version !== dealRoomLoadVersion.current || getActiveOrg() !== orgId) return;
+      setDealRooms((current) => [...current.filter((room) => !failedDealRoomIds.includes(room.booking_id)), ...result.rooms]);
+      setFailedDealRoomIds(result.failedIds);
+    } finally {
+      if (version === dealRoomLoadVersion.current) setDealRoomsLoading(false);
+    }
+  }
 
   useEffect(() => {
     void load();
@@ -218,13 +250,14 @@ export function useVenueCabinetData() {
     !profileIncomplete;
 
   async function sendOffer(item: VenueRequest, amount?: number) {
+    setOfferError(null);
     if (!item.slot_id) {
-      setError("Нет свободного слота для оффера");
+      setOfferError({ requestId: item.id, message: "Нет свободного слота для оффера" });
       return;
     }
     const honorarium = amount ?? item.honorarium_rub;
     if (!honorarium || honorarium <= 0) {
-      setError("Укажите сумму предложения");
+      setOfferError({ requestId: item.id, message: "Укажите сумму предложения" });
       return;
     }
     setOfferBusy(item.id);
@@ -235,8 +268,8 @@ export function useVenueCabinetData() {
       });
       trackClientEvent("cabinet.offer_sent", { request_id: item.id });
       window.location.href = `/deals/${res.booking_id}`;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось ответить");
+    } catch {
+      setOfferError({ requestId: item.id, message: "Не удалось создать предложение. Попробуйте ещё раз." });
     } finally {
       setOfferBusy(null);
     }
@@ -253,6 +286,9 @@ export function useVenueCabinetData() {
     awaitingResponse,
     expiringOffers,
     activeHolds,
+    dealRoomsPartial: failedDealRoomIds.length > 0,
+    dealRoomsLoading,
+    retryDealRooms,
     upcomingEvents,
     calendarConflicts,
     profileIncomplete,
@@ -265,6 +301,7 @@ export function useVenueCabinetData() {
     requests,
     empty,
     offerBusy,
+    offerError,
     sendOffer,
     reload: load,
   };

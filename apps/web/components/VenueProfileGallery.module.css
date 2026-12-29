@@ -1,0 +1,31 @@
+/* Only secondary public venue photos. Keep the existing cover and all other
+   photo treatments unchanged, and reserve room even if an image fails. */
+.gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.frame {
+  min-width: 0;
+  aspect-ratio: 8 / 5;
+  overflow: hidden;
+  border: 1px solid var(--edition-line);
+  border-radius: 14px;
+  background: var(--edition-panel);
+}
+.frame img, .placeholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.placeholder {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--edition-muted);
+  font-size: 13px;
+}

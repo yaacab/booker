@@ -119,6 +119,9 @@
   object-fit: cover;
   filter: sepia(0.2) saturate(0.78) contrast(1.04) brightness(0.97);
 }
+/* The existing warm gradient remains if external artwork cannot load. */
+.bk-root :is(img, image)[data-unavailable] { visibility: hidden; }
+.bk-root .bk-avatars img[data-unavailable] { display: none; }
 .bk-photo::after {
   content: "";
   position: absolute;
