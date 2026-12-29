@@ -53,6 +53,7 @@ test("Deal Room chat sends stable idempotency keys, preserving the draft after a
 
     const message = "E2E Уточните время монтажа";
     await submit(message, 200);
+    await expect(page.getByRole("tab", { name: "Чат" })).toHaveAttribute("aria-selected", "true");
     await expect(input).toHaveValue("");
     await expect(page.locator(".msg.chat").filter({ hasText: message })).toHaveCount(1);
     expect(posts[0].idempotency_key).toBeTruthy();
@@ -73,6 +74,7 @@ test("Deal Room chat sends stable idempotency keys, preserving the draft after a
     const retried = page.waitForResponse(r => r.url() === API_BASE + chatPath && r.request().method() === "POST");
     await send.click();
     expect((await retried).status()).toBe(200);
+    await expect(page.getByRole("tab", { name: "Чат" })).toHaveAttribute("aria-selected", "true");
     await expect(input).toHaveValue("");
     await expect(page.locator(".msg.chat").filter({ hasText: message })).toHaveCount(2);
     expect(posts[2]).toEqual(posts[1]);

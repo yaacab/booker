@@ -107,6 +107,7 @@ export default function DealPage() {
   const [readPending, setReadPending] = useState(false);
   const readInFlight = useRef(false);
   const readGeneration = useRef(0);
+  const loadedScope = useRef<{ bookingId: string; token: string | null; orgId: string | null } | null>(null);
   const [message, setMessage] = useState("");
   const [disputeCategory, setDisputeCategory] = useState("no_show");
   const [quoteOpen, setQuoteOpen] = useState(false);
@@ -135,8 +136,16 @@ export default function DealPage() {
     const bookingId = params.id;
     const token = getToken();
     const orgId = getActiveOrg();
+    const previousScope = loadedScope.current;
+    const scopeChanged = previousScope !== null && (
+      previousScope.bookingId !== bookingId || previousScope.token !== token || previousScope.orgId !== orgId
+    );
     const generation = ++readGeneration.current;
-    clearRoomState();
+    setRoom(null);
+    if (scopeChanged) {
+      clearRoomState();
+      loadedScope.current = null;
+    }
     setReadError(null);
     setReadPending(true);
     readInFlight.current = true;
@@ -145,14 +154,17 @@ export default function DealPage() {
       if (generation !== readGeneration.current || params.id !== bookingId) return;
       if (getToken() !== token || getActiveOrg() !== orgId) {
         clearRoomState();
+        loadedScope.current = null;
         setReadError({ message: "Доступ к сделке изменился. Откройте её заново.", retryable: false });
         return;
       }
       if (next.booking_id !== bookingId) throw new ApiError("Сделка недоступна", 404);
+      loadedScope.current = { bookingId, token, orgId };
       setRoom(next);
     } catch (err) {
       if (generation === readGeneration.current && params.id === bookingId) {
         clearRoomState();
+        loadedScope.current = null;
         const sameScope = getToken() === token && getActiveOrg() === orgId;
         const message = sameScope
           ? err instanceof Error ? err.message : "Нет доступа"
