@@ -107,6 +107,7 @@ export default function DealPage() {
   const [readPending, setReadPending] = useState(false);
   const readInFlight = useRef(false);
   const readGeneration = useRef(0);
+  const readScope = useRef<{ bookingId: string; token: string | null; orgId: string | null } | null>(null);
   const loadedScope = useRef<{ bookingId: string; token: string | null; orgId: string | null } | null>(null);
   const [message, setMessage] = useState("");
   const [disputeCategory, setDisputeCategory] = useState("no_show");
@@ -132,6 +133,17 @@ export default function DealPage() {
     messageSending.current = false;
   }
 
+  function invalidateScope() {
+    readGeneration.current += 1;
+    readInFlight.current = false;
+    readScope.current = null;
+    loadedScope.current = null;
+    clearRoomState();
+    setBusy(false);
+    setReadPending(false);
+    setReadError({ message: "Доступ к сделке изменился. Откройте её заново.", retryable: false });
+  }
+
   async function load() {
     const bookingId = params.id;
     const token = getToken();
@@ -141,6 +153,7 @@ export default function DealPage() {
       previousScope.bookingId !== bookingId || previousScope.token !== token || previousScope.orgId !== orgId
     );
     const generation = ++readGeneration.current;
+    readScope.current = { bookingId, token, orgId };
     setRoom(null);
     if (scopeChanged) {
       clearRoomState();
@@ -153,18 +166,18 @@ export default function DealPage() {
       const next = await api<Room>(`/deal-room/${bookingId}`);
       if (generation !== readGeneration.current || params.id !== bookingId) return;
       if (getToken() !== token || getActiveOrg() !== orgId) {
-        clearRoomState();
-        loadedScope.current = null;
-        setReadError({ message: "Доступ к сделке изменился. Откройте её заново.", retryable: false });
+        invalidateScope();
         return;
       }
       if (next.booking_id !== bookingId) throw new ApiError("Сделка недоступна", 404);
       loadedScope.current = { bookingId, token, orgId };
+      readScope.current = null;
       setRoom(next);
       setError("");
     } catch (err) {
       if (generation === readGeneration.current && params.id === bookingId) {
         clearRoomState();
+        readScope.current = null;
         loadedScope.current = null;
         const sameScope = getToken() === token && getActiveOrg() === orgId;
         const message = sameScope
@@ -179,6 +192,7 @@ export default function DealPage() {
     } finally {
       if (generation === readGeneration.current) {
         readInFlight.current = false;
+        readScope.current = null;
         setReadPending(false);
       }
     }
@@ -188,6 +202,19 @@ export default function DealPage() {
     void load();
     trackClientEvent("deal.room.opened", { booking_id: params.id });
   }, [params.id]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea && event.storageArea !== window.localStorage) return;
+      if (event.key !== null && event.key !== "booker.token" && event.key !== "booker.org") return;
+      const scope = readScope.current ?? loadedScope.current;
+      if (!scope) return;
+      if (scope.token === getToken() && scope.orgId === getActiveOrg()) return;
+      invalidateScope();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // The Deal Room layout owns the neutral tab title. Private event names
   // stay in the authorized room body, not browser history or tab previews.
@@ -223,16 +250,38 @@ export default function DealPage() {
   }, [quoteOpen]);
 
   async function act(fn: () => Promise<unknown>) {
+    const scope = loadedScope.current;
+    if (!scope || scope.bookingId !== params.id || scope.token !== getToken() || scope.orgId !== getActiveOrg()) {
+      invalidateScope();
+      return;
+    }
     setBusy(true);
     setNotice("");
     try {
       await fn();
+      if (loadedScope.current !== scope || scope.token !== getToken() || scope.orgId !== getActiveOrg()) {
+        if (loadedScope.current === scope) invalidateScope();
+        return;
+      }
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка");
+      if (loadedScope.current === scope && scope.token === getToken() && scope.orgId === getActiveOrg()) {
+        setError(err instanceof Error ? err.message : "Ошибка");
+      } else if (loadedScope.current === scope) {
+        invalidateScope();
+      }
     } finally {
       setBusy(false);
     }
+  }
+
+  function refreshIfCurrent() {
+    const scope = loadedScope.current;
+    if (!scope || scope.bookingId !== params.id || scope.token !== getToken() || scope.orgId !== getActiveOrg()) {
+      invalidateScope();
+      return;
+    }
+    void load();
   }
 
   const readRecovery = readError ? <>
@@ -510,7 +559,7 @@ export default function DealPage() {
               <DealReviewPanel
                 bookingId={room.booking_id}
                 reviews={room.reviews ?? null}
-                onChanged={() => void load()}
+                onChanged={refreshIfCurrent}
               />
               <section className="deal-recent-messages card"><div className="deal-content-heading"><h2>Последние сообщения</h2><button type="button" className="deal-text-link" onClick={() => { setTab("chat"); requestAnimationFrame(() => document.getElementById("deal-tab-chat")?.focus()); }}>Открыть чат ↗</button></div>{room.messages.length ? room.messages.slice(-2).map((item) => <div className={`msg ${item.kind === "system" ? "system" : item.kind === "operator" ? "operator" : "chat"}`} key={item.id}><strong>{item.kind === "system" ? "Система" : item.kind === "operator" ? "Оператор" : "Участник"}</strong><p>{item.body}</p></div>) : <p className="timeline">Обсудите с участниками детали события. Переписка останется в сделке.</p>}</section>
             </div>

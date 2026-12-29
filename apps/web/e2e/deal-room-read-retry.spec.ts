@@ -173,3 +173,180 @@ test("Deal Room hides previously loaded actions when a refresh is denied", async
     await context.close();
   }
 });
+
+test("Deal Room clears its scope after a real workspace switch and logout in another tab", async ({ browser, request, baseURL }, info) => {
+  test.setTimeout(150_000);
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);
+  expect(process.env.BOOKER_PAYMENT_PROVIDER).toBe("stub");
+  expect(process.env.BOOKER_EMAIL_PROVIDER).toBe("disabled");
+  const api = new URL(API_BASE), web = new URL(baseURL!);
+  expect([api.hostname, web.hostname]).toEqual(["127.0.0.1", "127.0.0.1"]);
+  const startsAt = new Date(Date.now() + 50 * 86_400_000);
+  const seed = await seedNegotiation(request, { slotStartsAt: startsAt.toISOString(), slotEndsAt: new Date(startsAt.getTime() + 4 * 3_600_000).toISOString() });
+  await postJson(request, `/offers/${seed.offerId}/ack`, seed.owner.token, { side: "supplier", quote_id: seed.quoteId }, seed.owner.orgId);
+  await postJson(request, `/offers/${seed.offerId}/ack`, seed.customer.token, { side: "customer", quote_id: seed.quoteId }, seed.customer.orgId);
+  const otherOrg = await postJson<{ id: string }>(request, "/orgs", seed.customer.token, {
+    name: `E2E Cross-tab ${Date.now()}`, kind: "customer", confirm_another_workspace: true,
+  });
+  const path = `/deal-room/${seed.bookingId}`;
+  const before = await getJson<Room>(request, path, seed.customer.token, seed.customer.orgId);
+  expect(before.status).toBe("Negotiation");
+
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: "block", proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1" } });
+  let releaseHeldRead = () => {};
+  let releasePendingHold = () => {};
+  try {
+    let blockedHoldPosts = 0;
+    let syntheticHoldPosts = 0;
+    let activeOrgPosts = 0;
+    let unexpectedWrites: string[] = [];
+    let holdNextRead = false;
+    let roomReads = 0;
+    let deferNextHold = false;
+    let heldReadStarted = () => {};
+    let heldReadPromise = Promise.resolve();
+    let readGate = Promise.resolve();
+    let holdAckGate = Promise.resolve();
+    await context.route(/^https?:\/\//, async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin === web.origin) return route.continue();
+      if (url.origin !== api.origin) return route.abort();
+      const method = req.method();
+      if (url.pathname === `/bookings/${seed.bookingId}/hold` && method === "POST") {
+        if (deferNextHold) {
+          deferNextHold = false;
+          syntheticHoldPosts += 1;
+          await holdAckGate;
+          return route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": web.origin }, json: { status: "synthetic acknowledgement" } });
+        }
+        blockedHoldPosts += 1;
+        return route.abort();
+      }
+      if (url.pathname === "/me/active-org" && method === "POST") {
+        activeOrgPosts += 1;
+        return route.continue();
+      }
+      if (url.pathname === "/analytics/events" && method === "POST") return route.fulfill({ status: 204, headers: { "Access-Control-Allow-Origin": web.origin } });
+      if (url.pathname === path && method === "GET") roomReads += 1;
+      if (url.pathname === path && method === "GET" && holdNextRead) {
+        holdNextRead = false;
+        const response = await route.fetch();
+        heldReadStarted();
+        await readGate;
+        try { await route.fulfill({ response }); } catch { /* scope invalidation may cancel this synthetic read */ }
+        return;
+      }
+      if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+        unexpectedWrites.push(`${method} ${url.pathname}`);
+        return route.abort();
+      }
+      return route.continue();
+    });
+
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.addEventListener("storage", event => {
+        if (!event.isTrusted) return;
+        if (event.key !== "booker.org" && event.key !== "booker.token") return;
+        const state = window as Window & { __staleDealActionAttempted?: boolean };
+        if (state.__staleDealActionAttempted) return;
+        const staleHold = Array.from(document.querySelectorAll("button")).find(button => button.textContent?.trim() === "Удержать дату");
+        if (staleHold) {
+          state.__staleDealActionAttempted = true;
+          staleHold.click();
+        }
+      });
+    });
+    await injectSession(page, seed.customer.token, seed.customer.orgId);
+    await page.goto(`/deals/${seed.bookingId}`);
+    const main = page.locator("main.deal-reference-page");
+    await expect(main.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+    const hold = main.getByRole("button", { name: "Удержать дату", exact: true });
+    await expect(hold).toBeVisible();
+    await page.evaluate(orgId => window.dispatchEvent(new StorageEvent("storage", { key: "booker.org", newValue: orgId, storageArea: localStorage })), seed.customer.orgId);
+    await expect(main.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+
+    const second = await context.newPage();
+    await second.setViewportSize({ width: 1440, height: 900 });
+    await second.goto("/profile");
+    const switcher = second.getByLabel("Рабочее пространство");
+    await expect(switcher).toBeVisible();
+    await expect(switcher).toHaveValue(seed.customer.orgId);
+    const switchTo = async (orgId: string) => {
+      const switched = second.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/me/active-org" && r.status() === 200);
+      const navigated = second.waitForNavigation({ waitUntil: "domcontentloaded" });
+      await switcher.selectOption(orgId);
+      await Promise.all([switched, navigated]);
+      await expect(second.getByLabel("Рабочее пространство")).toHaveValue(orgId);
+      await expect.poll(() => page.evaluate(() => localStorage.getItem("booker.org"))).toBe(orgId);
+    };
+
+    await switchTo(otherOrg.id);
+    await expect.poll(() => page.evaluate(() => (window as Window & { __staleDealActionAttempted?: boolean }).__staleDealActionAttempted)).toBe(true);
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Удержать дату", exact: true })).toHaveCount(0);
+    await expect(page.locator("main [role=alert]")).toContainText("Доступ к сделке изменился");
+    await expect(page).toHaveTitle("Deal Room · Букер");
+    expect(blockedHoldPosts).toBe(0);
+    await page.screenshot({ path: info.outputPath("after-real-workspace-switch-cleared.png"), fullPage: true });
+
+    // A same-scope storage signal must leave the authorized room intact.
+    await switchTo(seed.customer.orgId);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+    await page.evaluate(orgId => window.dispatchEvent(new StorageEvent("storage", { key: "booker.org", newValue: orgId, storageArea: localStorage })), seed.customer.orgId);
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+
+    // A write already in flight is intercepted locally; its late acknowledgement must not trigger a new room read.
+    holdAckGate = new Promise<void>(resolve => { releasePendingHold = resolve; });
+    deferNextHold = true;
+    const readsBeforePendingWrite = roomReads;
+    const pendingHold = page.locator(".sticky-cta").getByRole("button", { name: "Удержать дату", exact: true });
+    await expect(pendingHold).toBeEnabled();
+    await pendingHold.click();
+    await expect.poll(() => syntheticHoldPosts).toBe(1);
+    await switchTo(otherOrg.id);
+    releasePendingHold();
+    await expect(page.locator("main [role=alert]")).toContainText("Доступ к сделке изменился");
+    await expect.poll(() => roomReads).toBe(readsBeforePendingWrite);
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+
+    // A delayed real scoped read cannot restore room data after the next cross-tab switch.
+    await switchTo(seed.customer.orgId);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+    holdNextRead = true;
+    heldReadPromise = new Promise<void>(resolve => { heldReadStarted = resolve; });
+    readGate = new Promise<void>(resolve => { releaseHeldRead = resolve; });
+    await page.reload();
+    await heldReadPromise;
+    await switchTo(otherOrg.id);
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+    releaseHeldRead();
+    await expect(page.locator("main [role=alert]")).toContainText("Доступ к сделке изменился");
+    await page.waitForTimeout(100);
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Удержать дату", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("delayed-read-did-not-restore-room.png"), fullPage: true });
+
+    await switchTo(seed.customer.orgId);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toBeVisible();
+    await second.getByRole("button", { name: "Выйти", exact: true }).first().click();
+    await expect(second).toHaveURL(/\/$/);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("booker.token"))).toBeNull();
+    await expect(page.getByRole("heading", { name: before.event_title, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Удержать дату", exact: true })).toHaveCount(0);
+    await expect(page.locator("main [role=alert]")).toContainText("Доступ к сделке изменился");
+    await page.screenshot({ path: info.outputPath("after-real-logout-cleared.png"), fullPage: true });
+    expect(blockedHoldPosts).toBe(0);
+    expect(syntheticHoldPosts).toBe(1);
+    expect(activeOrgPosts).toBe(6);
+    expect(unexpectedWrites).toEqual([]);
+  } finally {
+    releaseHeldRead();
+    releasePendingHold();
+    await context.close();
+  }
+});
