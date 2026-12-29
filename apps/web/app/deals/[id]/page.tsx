@@ -189,12 +189,8 @@ export default function DealPage() {
     trackClientEvent("deal.room.opened", { booking_id: params.id });
   }, [params.id]);
 
-  useEffect(() => {
-    const currentRoom = room?.booking_id === params.id ? room : null;
-    document.title = currentRoom?.event_title
-      ? `${currentRoom.event_title} · Deal Room · Букер`
-      : "Deal Room · Букер";
-  }, [params.id, room?.booking_id, room?.event_title]);
+  // The Deal Room layout owns the neutral tab title. Private event names
+  // stay in the authorized room body, not browser history or tab previews.
 
   useEffect(() => {
     if (!quoteOpen) return;

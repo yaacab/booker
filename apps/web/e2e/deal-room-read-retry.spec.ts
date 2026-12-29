@@ -51,7 +51,7 @@ test("Deal Room read failure and recovery, actual held customer and supplier",as
         else {await retry.focus();await page.keyboard.press("Enter");}
         expect((await recovered).status()).toBe(200);
         const main=page.locator("main.deal-reference-page");await expect(main.getByRole("heading",{name:before.event_title,exact:true})).toBeVisible();
-        await expect(page).toHaveTitle(`${before.event_title} · Deal Room · Букер`);
+        await expect(page).toHaveTitle("Deal Room · Букер");
         await expect(main.locator(".deal-head-meta")).toContainText(party.role==="customer"?"заказчик":"исполнитель");
         await expect(main.getByRole("group",{name:"Текущее предложение"}).getByText(money(before.quote.total_rub),{exact:true})).toBeVisible();
         await expect(main.getByRole("list",{name:"Этапы сделки"}).locator('[aria-current="step"]')).toContainText("Дата удерживается");
