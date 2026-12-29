@@ -175,7 +175,10 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // Message routes have exact role-specific server metadata; let Next own their title.
-    if (!/^\/cabinet\/(customer|performer|venue)\/messages\/?$/.test(path)) {
+    // Public profile titles include the resource name from generateMetadata; do not
+    // replace them with a generic client title while the profile request loads/retries.
+    const hasServerProfileTitle = /^\/(artists|venues)\/[^/]+\/?$/.test(path);
+    if (!hasServerProfileTitle && !/^\/cabinet\/(customer|performer|venue)\/messages\/?$/.test(path)) {
       let title = tabTitle(path);
       if (path.startsWith("/search")) {
         const city = new URLSearchParams(window.location.search).get("city");

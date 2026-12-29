@@ -152,10 +152,6 @@ export function ArtistProfileClient() {
     };
   }, [eventId]);
 
-  useEffect(() => {
-    if (data?.name) document.title = `${data.name} · Букер`;
-  }, [data]);
-
   async function request() {
     if (!getToken()) {
       const q = new URLSearchParams(window.location.search);

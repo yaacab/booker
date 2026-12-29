@@ -195,10 +195,6 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
     };
   }, [data?.organization_id]);
 
-  useEffect(() => {
-    if (data?.name) document.title = `${data.name} · Букер`;
-  }, [data]);
-
   async function createHall(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const id = venueId || data?.id;
