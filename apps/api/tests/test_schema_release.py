@@ -140,7 +140,8 @@ def test_available_c8_baseline_copy_upgrades_without_touching_original(tmp_path)
         assert db.execute("SELECT id,body FROM support_tickets").fetchone() == ("ticket", "Сохранить")
 
 
-def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch):
+@pytest.mark.parametrize("target_head", ["ffbc123cd4e6", "a57e89fb0ac3"])
+def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch, target_head):
     source = tmp_path / "baseline.db"
     cfg = Config(str(ROOT / "apps/api/alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", f"sqlite:///{source}")
@@ -195,7 +196,7 @@ def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch):
     before_restore = (restored / "booker.db").read_bytes()
     result = rehearse_sqlite(
         restored / "booker.db", tmp_path / "candidate.db",
-        source_revision="c8d9e0f1a2b3", target_head="ffbc123cd4e6", archive=archive,
+        source_revision="c8d9e0f1a2b3", target_head=target_head, archive=archive,
         backup_evidence=Path(str(archive) + ".evidence.json"),
         restore_evidence=backups / ".ops-restore.json",
         alembic_ini=ROOT / "apps/api/alembic.ini",
@@ -205,7 +206,7 @@ def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch):
     assert result["critical"]["bookings"]["count"] == 1
     assert result["critical"]["payments"]["count"] == 1
     assert (restored / "booker.db").read_bytes() == before_restore
-    assert sqlite_state(tmp_path / "candidate.db") == "ffbc123cd4e6"
+    assert sqlite_state(tmp_path / "candidate.db") == target_head
     with sqlite3.connect(tmp_path / "candidate.db") as db:
         assert db.execute("SELECT total_rub, advance_rub, balance_rub FROM offer_versions "
                           "WHERE id='version'").fetchone() == (1100, 1100, 0)
@@ -230,7 +231,7 @@ def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch):
     with pytest.raises(SchemaReleaseError, match="differs from restored archive"):
         rehearse_sqlite(
             forged / "booker.db", tmp_path / "forged-output.db",
-            source_revision="c8d9e0f1a2b3", target_head="ffbc123cd4e6", archive=archive,
+            source_revision="c8d9e0f1a2b3", target_head=target_head, archive=archive,
             backup_evidence=Path(str(archive) + ".evidence.json"),
             restore_evidence=backups / ".ops-restore.json",
             alembic_ini=ROOT / "apps/api/alembic.ini",
@@ -245,7 +246,7 @@ def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch):
     with pytest.raises(SchemaReleaseError, match="sidecar state"):
         rehearse_sqlite(
             wal_source / "booker.db", tmp_path / "wal-output.db",
-            source_revision="c8d9e0f1a2b3", target_head="ffbc123cd4e6", archive=archive,
+            source_revision="c8d9e0f1a2b3", target_head=target_head, archive=archive,
             backup_evidence=Path(str(archive) + ".evidence.json"),
             restore_evidence=backups / ".ops-restore.json",
             alembic_ini=ROOT / "apps/api/alembic.ini",
@@ -261,7 +262,7 @@ def test_v2_sealed_backup_restore_then_copy_rehearsal(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="synthetic migration failure"):
         rehearse_sqlite(
             restored / "booker.db", failed, source_revision="c8d9e0f1a2b3",
-            target_head="ffbc123cd4e6", archive=archive,
+            target_head=target_head, archive=archive,
             backup_evidence=Path(str(archive) + ".evidence.json"),
             restore_evidence=backups / ".ops-restore.json",
             alembic_ini=ROOT / "apps/api/alembic.ini",
