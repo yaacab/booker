@@ -81,6 +81,7 @@ export default defineConfig(isolated, {
     "auth-ui-details.spec.ts",
     "artist-publication-ready-off.spec.ts",
     "artist-publication-evidence-explicit.spec.ts",
+    "artist-media-role-safe.spec.ts",
     "messages-preoffer.spec.ts",
     "search-nojs-fallback.spec.ts",
     "brand-scroll-menu.spec.ts",

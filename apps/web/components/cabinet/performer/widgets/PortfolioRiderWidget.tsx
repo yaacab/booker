@@ -14,6 +14,18 @@ type PortfolioRiderWidgetProps = {
   role: string;
 };
 
+function safePortfolioHref(value: string): string | null {
+  // Match the gallery's HTTPS / same-origin path restriction and reject URL
+  // spellings which browsers could normalize into an external origin.
+  if (!value || /[\x00-\x20\x7f\\]/.test(value)) return null;
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  if (!value.startsWith("https://")) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.hostname && !parsed.username && !parsed.password ? value : null;
+  } catch { return null; }
+}
+
 export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps) {
   const {
     profile,
@@ -42,6 +54,11 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
   const [editing, setEditing] = useState<string | null>(null);
   const [editingRider, setEditingRider] = useState(false);
 
+  const mediaUrl = typeof profile?.media_url === "string" ? profile.media_url.trim() : "";
+  const mediaHref = safePortfolioHref(mediaUrl);
+  const mediaHelp = role === "owner" || role === "admin"
+    ? "Настройте медиа в разделе публикации."
+    : "Подтвердить медиа может владелец или администратор организации.";
   const rider = profile?.rider || {};
   const completedProfileBookings = profile?.facts?.completed_profile_booking_count;
   const hasRider = Boolean(rider.format || rider.lineup || rider.tech);
@@ -113,15 +130,15 @@ export function PortfolioRiderWidget({ orgId, role }: PortfolioRiderWidgetProps)
                 </button>
               </li>
             ) : null}
-            {profile.media_url ? (
+            {mediaHref ? (
               <li>
                 ●{" "}
-                <a href={profile.media_url} target="_blank" rel="noopener noreferrer">
+                <a href={mediaHref} target="_blank" rel="noopener noreferrer">
                   Портфолио / медиа
                 </a>
               </li>
             ) : (
-              <li>○ Портфолио — добавьте ссылку через менеджера</li>
+              <li>○ {mediaUrl ? "Ссылка на портфолио некорректна." : "Портфолио — ссылка не добавлена."} {mediaHelp}</li>
             )}
           </ul>
 

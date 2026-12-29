@@ -29,8 +29,11 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
     setPublicationEnabled,
   } = usePerformerProfile(orgId, role);
 
+  const canEditEvidence = role === "owner" || role === "admin";
+
   async function onEvidence(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!canEditEvidence) return;
     const data = new FormData(e.currentTarget);
     const mediaUrl = String(data.get("media_url") || "").trim();
     const sourceUrl = String(data.get("media_source_url") || "").trim();
@@ -103,8 +106,7 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
             </ul>
           ) : null}
 
-          {canManage ? (
-            <>
+          {canEditEvidence ? (
               <form
                 key={profile.id}
                 className="cabinet-inline-form"
@@ -155,11 +157,18 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                   Календарь, дней вперёд
                   <input name="calendar_days" type="number" min={30} defaultValue={90} required />
                 </label>
+                {profile.publication_enabled === true && profile.publication_eligible === true ? (
+                  <p className="timeline">Карточка уже опубликована. Сохранение может изменить публичную карточку.</p>
+                ) : null}
                 <button type="submit" className="publication-action publication-secondary" disabled={tariffBusy}>
                   {tariffBusy ? "Сохраняем…" : "Сохранить доказательства"}
                 </button>
               </form>
+          ) : (
+            <p className="timeline">Подтвердить медиа может владелец или администратор организации.</p>
+          )}
 
+          {canManage ? (
               <div className="cabinet-hero-actions" style={{ marginTop: 12 }}>
                 <button
                   type="button"
@@ -175,7 +184,6 @@ export function PublicationWidget({ orgId, role, onChanged }: Props) {
                   {profile.publication_enabled ? "Снять с публикации" : "Опубликовать в каталоге"}
                 </button>
               </div>
-            </>
           ) : null}
           {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
         </>
