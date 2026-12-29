@@ -65,6 +65,8 @@ export default defineConfig(isolated, {
     "messages-hydration.spec.ts",
     "calendar-day-readability.spec.ts",
     "public-profile-retry.spec.ts",
+    "public-profile-title-owner.spec.ts",
+    "public-profile-title-missing.spec.ts",
     "public-profile-cta-copy.spec.ts",
     "public-profile-chrome.spec.ts",
     "event-focus-bottom-nav.spec.ts",
