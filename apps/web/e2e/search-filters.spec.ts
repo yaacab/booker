@@ -120,7 +120,7 @@ test.describe("Public search", () => {
       await route.fulfill({ json: {
         id, name, city: "Москва", verified: true, availability_mode: availabilityMode,
         halls: [{ id: "e03-hall", name: hall, capacity: 100 }], facts: { reviews: 0 }, tariffs: [],
-        slots: [{ id: "e03-slot", hall, status: "open", starts_at: new Date(starts).toISOString(),
+        slots: [{ id: "e03-slot", hall, hall_id: "e03-hall", status: "open", starts_at: new Date(starts).toISOString(),
           ends_at: new Date(starts + 3600_000).toISOString() }],
       } });
     });
