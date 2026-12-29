@@ -15,6 +15,7 @@ import { SlotList } from "@/components/SlotList";
 import { ProfileMedia } from "@/components/ProfileMedia";
 import { OrgReviewsBlock } from "@/components/profile/OrgReviewsBlock";
 import { HandoffArrival } from "@/components/scene/HandoffArrival";
+import { artistProfileTitle } from "@/lib/publicProfileTitle";
 
 type Slot = { id: string; starts_at: string; ends_at: string; status: string };
 type Artist = {
@@ -151,6 +152,10 @@ export function ArtistProfileClient() {
       cancelled = true;
     };
   }, [eventId]);
+
+  useEffect(() => {
+    if (data?.name) document.title = artistProfileTitle(data.name);
+  }, [data?.name]);
 
   async function request() {
     if (!getToken()) {

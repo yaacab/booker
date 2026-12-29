@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ArtistProfileClient } from "@/components/ArtistProfileClient";
+import { artistProfileTitle } from "@/lib/publicProfileTitle";
 
 const API =
   process.env.BOOKER_INTERNAL_API_URL ||
@@ -14,12 +15,12 @@ export async function generateMetadata({
   const { id } = await params;
   try {
     const res = await fetch(`${API}/artists/${id}`, { next: { revalidate: 300 } });
-    if (!res.ok) return { title: { absolute: "Артист · Букер" }, robots: { index: false } };
+    if (!res.ok) return { title: { absolute: artistProfileTitle() }, robots: { index: false } };
     const data = (await res.json()) as { name?: string; city?: string; category?: string };
     const title = data.name || "Артист";
     const description = [data.name, data.city, data.category].filter(Boolean).join(" · ");
     return {
-      title: { absolute: `${title} · Букер` },
+      title: { absolute: artistProfileTitle(data.name) },
       description,
       alternates: { canonical: `/artists/${id}` },
       openGraph: {
@@ -29,7 +30,7 @@ export async function generateMetadata({
       },
     };
   } catch {
-    return { title: { absolute: "Артист · Букер" } };
+    return { title: { absolute: artistProfileTitle() } };
   }
 }
 

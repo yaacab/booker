@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { API_BASE } from "./helpers";
 
-test("artist and venue titles stay server-owned through client loading, error and retry", async ({ browser, request, baseURL }, info) => {
+test("artist and venue title format stays consistent through loading, error and retry", async ({ browser, request, baseURL }, info) => {
   test.setTimeout(60_000);
   expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
   expect(process.env.BOOKER_DATABASE_URL).toMatch(/^sqlite:\/\/\/\/tmp\//);

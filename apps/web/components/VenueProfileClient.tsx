@@ -16,6 +16,7 @@ import { ProfileMedia } from "@/components/ProfileMedia";
 import galleryStyles from "./VenueProfileGallery.module.css";
 import { OrgReviewsBlock } from "@/components/profile/OrgReviewsBlock";
 import { HandoffArrival } from "@/components/scene/HandoffArrival";
+import { venueProfileTitle } from "@/lib/publicProfileTitle";
 
 type Venue = {
   id: string;
@@ -194,6 +195,10 @@ export function VenueProfileClient({ params }: { params: Promise<{ id: string }>
       cancelled = true;
     };
   }, [data?.organization_id]);
+
+  useEffect(() => {
+    if (data?.name) document.title = venueProfileTitle(data.name);
+  }, [data?.name]);
 
   async function createHall(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

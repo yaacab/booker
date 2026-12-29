@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { VenueProfileClient } from "@/components/VenueProfileClient";
+import { venueProfileTitle } from "@/lib/publicProfileTitle";
 
 const API =
   process.env.BOOKER_INTERNAL_API_URL ||
@@ -14,9 +15,9 @@ export async function generateMetadata({
   const { id } = await params;
   try {
     const res = await fetch(`${API}/venues/${id}`, { next: { revalidate: 300 } });
-    if (!res.ok) return { title: { absolute: "Площадка · Букер" }, robots: { index: false } };
+    if (!res.ok) return { title: { absolute: venueProfileTitle() }, robots: { index: false } };
     const data = (await res.json()) as { name?: string; city?: string; address?: string };
-    const title = data.name ? `${data.name} — площадка · Букер` : "Площадка · Букер";
+    const title = venueProfileTitle(data.name);
     const description = [data.name, data.city, data.address].filter(Boolean).join(" · ");
     return {
       title: { absolute: title },
@@ -25,7 +26,7 @@ export async function generateMetadata({
       openGraph: { title, description, url: `/venues/${id}` },
     };
   } catch {
-    return { title: { absolute: "Площадка · Букер" } };
+    return { title: { absolute: venueProfileTitle() } };
   }
 }
 
