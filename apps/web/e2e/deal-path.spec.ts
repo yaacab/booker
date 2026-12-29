@@ -3,6 +3,7 @@ import {
   API_BASE,
   apiHealth,
   getJson,
+  futureHoldSlot,
   injectSession,
   postJson,
   seedNegotiation,
@@ -103,8 +104,7 @@ test.describe("Deal path E07–E09", () => {
     const ctx = await seedNegotiation(request, {
       honorariumRub: 100_000,
       terms: "E08 v1",
-      slotStartsAt: "2026-12-08T18:00:00+00:00",
-      slotEndsAt: "2026-12-08T22:00:00+00:00",
+      ...futureHoldSlot(),
     });
 
     await test.step("v1: двусторонний ack", async () => {
