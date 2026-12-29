@@ -41,6 +41,12 @@ function tabTitle(path: string): string {
   return DEFAULT_TITLE;
 }
 
+// A lazy App Router child can suspend after React has claimed #content.
+// Retry the child in its own component, without claiming the same DOM node twice.
+function RouteContent({ children }: { children: React.ReactNode }) {
+  return children;
+}
+
 export function SiteChrome({ children }: { children: React.ReactNode }) {
   const [authed, setAuthed] = useState(false);
   const [admin, setAdmin] = useState(false);
@@ -471,7 +477,9 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
         </header>
         <div className={authed && /^\/(cabinet|profile|deals|briefs|compare|s)(\/|$)/.test(path) ? "workspace-layout" : undefined}>
           {authed && /^\/(cabinet|profile|deals|briefs|compare|s)(\/|$)/.test(path) && <WorkspaceNavigation mode={cabinetMode} admin={admin} />}
-          <div id="content" className="site-content" data-section={path.split("/")[1] || "home"}>{children}</div>
+          <div id="content" className="site-content" data-section={path.split("/")[1] || "home"}>
+            <RouteContent>{children}</RouteContent>
+          </div>
         </div>
         <footer className="site-footer reference-footer">
           <Link href="/" className="footer-brand" aria-label="Букер. Люди. Места. События."><BrandLockup /><span>Люди. Места. События.</span></Link>

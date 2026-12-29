@@ -73,3 +73,71 @@ test("artist profile shows organization deal count truthfully, including absent 
     expect(errors).toEqual([]);
   } finally { await context.close(); }
 });
+
+// The production App Router can receive its root error chunk between two
+// hydration tasks. Reproduce that ordering without changing React or the DOM.
+test("artist profile hydrates when the root error module arrives mid-render", async ({ page, request, baseURL }) => {
+  expect(process.env.BOOKER_RUNTIME_ENV).toBe("test");
+  expect(process.env.BOOKER_ALLOW_DEMO_SEED).toBe("1");
+  expect(process.env.BOOKER_DATABASE_URL?.startsWith("sqlite:////tmp/")).toBe(true);
+  expect(new URL(baseURL!).hostname).toBe("127.0.0.1");
+  expect(new URL(API_BASE).hostname).toBe("127.0.0.1");
+  const catalog = await request.get(API_BASE + "/catalog/search?city=Москва");
+  expect(catalog.status()).toBe(200);
+  const { items } = await catalog.json() as { items: { name: string; id: string }[] };
+  const artist = items.find(item => item.name === "DJ Nova");
+  expect(artist).toBeTruthy();
+
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  let release!: () => void;
+  const contentReached = new Promise<void>(resolve => { release = resolve; });
+  await page.exposeFunction("releaseErrorChunk", release);
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1" || !["GET", "OPTIONS"].includes(route.request().method())) return route.abort();
+    return route.continue();
+  });
+  await page.route(/\/_next\/static\/chunks\/app\/error(?:-[\da-f]+)?\.js(?:\?|$)/, async route => {
+    await contentReached;
+    await route.fallback();
+  });
+  await page.addInitScript(() => {
+    const first = Object.getOwnPropertyDescriptor(Node.prototype, "firstChild")!;
+    const post = MessagePort.prototype.postMessage;
+    const queued: (() => void)[] = [];
+    function resume() {
+      MessagePort.prototype.postMessage = post;
+      for (const send of queued.splice(0)) send();
+    }
+    Object.defineProperty(Node.prototype, "firstChild", {
+      ...first,
+      get() {
+        const child = first.get!.call(this);
+        if (this.id === "content") {
+          Object.defineProperty(Node.prototype, "firstChild", first);
+          // Hold only the continuation until the real script has executed.
+          MessagePort.prototype.postMessage = new Proxy(post, {
+            apply(target, port, args) {
+              queued.push(() => Reflect.apply(target, port, args));
+            },
+          });
+          document.addEventListener("load", event => {
+            if (event.target instanceof HTMLScriptElement && event.target.src.includes("/chunks/app/error")) {
+              if (queued.length) performance.mark("artist-error-chunk-loaded");
+              resume();
+            }
+          }, true);
+          void (window as typeof window & { releaseErrorChunk(): Promise<void> }).releaseErrorChunk();
+          setTimeout(resume, 3000);
+        }
+        return child;
+      },
+    });
+  });
+  await page.goto("/artists/" + artist!.id);
+  await expect(page.getByRole("heading", { name: "DJ Nova", level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => performance.getEntriesByName("artist-error-chunk-loaded").length)).toBeGreaterThan(0);
+  await expect(page.locator("#content")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
