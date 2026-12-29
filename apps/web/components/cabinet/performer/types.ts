@@ -46,6 +46,7 @@ export type CalendarConflict = {
 
 export type PerformerService = {
   id: string;
+  organization_id?: string;
   title: string;
   category_code: string;
   description: string;

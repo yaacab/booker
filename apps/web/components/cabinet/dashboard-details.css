@@ -18,3 +18,15 @@
     padding: 10px 4px;
   }
 }
+
+
+/* A draft form spans the service card's price column, not just its title column. */
+.site-content .cabinet-reference .workspace-service-list .dashboard-action-card > .service-draft-editor {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+}
+.site-content .cabinet-reference .workspace-service-list .service-draft-editor :is(input,textarea,button) {
+  min-width: 0;
+  min-height: 44px;
+}
